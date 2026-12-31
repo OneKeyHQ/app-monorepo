@@ -2404,18 +2404,20 @@ export function EarnRouterSwapDepositForm({
   // The payment on its way, or landed: Pay with and the amount hold still
   const isTransferRunning =
     isTransfer && (ways.phase === 'funding' || ways.phase === 'added');
+  const isPaySourceHeld =
+    isTransferRunning || isStartPending || !isIdle || isReconciling;
   const onTransferHoldRef = useRef(onTransferHold);
   onTransferHoldRef.current = onTransferHold;
   const heldPayTokenRef = useRef(payToken);
   heldPayTokenRef.current = payToken;
-  useEffect(() => {
-    setTransferHeld(isTransferRunning);
+  useLayoutEffect(() => {
+    setTransferHeld(isPaySourceHeld);
     onTransferHoldRef.current?.(
-      isTransferRunning ? heldPayTokenRef.current : undefined,
+      isPaySourceHeld ? heldPayTokenRef.current : undefined,
     );
-  }, [isTransferRunning]);
+  }, [isPaySourceHeld]);
   // A form gone (another offer, the window closed) lets go of it
-  useEffect(() => () => onTransferHoldRef.current?.(undefined), []);
+  useLayoutEffect(() => () => onTransferHoldRef.current?.(undefined), []);
   const onBridgeLandedRef = useRef(onBridgeLanded);
   onBridgeLandedRef.current = onBridgeLanded;
   // What the payment brought, from its landing until Pay with takes it

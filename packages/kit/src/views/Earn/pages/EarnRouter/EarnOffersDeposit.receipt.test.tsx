@@ -3854,8 +3854,11 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
         symbol: 'WETH',
       });
     });
+    // Child UniversalStake mounts and echoes initialAmount via onAmountChange BEFORE parent StakeSection reports WETH via onTokenChange
     act(() => {
-      mockCurrentForm.payWith?.onSelectedKeyChange?.(wethKey);
+      mockCurrentForm.onAmountChange?.('0.0123');
+    });
+    act(() => {
       mockCurrentForm.payWith?.onTokenChange?.({
         symbol: 'WETH',
         networkId: 'evm--1',
@@ -3863,6 +3866,9 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
         isNative: false,
         isPicked: true,
       });
+    });
+    act(() => {
+      mockCurrentForm.payWith?.onSelectedKeyChange?.(wethKey);
     });
     expect(mockFormMountCount).toBe(mountsBeforeRow2 + 1);
     expect(mockCurrentForm.initialAmount).toBe('0.0123');
@@ -3896,8 +3902,9 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
         symbol: 'WETH',
       });
     });
+    // Child UniversalStake echoes initialAmount before WETH payToken or payKey reports
     act(() => {
-      mockCurrentForm.payWith?.onSelectedKeyChange?.(wethKey);
+      mockCurrentForm.onAmountChange?.('0.0123');
     });
     act(() => {
       mockCurrentForm.payWith?.onTokenChange?.({
@@ -3907,6 +3914,9 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
         isNative: false,
         isPicked: true,
       });
+    });
+    act(() => {
+      mockCurrentForm.payWith?.onSelectedKeyChange?.(wethKey);
     });
     expect(mockFormMountCount).toBe(mountsBeforeRow3 + 1);
     expect(mockCurrentForm.initialAmount).toBe('0.0123');
@@ -4020,5 +4030,128 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
     expect(mockCurrentForm.initialAmount).toBe('0.01');
     expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('ETH');
     multiLocalView.unmount();
+
+    // Case D (P2-R9-01 stale offer default cache): Offer A starts on USDT ($10 vs ETH $1), switches to B, ETH refreshes to $100, user types 0.01 ETH, returns to A
+    const beforeRefreshAssets: IEarnNetworkAssets = {
+      ...multiLocalAssets,
+      heldFiatBySymbol: new Map([
+        ['eth', new Map([['evm--42161', 1]])],
+        ['usdt', new Map([['evm--42161', 10]])],
+      ]),
+      heldNetworkIdsBySymbol: new Map([
+        ['eth', ['evm--42161']],
+        ['usdt', ['evm--42161']],
+      ]),
+    };
+    const afterRefreshAssets: IEarnNetworkAssets = {
+      ...multiLocalAssets,
+      heldFiatBySymbol: new Map([
+        ['eth', new Map([['evm--42161', 100]])],
+        ['usdt', new Map([['evm--42161', 10]])],
+      ]),
+      heldNetworkIdsBySymbol: new Map([
+        ['eth', ['evm--42161']],
+        ['usdt', ['evm--42161']],
+      ]),
+    };
+    const cacheRefreshView = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="arb-morpho-1"
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--42161' }}
+        networkAssets={beforeRefreshAssets}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'USDT',
+        networkId: 'evm--42161',
+        address: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9',
+        isNative: false,
+        isPicked: false,
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'arb-morpho-2' }));
+    cacheRefreshView.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="arb-morpho-1"
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--42161' }}
+        networkAssets={afterRefreshAssets}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'ETH',
+        networkId: 'evm--42161',
+        address: '',
+        isNative: true,
+        isPicked: false,
+      });
+      mockCurrentForm.onAmountChange?.('0.01');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'arb-morpho-1' }));
+    expect(mockCurrentForm.initialAmount).toBe('0.01');
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('ETH');
+    cacheRefreshView.unmount();
+
+    // Case E (P2-R12-01 single-holding max vs cross-chain sum): Arb ETH $100 + Arb USDT $60 + Ethereum USDT $60 -> switch to Base Morpho preserves 0.01 ETH
+    const baseMorphoOffer = {
+      ...arbMorpho1,
+      key: 'base-morpho-1',
+      apr: 4.9,
+      item: {
+        ...arbMorpho1.item,
+        tokenAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+        network: { networkId: 'evm--8453' },
+        provider: {
+          name: 'Morpho',
+          vaultName: 'Base Morpho',
+          vault: '0x5555555555555555555555555555555555555555',
+        },
+      },
+    };
+    mockVisibleOffers = [
+      arbMorpho1,
+      baseMorphoOffer,
+    ] as unknown as typeof mockOffers;
+    const splitHoldingAssets: IEarnNetworkAssets = {
+      ...multiLocalAssets,
+      offersBySymbol: new Map([
+        ['usdc', [arbMorpho1 as never, baseMorphoOffer as never]],
+      ]),
+      heldNetworkIdsBySymbol: new Map([
+        ['eth', ['evm--42161']],
+        ['usdt', ['evm--42161', 'evm--1']],
+      ]),
+      heldFiatBySymbol: new Map([
+        ['eth', new Map([['evm--42161', 100]])],
+        [
+          'usdt',
+          new Map([
+            ['evm--42161', 60],
+            ['evm--1', 60],
+          ]),
+        ],
+      ]),
+    };
+    const splitHoldingView = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="arb-morpho-1"
+        assetPick={{ kind: 'token', symbol: 'USDC' }}
+        networkAssets={splitHoldingAssets}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.onAmountChange?.('0.01');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'base-morpho-1' }));
+    expect(mockCurrentForm.initialAmount).toBe('0.01');
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('ETH');
+    splitHoldingView.unmount();
   });
 });

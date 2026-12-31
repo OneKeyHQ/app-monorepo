@@ -1084,9 +1084,23 @@ function EarnOffersDepositContent({
   const activeOfferDirectInputsKeyRef = useRef<string | undefined>(undefined);
   const activeDefaultAssetScopeKeyRef = useRef<string | undefined>(undefined);
   const currentResolvedPayCurrencyRef = useRef<string | undefined>(undefined);
-  const isHandoffAmountActiveRef = useRef(false);
-  const defaultPaySymbolByOfferKeyRef = useRef(new Map<string, string>());
-  const defaultPaySymbolByNetworkAssetRef = useRef(new Map<string, string>());
+  const [handoffPayCurrency, setHandoffPayCurrency] = useState<
+    string | undefined
+  >(undefined);
+  const handoffPayCurrencyRef = useRef<string | undefined>(undefined);
+  const handoffBoundKeyRef = useRef<string | undefined>(undefined);
+  const clearHandoffCurrency = useCallback(() => {
+    handoffPayCurrencyRef.current = undefined;
+    handoffBoundKeyRef.current = undefined;
+    setHandoffPayCurrency((prev) => (prev === undefined ? prev : undefined));
+  }, []);
+  const defaultPayRevisionRef = useRef(0);
+  const defaultPaySymbolByOfferKeyRef = useRef(
+    new Map<string, { symbol: string; revision: number }>(),
+  );
+  const defaultPaySymbolByNetworkAssetRef = useRef(
+    new Map<string, { symbol: string; revision: number }>(),
+  );
   const paySymbolByKeyRef = useRef(new Map<string, string>());
   const lastFrameScopeRef = useRef(frameScope);
   if (lastFrameScopeRef.current !== frameScope) {
@@ -1094,7 +1108,11 @@ function EarnOffersDepositContent({
     defaultPaySymbolByOfferKeyRef.current.clear();
     defaultPaySymbolByNetworkAssetRef.current.clear();
     paySymbolByKeyRef.current.clear();
-    isHandoffAmountActiveRef.current = false;
+    handoffPayCurrencyRef.current = undefined;
+    handoffBoundKeyRef.current = undefined;
+    if (handoffPayCurrency !== undefined) {
+      setHandoffPayCurrency(undefined);
+    }
   }
   const [directPayInputsByOffer, setDirectPayInputsByOffer] = useState<
     Record<string, Array<{ address?: string; isNative?: boolean }>>
@@ -1141,22 +1159,37 @@ function EarnOffersDepositContent({
         const upperTokenSymbol = token.symbol.toUpperCase();
         if (effectiveOwnerPayKey) {
           paySymbolByKeyRef.current.set(effectiveOwnerPayKey, upperTokenSymbol);
-          currentResolvedPayCurrencyRef.current = upperTokenSymbol;
-        } else if (!token.isPicked) {
-          if (ownerOfferKey) {
-            defaultPaySymbolByOfferKeyRef.current.set(
-              ownerOfferKey,
-              upperTokenSymbol,
-            );
-          }
-          if (!observedPayKey) {
+          if (!handoffPayCurrencyRef.current) {
             currentResolvedPayCurrencyRef.current = upperTokenSymbol;
+          }
+        } else if (!token.isPicked) {
+          defaultPayRevisionRef.current += 1;
+          const rev = defaultPayRevisionRef.current;
+          if (!observedPayKey) {
+            defaultPaySymbolByOfferKeyRef.current.clear();
+            if (ownerOfferKey) {
+              defaultPaySymbolByOfferKeyRef.current.set(ownerOfferKey, {
+                symbol: upperTokenSymbol,
+                revision: rev,
+              });
+            }
+            if (!handoffPayCurrencyRef.current) {
+              currentResolvedPayCurrencyRef.current = upperTokenSymbol;
+            }
             if (defaultAssetScopeKey) {
               defaultPaySymbolByNetworkAssetRef.current.set(
                 defaultAssetScopeKey,
-                upperTokenSymbol,
+                {
+                  symbol: upperTokenSymbol,
+                  revision: rev,
+                },
               );
             }
+          } else if (ownerOfferKey) {
+            defaultPaySymbolByOfferKeyRef.current.set(ownerOfferKey, {
+              symbol: upperTokenSymbol,
+              revision: rev,
+            });
           }
         }
       }
@@ -1397,7 +1430,11 @@ function EarnOffersDepositContent({
   const [startAmount, setStartAmount] = useState(openingAmount);
   if (keyPickId !== pickId) {
     setKeyPickId(pickId);
-    isHandoffAmountActiveRef.current = false;
+    handoffPayCurrencyRef.current = undefined;
+    handoffBoundKeyRef.current = undefined;
+    if (handoffPayCurrency !== undefined) {
+      setHandoffPayCurrency(undefined);
+    }
     if (keepsInitialUsdAiUsdcKey) {
       setKeepsInitialUsdAiUsdcKey(false);
     }
@@ -1756,20 +1793,32 @@ function EarnOffersDepositContent({
       if (value !== USD_AI_USDC_PAY_KEY) {
         setKeepsInitialUsdAiUsdcKey(false);
       }
-      if (
-        isHandoffAmountActiveRef.current &&
-        value &&
-        amountPayCurrency &&
-        !amountPayCurrency.startsWith('KEY:')
-      ) {
-        paySymbolByKeyRef.current.set(value, amountPayCurrency);
-        handlePayKeyChange(value);
-        onScopedAmountChange?.({
-          amount: typedAmountRef.current,
-          amountPayCurrency,
-          amountPayKey: value,
-        });
-        return;
+      const activeHandoffCurrency = handoffPayCurrencyRef.current;
+      if (activeHandoffCurrency) {
+        const explicitKnown = value
+          ? resolveExplicitPayKeyCurrency(value)
+          : undefined;
+        const isIncompatibleKnownTarget = Boolean(
+          explicitKnown &&
+          !explicitKnown.startsWith('KEY:') &&
+          explicitKnown !== activeHandoffCurrency,
+        );
+        if (
+          value &&
+          !isIncompatibleKnownTarget &&
+          (!handoffBoundKeyRef.current || handoffBoundKeyRef.current === value)
+        ) {
+          handoffBoundKeyRef.current = value;
+          paySymbolByKeyRef.current.set(value, activeHandoffCurrency);
+          handlePayKeyChange(value);
+          onScopedAmountChange?.({
+            amount: typedAmountRef.current,
+            amountPayCurrency: activeHandoffCurrency,
+            amountPayKey: value,
+          });
+          return;
+        }
+        clearHandoffCurrency();
       }
       handlePayKeyChange(value);
       if (value && value !== USD_AI_USDC_PAY_KEY && typedAmountRef.current) {
@@ -1783,7 +1832,7 @@ function EarnOffersDepositContent({
       }
     },
     [
-      amountPayCurrency,
+      clearHandoffCurrency,
       handlePayKeyChange,
       onScopedAmountChange,
       resolveExplicitPayKeyCurrency,
@@ -1794,23 +1843,40 @@ function EarnOffersDepositContent({
   >(
     ({ amount: landedAmount, symbol: landedSymbol, payKey: landedPayKey }) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
+      if (!landedAmount || !landedSymbol) {
+        clearHandoffCurrency();
+        typedAmountRef.current = '';
+        setStartAmount(undefined);
+        setAmountPayCurrency(undefined);
+        onScopedAmountChange?.({
+          amount: '',
+          amountPayCurrency: undefined,
+          amountPayKey: undefined,
+        });
+        onAmountChange?.('');
+        return;
+      }
       const normalizedSymbol = landedSymbol.toUpperCase();
-      isHandoffAmountActiveRef.current = Boolean(landedAmount);
+      handoffPayCurrencyRef.current = normalizedSymbol;
+      handoffBoundKeyRef.current = landedPayKey;
+      setHandoffPayCurrency(normalizedSymbol);
+      currentResolvedPayCurrencyRef.current = normalizedSymbol;
       typedAmountRef.current = landedAmount;
-      setStartAmount(landedAmount || undefined);
-      setAmountPayCurrency(landedAmount ? normalizedSymbol : undefined);
+      setStartAmount(landedAmount);
+      setAmountPayCurrency(normalizedSymbol);
       if (landedPayKey) {
         paySymbolByKeyRef.current.set(landedPayKey, normalizedSymbol);
         handlePayKeyChange(landedPayKey);
       }
       onScopedAmountChange?.({
         amount: landedAmount,
-        amountPayCurrency: landedAmount ? normalizedSymbol : undefined,
+        amountPayCurrency: normalizedSymbol,
         amountPayKey: landedPayKey ?? activeEffectivePayKeyRef.current,
       });
       onAmountChange?.(landedAmount);
     },
     [
+      clearHandoffCurrency,
       handlePayKeyChange,
       isScopedDraftCurrent,
       onAmountChange,
@@ -1871,6 +1937,28 @@ function EarnOffersDepositContent({
       : undefined;
   activeDefaultAssetScopeKeyRef.current = selectedDefaultAssetScopeKey;
   const heldFiatBySymbol = networkAssets?.heldFiatBySymbol;
+  const lastHoldingsSnapshotRef = useRef<{
+    heldFiat?: typeof heldFiatBySymbol;
+    heldNets?: typeof heldNetworkIdsBySymbol;
+    tokens?: typeof assetTokens;
+  }>({
+    heldFiat: heldFiatBySymbol,
+    heldNets: heldNetworkIdsBySymbol,
+    tokens: assetTokens,
+  });
+  if (
+    lastHoldingsSnapshotRef.current.heldFiat !== heldFiatBySymbol ||
+    lastHoldingsSnapshotRef.current.heldNets !== heldNetworkIdsBySymbol ||
+    lastHoldingsSnapshotRef.current.tokens !== assetTokens
+  ) {
+    lastHoldingsSnapshotRef.current = {
+      heldFiat: heldFiatBySymbol,
+      heldNets: heldNetworkIdsBySymbol,
+      tokens: assetTokens,
+    };
+    defaultPaySymbolByOfferKeyRef.current.clear();
+    defaultPaySymbolByNetworkAssetRef.current.clear();
+  }
   const getHeldNetworksForSymbol = useCallback(
     (sym: string): string[] => {
       const normalized = sym.toLowerCase();
@@ -1914,8 +2002,8 @@ function EarnOffersDepositContent({
           if (!eligible) return;
           const normalizedSym = sym.toLowerCase();
           const fiatByNet = heldFiatBySymbol?.get(normalizedSym);
-          const totalHeldFiat = fiatByNet
-            ? Array.from(fiatByNet.values()).reduce((sum, v) => sum + v, 0)
+          const maxHeldFiat = fiatByNet
+            ? Math.max(0, ...Array.from(fiatByNet.values()))
             : undefined;
           const localHeldFiat = fiatByNet?.get(offerNetworkId);
           const tokenMatch = (assetTokens ?? []).find(
@@ -1926,7 +2014,14 @@ function EarnOffersDepositContent({
           const localNet = tokenMatch?.networks?.find(
             (n) => n.id === offerNetworkId,
           );
-          const totalScore = totalHeldFiat ?? tokenMatch?.fiatValue ?? 0;
+          const matchNets = tokenMatch?.networks ?? [];
+          const maxMatchNetFiat = matchNets.some(
+            (n) => n.fiatValue !== undefined,
+          )
+            ? Math.max(0, ...matchNets.map((n) => n.fiatValue ?? 0))
+            : undefined;
+          const totalScore =
+            maxHeldFiat ?? maxMatchNetFiat ?? tokenMatch?.fiatValue ?? 0;
           const localScore =
             localHeldFiat ??
             localNet?.fiatValue ??
@@ -1953,7 +2048,12 @@ function EarnOffersDepositContent({
               const localNet = networksList.find(
                 (n) => n.id === offerNetworkId,
               );
-              const totalScore = item.fiatValue ?? 0;
+              const maxNetFiat = networksList.some(
+                (n) => n.fiatValue !== undefined,
+              )
+                ? Math.max(0, ...networksList.map((n) => n.fiatValue ?? 0))
+                : undefined;
+              const totalScore = maxNetFiat ?? item.fiatValue ?? 0;
               candidates.push({
                 symbol: item.symbol.toUpperCase(),
                 score: totalScore,
@@ -1977,6 +2077,9 @@ function EarnOffersDepositContent({
   );
   const resolvedStrategyPayCurrency = useMemo(() => {
     if (!selected) return undefined;
+    if (handoffPayCurrency) {
+      return handoffPayCurrency;
+    }
     if (selected.strategyKind === 'usdai-usdc') {
       return matchesArbitrumPayKeyContract(effectivePayKey, ArbitrumUSDai)
         ? 'USDAI'
@@ -2013,19 +2116,26 @@ function EarnOffersDepositContent({
       ) {
         return payToken.symbol.toUpperCase();
       }
-      const cachedDefaultSymbol = defaultPaySymbolByOfferKeyRef.current.get(
+      const cachedOfferEntry = defaultPaySymbolByOfferKeyRef.current.get(
         selected.key,
       );
-      if (cachedDefaultSymbol) {
-        return cachedDefaultSymbol;
-      }
-      const cachedAssetDefaultSymbol = selectedDefaultAssetScopeKey
+      const cachedAssetEntry = selectedDefaultAssetScopeKey
         ? defaultPaySymbolByNetworkAssetRef.current.get(
             selectedDefaultAssetScopeKey,
           )
         : undefined;
-      if (cachedAssetDefaultSymbol) {
-        return cachedAssetDefaultSymbol;
+      let cachedDefaultSymbol: string | undefined;
+      if (cachedOfferEntry && cachedAssetEntry) {
+        cachedDefaultSymbol =
+          cachedAssetEntry.revision >= cachedOfferEntry.revision
+            ? cachedAssetEntry.symbol
+            : cachedOfferEntry.symbol;
+      } else {
+        cachedDefaultSymbol =
+          cachedAssetEntry?.symbol ?? cachedOfferEntry?.symbol;
+      }
+      if (cachedDefaultSymbol) {
+        return cachedDefaultSymbol;
       }
     }
     if (prefersOpeningDepositToken) {
@@ -2092,6 +2202,7 @@ function EarnOffersDepositContent({
     effectivePayKey,
     findDefaultHeldFallbackSymbol,
     getHeldNetworksForSymbol,
+    handoffPayCurrency,
     isAcrossNetworks,
     isStrategyUsdcKey,
     matchesArbitrumPayKeyContract,
@@ -2161,7 +2272,7 @@ function EarnOffersDepositContent({
         amountPayCurrency === `KEY:${effectivePayKey}` &&
         !resolvedStrategyPayCurrency.startsWith('KEY:');
       const isActiveHandoffSameSelection = Boolean(
-        isHandoffAmountActiveRef.current &&
+        handoffPayCurrencyRef.current &&
         committedCurrencyContext?.selectionIdentity === selectionIdentity &&
         !exceedsStrategyUsdcDecimals,
       );
@@ -2306,10 +2417,13 @@ function EarnOffersDepositContent({
   const handleAmountChange = useCallback(
     (value: string) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
-      isHandoffAmountActiveRef.current = false;
+      if (!value && handoffPayCurrencyRef.current) {
+        clearHandoffCurrency();
+      }
       typedAmountRef.current = value;
       const nextPayCurrency = value
-        ? currentResolvedPayCurrencyRef.current
+        ? (handoffPayCurrencyRef.current ??
+          currentResolvedPayCurrencyRef.current)
         : undefined;
       const nextPayKey = value ? activeEffectivePayKeyRef.current : undefined;
       setAmountPayCurrency(nextPayCurrency);
@@ -2328,7 +2442,13 @@ function EarnOffersDepositContent({
       });
       onAmountChange?.(value);
     },
-    [isScopedDraftCurrent, onAmountChange, onScopedAmountChange, outcomeCarry],
+    [
+      clearHandoffCurrency,
+      isScopedDraftCurrent,
+      onAmountChange,
+      onScopedAmountChange,
+      outcomeCarry,
+    ],
   );
   // What went in: the form's own figure (paid in another token, or typed),
   // read as the deposit lands, with the result the form showed for it. A
@@ -2459,7 +2579,7 @@ function EarnOffersDepositContent({
       ) {
         return;
       }
-      isHandoffAmountActiveRef.current = false;
+      clearHandoffCurrency();
       setKeepsInitialUsdAiUsdcKey(false);
       let forcedStrategyUsdcPayKey = false;
       if (offer.strategyKind === 'usdai-usdc') {
@@ -2496,6 +2616,7 @@ function EarnOffersDepositContent({
     },
     [
       assetScope,
+      clearHandoffCurrency,
       handlePayKeyChange,
       isStrategyUsdcKey,
       onAmountChange,

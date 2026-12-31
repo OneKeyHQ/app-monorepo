@@ -167,6 +167,7 @@ export const getOfferNetwork = (
 type IHeldOnNetwork = {
   amount: BigNumber;
   fiatValueUsd: BigNumber;
+  maxTokenFiatUsd: BigNumber;
   name: string;
   logoURI: string;
 };
@@ -424,6 +425,10 @@ export function useEarnNetworkAssets({
             fiatValueUsd: (kept?.fiatValueUsd ?? new BigNumber(0)).plus(
               item.fiatValueUsd,
             ),
+            maxTokenFiatUsd: BigNumber.max(
+              kept?.maxTokenFiatUsd ?? 0,
+              item.fiatValueUsd,
+            ),
             name: kept?.name || item.token.name,
             logoURI: kept?.logoURI || item.token.logoURI || '',
           });
@@ -661,7 +666,7 @@ export function useEarnNetworkAssets({
           new Map(
             positiveEntries.map(([id, item]) => [
               id,
-              item.fiatValueUsd.toNumber(),
+              item.maxTokenFiatUsd.toNumber(),
             ]),
           ),
         );

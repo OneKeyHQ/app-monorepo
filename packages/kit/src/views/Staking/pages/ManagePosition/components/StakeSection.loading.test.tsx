@@ -5768,10 +5768,24 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
     mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
   act(() => {
     typedSwapProps?.onAmountChange?.('32');
+    typedSwapProps?.onTransferHold?.(sUsde);
   });
+  // P1-R12-01: Wallet refreshes and removes sUSDe BEFORE user clicks Done on swap confirmation
+  mockStakeRender.mockClear();
   onHandoffTokenChange.mockClear();
+  mockPayToken = ethDefaultPayToken;
+  mockPayHeldTokens = [ethDefaultPayToken, directWethPayToken];
+  mockAvailablePayTokens = [ethDefaultPayToken, directWethPayToken];
+  swapToWethHandoffView.rerender(drawSwapToWethHandoff());
+  expect(mockStakeRender).not.toHaveBeenCalled();
+  for (const [reported] of onHandoffTokenChange.mock.calls) {
+    expect(reported).toMatchObject({ symbol: 'sUSDe', isPicked: true });
+  }
+  onHandoffTokenChange.mockClear();
+  const activeSwapProps =
+    mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
   await act(async () => {
-    typedSwapProps?.onSwapped({
+    activeSwapProps?.onSwapped({
       amount: '0.0123',
       balance: '0.0123',
       fundingKey: 'swap-r10-weth',
@@ -5783,13 +5797,15 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
     expect.objectContaining({
       amount: '0.0123',
       symbol: 'WETH',
+      payKey: directWethPayToken.key,
     }),
   );
-  // Full swap exhausted sUSDe: wallet refresh now lists only ETH + WETH (0 sUSDe) and never emits transient ETH fallback during active handoff
-  mockPayToken = ethDefaultPayToken;
-  mockPayHeldTokens = [ethDefaultPayToken, directWethPayToken];
-  mockAvailablePayTokens = [ethDefaultPayToken, directWethPayToken];
-  swapToWethHandoffView.rerender(drawSwapToWethHandoff());
+  // Child EarnStakeForm echoes initialAmount on mount without corrupting WETH handoff
+  const mountedStakeProps =
+    mockStakeRender.mock.calls[mockStakeRender.mock.calls.length - 1]?.[0];
+  act(() => {
+    mountedStakeProps?.onAmountChange?.('0.0123');
+  });
   mockPayToken = directWethPayToken;
   swapToWethHandoffView.rerender(drawSwapToWethHandoff());
   expect(controlledPayKey).toBe(directWethPayToken.key);

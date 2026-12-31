@@ -852,7 +852,9 @@ const StakeSectionContent = ({
   const onPayTokenChange = payWith?.onTokenChange;
   const payTokenNetworkId = payToken?.networkId || networkId;
   const isPayTokenPicked =
-    prefersUsdAiUsdc || Boolean(findPayToken(pay.tokens, payKey));
+    prefersUsdAiUsdc ||
+    Boolean(heldPayToken && payKey === heldPayToken.key) ||
+    Boolean(findPayToken(pay.tokens, payKey));
   const hasResolvedSelectableAssets =
     takesSelectableAssets &&
     ((hasCurrentStakeAssets && stakeAssetsList?.status === 'success') ||
@@ -1314,9 +1316,14 @@ const StakeSectionContent = ({
       }
       // The form is built again for the new token (another path, its own
       // rows): the modal's height eases through it, as for another protocol
-      onAmountChange?.('');
+      if (payWith?.onHandoffAmount) {
+        payWith.onHandoffAmount({ amount: '', symbol: '' });
+      } else {
+        onAmountChange?.('');
+      }
       if (!isPickCurrent()) return;
       easeModalHeightChanges();
+      setHeldPayToken(undefined);
       setStartAmount(undefined);
       typedAmountRef.current = undefined;
       typedAmountPaySymbolRef.current = undefined;
@@ -1338,6 +1345,7 @@ const StakeSectionContent = ({
       pay.owner,
       pay.pickerOwnerKey,
       payToken?.key,
+      payWith,
       setPayKey,
       payWithDepositToken,
       tokenInfo?.indexedAccountId,
@@ -1525,6 +1533,7 @@ const StakeSectionContent = ({
         (pay.isExternalOwner && !pay.owner?.isCurrent())
       )
         return;
+      setHeldPayToken(undefined);
       setStartAmount(amount);
       typedAmountRef.current = amount;
       typedAmountPaySymbolRef.current =
@@ -1750,8 +1759,8 @@ const StakeSectionContent = ({
   ]);
 
   let comparisonPaySymbol = '';
-  if (payToken?.token.symbol) {
-    comparisonPaySymbol = payToken.token.symbol.toUpperCase();
+  if (reportedPaySymbol) {
+    comparisonPaySymbol = reportedPaySymbol.toUpperCase();
   } else if (!canPayWith || pay.isLoaded) {
     comparisonPaySymbol = (
       effectiveStakeTokenInfo?.token.symbol || depositSymbol
