@@ -1686,6 +1686,23 @@ describe('Earn deposit provider diagnostics', () => {
       },
     });
 
+    const { request: mixedPrecision } = await setup('1', 'zh-CN');
+    send([
+      row('cow', {
+        limit: { min: '1.000000', max: '20' },
+        errorMessage: '最低金额要求 1.0 USDT',
+      }),
+    ]);
+    finish();
+    await expect(mixedPrecision).rejects.toMatchObject({
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        value: '1.000001',
+        source: 'structured',
+      },
+    });
+
     const { request: tightMaxWithText } = await setup('1.0', 'en-US');
     send([
       row('cow', {

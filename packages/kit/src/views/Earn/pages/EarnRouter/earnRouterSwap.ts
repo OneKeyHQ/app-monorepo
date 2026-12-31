@@ -193,24 +193,29 @@ export function readEarnProviderMinimum({
   if (!parsedMin || !parsedMin.isFinite() || !parsedMin.gt(0)) {
     return undefined;
   }
-  const hasQuoteMax = Boolean(
-    quoteLimit &&
-    typeof quoteLimit === 'object' &&
-    !Array.isArray(quoteLimit) &&
-    'max' in quoteLimit &&
-    (quoteLimit as { max?: unknown }).max !== undefined,
-  );
-  const rawMax = hasQuoteMax
-    ? (quoteLimit as { max?: unknown }).max
-    : undefined;
+  const bounds =
+    quoteLimit && typeof quoteLimit === 'object' && !Array.isArray(quoteLimit)
+      ? quoteLimit
+      : undefined;
+  const rawMax = bounds && 'max' in bounds ? bounds.max : undefined;
+  const rawMin = bounds && 'min' in bounds ? bounds.min : undefined;
   if (typeof fromToken.decimals !== 'number') {
-    return hasQuoteMax ? 'invalid' : undefined;
+    return rawMax === undefined ? undefined : 'invalid';
   }
+  // A translated minimum can omit trailing zeroes. For an equal rejection,
+  // use the more precise declaration to determine the next allowed amount.
+  const useStructuredStep =
+    allowEqualMin &&
+    parsedMin.eq(amount) &&
+    typeof rawMin === 'string' &&
+    parsedMin.eq(rawMin) &&
+    (rawMin.trim().split('.')[1]?.length ?? 0) >
+      (value.split('.')[1]?.length ?? 0);
   const result = readEarnSwapQuoteLimit({
-    limit: hasQuoteMax ? { min: value, max: rawMax } : { min: value },
+    limit: useStructuredStep ? bounds : { min: value, max: rawMax },
     amount,
     decimals: fromToken.decimals,
-    source: 'providerText',
+    source: useStructuredStep ? 'structured' : 'providerText',
     allowEqualMin,
   });
   if (!result) return undefined;
