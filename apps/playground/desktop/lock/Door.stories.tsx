@@ -3,7 +3,7 @@ import type { ComponentProps } from 'react';
 
 import { Door } from '@onekeyhq/components/src/desktop/lock/Door';
 import { Button } from '@onekeyhq/components/src/desktop/ui/button';
-import { PassField } from '@onekeyhq/kit/src/provider/Container/AppStateLockContainer/desktop/PassField';
+import { LockField } from '@onekeyhq/kit/src/provider/Container/AppStateLockContainer/desktop/LockField';
 import {
   EPasswordMode,
   EPasswordVerifyStatus,
@@ -16,7 +16,7 @@ const LABEL = 'Enter your passcode';
 
 function Locked({
   status = { value: EPasswordVerifyStatus.DEFAULT },
-}: Partial<Pick<ComponentProps<typeof PassField>, 'status'>>) {
+}: Partial<Pick<ComponentProps<typeof LockField>, 'status'>>) {
   return (
     <div className="sk-window">
       <Door
@@ -24,7 +24,7 @@ function Locked({
         label={LABEL}
         loadingLabel="Loading"
         asked={
-          <PassField
+          <LockField
             authType={[]}
             isEnable={false}
             passwordMode={EPasswordMode.PASSWORD}

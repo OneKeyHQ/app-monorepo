@@ -23,6 +23,7 @@ export const SHADCN_RADIUS = {
 //   picture   an account's or a wallet's picture
 //   favicon   a site's icon
 //   round     a count, a dot, a picture that is a circle
+//   dialog    a dialog: around fully round buttons of 32 with 16 beside them
 export const RADIUS = {
   md: SHADCN_RADIUS.md,
   lg: SHADCN_RADIUS.lg,
@@ -30,10 +31,11 @@ export const RADIUS = {
   picture: 4,
   favicon: 3,
   round: 999,
+  dialog: 30,
 } as const;
 
 // Text is the app's own SizableText: these sizes, by these names. Nothing sets a size by hand but a name being typed in its
-// row (14), the count on the bell (9), and on the lock screen the passcode (15) and what is said under it (13).
+// row (14), the count on the bell (9), what is said under the passcode (13), and a dialog's title (16) and what is under it (14).
 export const TEXT = {
   $bodySm: 12,
   $bodyMd: 14,
@@ -41,7 +43,7 @@ export const TEXT = {
   $bodyLgMedium: 16,
   $headingMd: 16,
 } as const;
-export const TEXT_BY_HAND = [14, 9, 15, 13] as const;
+export const TEXT_BY_HAND = [14, 9, 13, 16] as const;
 
 // Every icon's size, and the avatar's at the sidebar's foot.
 export const ICON = 18;
@@ -81,6 +83,11 @@ export const EASE = {
 export const MS = {
   fade: 150,
   slide: 150,
+  // A dialog leaving.
+  'dialog-hide': 100,
+  // A dialog getting taller for what has come into it, and shorter again.
+  'dialog-grow': 200,
+  'dialog-shrink': 150,
   // A tab going to or from the pinned ones, which may be the whole row.
   'slide-far': 200,
   'sidebar-show': 240,
@@ -131,7 +138,10 @@ export const LAYER = {
 //   selected  the open one of a list; also anything pressed or whose menu is open, and a button under the pointer in
 //             something already lit
 //   field     what is typed in; in-field, a button in it that has no fill of its own
-//   lock-field  the passcode's field, on the lock's own wall
+//   lock-field  the passcode's field, on the lock's own wall, and any field in a dialog
+//   dialog    a dialog: a little off the page's color, so that a field stands out on it
+//   disc      behind a dialog's ×
+//   off       a dialog's button that can't be pressed yet; off-text what is on it
 //   raised    what stands up from where it sits; on a dark page a shadow is lost, so it is lighter there instead
 //   behind    what stands a step behind what is chosen from; inner-line, what only parts two sides of one thing
 //   solid-text  the app's text color lets what is under it through; as a background (shadcn's tooltip) it has to be solid
@@ -147,6 +157,20 @@ export const FILL: Record<string, IThemed> = {
   'field-hover': 'color-mix(in srgb, var(--neutral3), var(--neutral4))',
   'field-pressed': 'var(--neutral4)',
   'lock-field': { light: '#fff', dark: '#2b2b2b' },
+  dialog: {
+    light: 'color-mix(in srgb, var(--text) 2.5%, var(--bg))',
+    dark: 'color-mix(in srgb, var(--text) 5%, var(--bg))',
+  },
+  disc: {
+    light: 'color-mix(in srgb, var(--text) 5%, transparent)',
+    dark: 'color-mix(in srgb, var(--text) 8%, transparent)',
+  },
+  'disc-hover': {
+    light: 'color-mix(in srgb, var(--text) 10%, transparent)',
+    dark: 'color-mix(in srgb, var(--text) 14%, transparent)',
+  },
+  off: 'color-mix(in srgb, var(--text) 7%, transparent)',
+  'off-text': 'color-mix(in srgb, var(--text) 42%, transparent)',
   'in-field-hover': 'var(--neutral3)',
   'in-field-pressed': 'var(--neutral4)',
   raised: { light: 'var(--bg)', dark: 'var(--neutral5)' },

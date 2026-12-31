@@ -110,7 +110,7 @@ function Header({ name, columns }: { name: string; columns: IColumn[] }) {
               <Button
                 variant="ghost"
                 size="xs"
-                className="tw:-mr-2 tw:font-normal"
+                className="tw:-mx-2.5 tw:font-normal"
                 data-testid={DesktopSearchTestIDs.sortBy(key)}
                 aria-pressed={Boolean(sort.order)}
                 onClick={sort.next}

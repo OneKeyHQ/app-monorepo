@@ -1,6 +1,6 @@
-// The passcode's field on the desktop's lock screen. What it does is what the shared one does
-// (components/Password/components/PasswordVerify.tsx: Touch ID, wrong passcodes, the wait after too many), and a change there
-// belongs here too; what it looks like is the desktop's own. What it has to say goes on a line under it, so nothing moves.
+// The desktop's own passcode field, where a password is asked for. What it does is what the shared one does (PasswordVerify.tsx:
+// Touch ID, wrong passcodes, the wait after too many), and a change there belongs here too; what it looks like is in
+// components/src/desktop/PasscodeField.tsx.
 import {
   useCallback,
   useEffect,
@@ -13,18 +13,15 @@ import type { Ref } from 'react';
 import { useIntl } from 'react-intl';
 
 import { Dialog, Icon, onVisibilityStateChange } from '@onekeyhq/components';
-import { Glyph } from '@onekeyhq/components/src/desktop/Glyph';
-import { Button } from '@onekeyhq/components/src/desktop/ui/button';
+import { DialogFoot } from '@onekeyhq/components/src/desktop/AppDialog';
 import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from '@onekeyhq/components/src/desktop/ui/input-group';
-import { Spinner } from '@onekeyhq/components/src/desktop/ui/spinner';
+  PasscodeField,
+  shake,
+} from '@onekeyhq/components/src/desktop/PasscodeField';
+import type { IPasscodeState } from '@onekeyhq/components/src/desktop/PasscodeField';
+import { Button } from '@onekeyhq/components/src/desktop/ui/button';
 import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { useClearInputValueAfterVerified } from '@onekeyhq/kit/src/components/Password/hooks/useClearInputValueAfterVerified';
 import { useBiometricAuthInfo } from '@onekeyhq/kit/src/hooks/useBiometricAuthInfo';
 import { useHandleAppStateActive } from '@onekeyhq/kit/src/hooks/useHandleAppStateActive';
 import { inAppStateLockDialogProps } from '@onekeyhq/kit/src/views/Setting/hooks';
@@ -38,13 +35,11 @@ import {
   EPasswordVerifyStatus,
 } from '@onekeyhq/shared/types/password';
 
-import { takeEarly, typedEarly } from './firstFrame';
+import { useClearInputValueAfterVerified } from '../hooks/useClearInputValueAfterVerified';
 
 import type { AuthenticationType } from 'expo-local-authentication';
 
 type IBiometricCheckResult = 'unchanged' | 'changed' | 'unavailable';
-
-const SHAKE = ['0', '-7px', '6px', '-4px', '2px', '0'];
 
 interface IPassFieldProps {
   authType: AuthenticationType[];
@@ -67,6 +62,17 @@ interface IPassFieldProps {
   // screen hosts, so a prompt rendered anywhere else must not use them — it
   // would have nowhere to render.
   inAppStateLock?: boolean;
+  className?: string;
+  // Whose it is. A dialog's title asks for the passcode, so the field only says what goes into it; its button is at the dialog's
+  // foot, in place of the arrow in the field; and it leaves as it is once it was right, without a tick.
+  variant: 'lock' | 'dialog';
+  // What was typed before the field was there, for a place that is there before it.
+  early?: {
+    typed: () => string;
+    take: () => { typed: string; isSent: boolean };
+  };
+  // A wrong passcode, for what is around the field. The field answers by itself.
+  onRefuse?: (input: Element) => void;
 }
 
 interface IPasswordVerifyForm {
@@ -90,12 +96,17 @@ export function PassField({
   onPasswordChange,
   onInputPasswordAuth,
   onShowSecureStorageDetails,
+  className,
+  variant,
+  early,
+  onRefuse,
 }: IPassFieldProps) {
   const intl = useIntl();
+  const isInDialog = variant === 'dialog';
   const form = useForm<IPasswordVerifyForm>({
     mode: 'onSubmit',
     reValidateMode: 'onSubmit',
-    defaultValues: { password: typedEarly(), passCode: '' },
+    defaultValues: { password: early?.typed() ?? '', passCode: '' },
   });
 
   const isEnableRef = useRef(isEnable);
@@ -110,20 +121,19 @@ export function PassField({
   if (disableInputRef.current !== disableInput) {
     disableInputRef.current = disableInput;
   }
-  const groupRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const isSentRef = useRef(false);
   // At once: it is there to be typed into, and with Touch ID too, as Return on it empty asks for that again.
   useLayoutEffect(() => {
-    const input = groupRef.current?.querySelector('input');
+    const input = inputRef.current;
     if (!input) return;
-    const { typed, isSent } = takeEarly();
+    const { typed, isSent } = early?.take() ?? { typed: '', isSent: false };
     if (typed) form.setValue('password', typed);
     isSentRef.current = Boolean(isSent && typed);
     if (getRequestedNativeStorageRecovery() || disableInputRef.current) return;
     input.focus();
     input.setSelectionRange(typed.length, typed.length);
-  }, [form]);
-  const [secureEntry, setSecureEntry] = useState(true);
+  }, [form, early]);
   const lastTime = useRef(0);
   const biometricCheckRef = useRef<IBiometricCheckResult | undefined>(
     undefined,
@@ -182,8 +192,7 @@ export function PassField({
           if (getRequestedNativeStorageRecovery()) return;
           form.setFocus(fieldName);
           // What is typed next takes its place, instead of being added to the wrong one.
-          if (status.message)
-            groupRef.current?.querySelector('input')?.select();
+          if (status.message) inputRef.current?.select();
         }, 0);
       }
     } else {
@@ -429,9 +438,6 @@ export function PassField({
   const { ref: registerRef, ...registered } = form.register('password', {
     onChange: onPasswordChange,
   });
-  const label = intl.formatMessage({
-    id: ETranslations.auth_enter_your_passcode,
-  });
   const said =
     (isWrong ? status.message : undefined) ||
     (isEnable && biometricCheckResult === 'unavailable'
@@ -441,153 +447,119 @@ export function PassField({
         )
       : undefined);
 
-  // Chromium puts the caret at the start when the type changes, and what is typed next would go there. It does so at the next layout,
-  // so that is asked for first.
-  const caretRef = useRef<[number | null, number | null]>(undefined);
-  useLayoutEffect(() => {
-    const input = groupRef.current?.querySelector('input');
-    if (!input || !caretRef.current) return;
-    input.getBoundingClientRect();
-    input.setSelectionRange(...caretRef.current);
-    caretRef.current = undefined;
-  }, [secureEntry]);
-
-  // A Mac says no to a password by shaking its head.
-  useEffect(() => {
-    if (
-      !isRefused ||
-      globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches
-    )
-      return;
-    groupRef.current?.animate(
-      { translate: SHAKE },
-      { duration: 320, easing: 'ease-out' },
-    );
-    // The mark goes with the field.
-    groupRef.current
-      ?.closest('.unl')
-      ?.querySelector('.unl-mark')
-      ?.animate(
-        { transform: SHAKE.map((x) => `translateX(${x})`) },
-        { duration: 320, easing: 'ease-out' },
-      );
-  }, [isRefused, status]);
-
-  let hint = label;
-  if (isVerified && count) hint = '•'.repeat(count);
-  else if (isAsking || isVerified) hint = authTitle;
-
-  let end = null;
-  if (isVerified) {
-    end = <Glyph name="check" className="unl-done" />;
-  } else if (isChecking && isLate) {
-    end = <Spinner />;
-  } else if (isAsking || (showBiologyAuthAction && !count)) {
-    end = (
-      <InputGroupButton
-        size="icon-xs"
-        aria-label={authTitle}
-        onClick={() => void guardedBiologyAuth()}
-      >
-        {platformEnv.isDesktopMac ? (
-          <Glyph name="fingerprint" className="unl-touch" />
-        ) : (
-          // Windows Hello has a face of its own.
-          <span className="unl-touch">
-            <Icon name={authIcon} size="$4" color="$iconSubdued" />
-          </span>
-        )}
-      </InputGroupButton>
-    );
-  } else if (count) {
-    end = (
-      <>
-        <InputGroupButton
-          size="icon-xs"
-          aria-label={secureEntry ? 'Show passcode' : 'Hide passcode'}
-          onClick={() => {
-            const input = groupRef.current?.querySelector('input');
-            caretRef.current = [
-              input?.selectionStart ?? null,
-              input?.selectionEnd ?? null,
-            ];
-            setSecureEntry(!secureEntry);
-          }}
-        >
-          <Glyph name={secureEntry ? 'eye' : 'eyeOff'} />
-        </InputGroupButton>
-        <InputGroupButton
-          size="icon-xs"
-          type="submit"
-          aria-label={intl.formatMessage({ id: ETranslations.global_unlock })}
-          disabled={confirmBtnDisabled}
-          data-testid="verifying-password"
-        >
-          <Glyph name="arrowRight" />
-        </InputGroupButton>
-      </>
-    );
+  // In a dialog, which is as high as what is said, that stays while the same passcode is checked again: it would get shorter and
+  // taller in a moment. And every refusal is a new one, to be read out again, even in the same words.
+  const [last, setLast] = useState({ said, status, count: 0 });
+  if (
+    !isVerifying &&
+    (said !== last.said || (isRefused && status !== last.status))
+  ) {
+    setLast({ said, status, count: last.count + 1 });
   }
+  const saidInDialog = isChecking ? last.said : said;
+
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!isRefused || !input) return;
+    shake(input);
+    onRefuse?.(input);
+  }, [isRefused, status, onRefuse]);
+
+  let state: IPasscodeState | undefined;
+  if (isVerified && !isInDialog) state = 'done';
+  else if (isChecking && isLate) state = 'checking';
+  else if (isAsking) state = 'asking';
+  else if (showBiologyAuthAction && !count) state = 'finger';
+  else if (count) state = 'typed';
+  // A dialog leaves at once when it was right, which says so, and as it was: a tick would only be a flash.
+  const [held, setHeld] = useState(state);
+  if (!isVerified && state !== held) setHeld(state);
 
   return (
     <form
       ref={formContainerRef as unknown as Ref<HTMLFormElement>}
-      className="unl-field"
-      data-wrong={isWrong ? '' : undefined}
-      data-asking={isAsking ? '' : undefined}
-      data-dots={isVerified && count ? '' : undefined}
       onSubmit={(event) => {
         event.preventDefault();
         void submitPassword();
       }}
     >
-      <InputGroup ref={groupRef}>
-        <InputGroupInput
-          {...registered}
-          ref={registerRef}
-          type={secureEntry ? 'password' : 'text'}
-          autoComplete="current-password"
-          spellCheck={false}
-          aria-label={label}
-          placeholder={hint}
-          aria-invalid={isError || undefined}
-          aria-describedby="unl-said"
-          readOnly={isVerifying || isVerified}
-          data-testid="password-input"
-        />
-        <InputGroupAddon
-          align="inline-end"
-          onMouseDown={(event) => {
-            // Pressed on the way to typing on: the caret stays where it is. By key, the button keeps the focus.
-            event.preventDefault();
-            groupRef.current?.querySelector('input')?.focus();
-          }}
-        >
-          {end}
-        </InputGroupAddon>
-      </InputGroup>
-      <p
-        id="unl-said"
-        className="unl-said"
-        role="status"
-        data-error={isError ? '' : undefined}
-      >
-        {said}
-        {/* How long to wait does not hide how many are left. */}
-        {alertText ? <span className="unl-until">{alertText}</span> : null}
-        {onShowSecureStorageDetails ? (
-          // A plain button of the desktop's own: it has the DOM's test id.
-          // oxlint-disable-next-line onekey/require-testid
+      <PasscodeField
+        {...registered}
+        ref={(input) => {
+          registerRef(input);
+          inputRef.current = input;
+        }}
+        className={className}
+        readOnly={isVerifying || isVerified}
+        aria-invalid={isError || undefined}
+        data-testid="password-input"
+        label={
+          isInDialog
+            ? 'Passcode'
+            : intl.formatMessage({
+                id: ETranslations.auth_enter_your_passcode,
+              })
+        }
+        state={isVerified && isInDialog ? held : state}
+        dots={isVerified ? count : 0}
+        finger={
+          isEnable
+            ? {
+                label: authTitle,
+                // Windows Hello has a face of its own.
+                icon: platformEnv.isDesktopMac ? undefined : (
+                  <Icon name={authIcon} size="$4" color="$iconSubdued" />
+                ),
+                onClick: () => void guardedBiologyAuth(),
+              }
+            : undefined
+        }
+        send={
+          isInDialog
+            ? undefined
+            : {
+                label: intl.formatMessage({ id: ETranslations.global_unlock }),
+                disabled: confirmBtnDisabled,
+              }
+        }
+        said={
+          isInDialog && saidInDialog ? (
+            <span key={last.count}>{saidInDialog}</span>
+          ) : (
+            said
+          )
+        }
+        until={alertText}
+        action={
+          onShowSecureStorageDetails ? (
+            // A plain button of the desktop's own: it has the DOM's test id.
+            // oxlint-disable-next-line onekey/require-testid
+            <Button
+              data-testid="unlock-secure-storage-details"
+              variant="link"
+              size="xs"
+              onClick={onShowSecureStorageDetails}
+            >
+              {intl.formatMessage({ id: ETranslations.global_details })}
+            </Button>
+          ) : undefined
+        }
+      />
+      {isInDialog ? (
+        // Not a submit button: while it is off, Return on the empty field would not reach the form, which asks for the finger.
+        // It keeps its color while the passcode is checked, and a second press is nothing.
+        <DialogFoot>
+          {/* oxlint-disable-next-line onekey/require-testid */}
           <Button
-            data-testid="unlock-secure-storage-details"
-            variant="link"
-            size="xs"
-            onClick={onShowSecureStorageDetails}
+            data-testid="verifying-password"
+            disabled={!count || confirmBtnDisabled}
+            aria-busy={isVerifying || undefined}
+            onClick={() => void submitPassword()}
           >
-            {intl.formatMessage({ id: ETranslations.global_details })}
+            {intl.formatMessage({ id: ETranslations.global_confirm })}
           </Button>
-        ) : null}
-      </p>
+        </DialogFoot>
+      ) : null}
     </form>
   );
 }

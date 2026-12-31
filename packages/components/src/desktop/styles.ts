@@ -2,9 +2,11 @@
 // window's frame.
 import { ACCOUNT_CSS } from './accountCss';
 import { BROWSER_CSS } from './browserCss';
+import { DIALOG_CSS } from './dialogCss';
 import { FRAME_CSS } from './frameCss';
 import { HEAD } from './head';
 import { LOCK_CSS } from './lock/lockCss';
+import { PASSCODE_CSS } from './passcodeCss';
 import { SEARCH_CSS } from './searchCss';
 import { SHADOW_VARS } from './shadows';
 import { MENU_VARS, ROOT_VARS, fillVars } from './tokens';
@@ -39,7 +41,9 @@ export function putStyles() {
     BROWSER_CSS,
     SEARCH_CSS,
     ACCOUNT_CSS,
+    PASSCODE_CSS,
     LOCK_CSS,
+    DIALOG_CSS,
     UPDATE_CSS,
   ].join('\n');
 }
