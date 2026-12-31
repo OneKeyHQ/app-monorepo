@@ -5602,19 +5602,22 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
   );
 
   revalidateRestoredMarketPair = contextAtomMethod(
-    (get, set, sameOwner: boolean) => {
+    (get, set, entry: { sameOwner: boolean; hasNewAmount: boolean }) => {
       const pending = get(swapPendingMarketPairAtom());
       if (!pending) return;
       const fromToken = get(swapSelectFromTokenAtom());
       const toToken = get(swapSelectToTokenAtom());
       if (
-        !sameOwner ||
+        !entry.sameOwner ||
         get(swapTypeSwitchAtom()) !== ESwapTabSwitchType.SWAP ||
         pending.fromKey !== getTokenIdentityKey(fromToken) ||
         pending.toKey !== getTokenIdentityKey(toToken)
       ) {
         set(swapPendingMarketPairAtom(), undefined);
         return;
+      }
+      if (entry.hasNewAmount && fromToken && toToken) {
+        this.advanceSwapTabPrefillEditRevision.call(set, 'amount');
       }
       const networks = get(swapNetworks());
       if (

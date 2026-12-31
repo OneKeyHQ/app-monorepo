@@ -38,6 +38,11 @@ import type {
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { getAccountSelectorActions } from '../../../states/jotai/contexts/accountSelector/actions';
+import {
+  accountSelectorContextDataAtom,
+  selectedAccountsAtom,
+} from '../../../states/jotai/contexts/accountSelector/atoms';
 import { ESelectionUpdateOutcome } from '../../../states/jotai/contexts/accountSelector/outcomes';
 import {
   getSwapTypeSwitchActionAtom,
@@ -60,6 +65,7 @@ import {
   swapTabPrefillEditRevisionAtom,
   swapToTokenAmountAtom,
   swapTypeSwitchAtom,
+  useSwapMarketReviewGuard,
 } from '../../../states/jotai/contexts/swap/atoms';
 import { useMarketTradeActions } from '../../Market/components/tradeHook';
 import { buildSwapDefaultSelectedTokensFromHomeAccount } from '../utils/swapColdStartTokenCacheUtils';
@@ -120,7 +126,13 @@ const mockUpdateSelectedAccount = jest.fn<
 >();
 let mockStore: ISwapStore;
 let mockIsFocused = true;
-const mockUpdateSelectedAccountNetwork = jest.fn<void, [unknown]>();
+type INetworkChange = {
+  num: number;
+  networkId: string;
+  reason?: string;
+  shouldCommit?: () => boolean;
+};
+const mockUpdateSelectedAccountNetwork = jest.fn<void, [INetworkChange]>();
 const mockSwapActions = {
   current: {
     applySwapTabPrefill: jest.fn(
@@ -179,13 +191,18 @@ jest.mock('../../../states/jotai/contexts/accountSelector/actions', () => {
     current: {
       getSelectedAccount: (options: { num: number }) =>
         mockGetSelectedAccount(options),
-      updateSelectedAccountNetwork: (options: unknown) =>
+      updateSelectedAccountNetwork: (options: INetworkChange) =>
         mockUpdateSelectedAccountNetwork(options),
       updateSelectedAccount: (options: IHomeSyncUpdate) =>
         mockUpdateSelectedAccount(options),
     },
   };
-  return { useAccountSelectorActions: () => actions };
+  return {
+    ...jest.requireActual<
+      typeof import('../../../states/jotai/contexts/accountSelector/actions')
+    >('../../../states/jotai/contexts/accountSelector/actions'),
+    useAccountSelectorActions: () => actions,
+  };
 });
 jest.mock('../../../states/jotai/contexts/swap', () => ({
   ...jest.requireActual<
@@ -219,6 +236,8 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
       ) => mockCompatibleNetworks(options),
     },
     serviceAccountSelector: {
+      getGlobalDeriveType: async () => 'default',
+      shouldUseGlobalDeriveType: async () => true,
       fixOthersWalletAccountNetworkPair: jest.fn(
         async (params: { selectedAccount: IAccountSelectorSelectedAccount }) =>
           params.selectedAccount,
@@ -1301,7 +1320,10 @@ describe('Market pair restored before the network list arrives', () => {
         swapToAnotherAccountSwitchOn: false,
       });
     });
-    afterEach(() => jest.restoreAllMocks());
+    afterEach(() => {
+      mockUpdateSelectedAccountNetwork.mockReset();
+      jest.restoreAllMocks();
+    });
 
     async function quote(actions: ReturnType<typeof renderFormActions>) {
       await act(async () => {
@@ -1413,20 +1435,32 @@ describe('Market pair restored before the network list arrives', () => {
       );
     });
 
-    it('accepts only a fresh request for the same pair and amount after validation', async () => {
-      const request = await returnToMarket(LIMIT, ethPair, { from: '25' });
+    function matchingQuote(fromAmount: string) {
       if (!fromToken || !toToken) throw new OneKeyLocalError('Missing pair');
-      const actions = renderFormActions();
-      const oldQuote = {
+      return {
         quoteId: 'old',
         fromTokenInfo: fromToken,
         toTokenInfo: toToken,
         protocol: EProtocolOfExchange.SWAP,
         kind: ESwapQuoteKind.SELL,
         info: { provider: 'test', providerName: 'Test' },
-        fromAmount: '25',
+        fromAmount,
         toAmount: '10',
       };
+    }
+
+    async function expectFreshQuoteOnly(
+      actions: ReturnType<typeof renderFormActions>,
+      amount: string,
+    ) {
+      expect(mockStore.get(swapQuoteCurrentSelectAtom())).toBeUndefined();
+      await quote(actions);
+      expect(mockFetchQuotes).toHaveBeenCalledTimes(1);
+      expect(mockFetchQuotes).toHaveBeenCalledWith(
+        expect.objectContaining({ fromTokenAmount: amount }),
+      );
+      const oldQuote = matchingQuote(amount);
+      const { fromTokenInfo: pay, toTokenInfo: receive } = oldQuote;
       const respond = (quoteRequestId: string) => {
         const data = [
           { ...oldQuote, quoteId: quoteRequestId, eventId: 'result' },
@@ -1435,25 +1469,20 @@ describe('Market pair restored before the network list arrives', () => {
           actions.quoteEventHandler({
             quoteRequestId,
             type: 'message',
-            tokenPairs: { fromToken, toToken },
+            tokenPairs: { fromToken: pay, toToken: receive },
             event: { data: JSON.stringify({ data }) } as ISwapQuoteEvent,
             params: {
-              fromNetworkId: fromToken.networkId,
-              toNetworkId: toToken.networkId,
-              fromTokenAddress: fromToken.contractAddress,
-              toTokenAddress: toToken.contractAddress,
-              fromTokenAmount: '25',
+              fromNetworkId: pay.networkId,
+              toNetworkId: receive.networkId,
+              fromTokenAddress: pay.contractAddress,
+              toTokenAddress: receive.contractAddress,
+              fromTokenAmount: amount,
               protocol: EProtocolOfExchange.SWAP,
               slippagePercentage: 0.5,
             },
           }),
         );
       };
-      act(() => mockStore.set(swapQuoteListAtom(), [oldQuote]));
-      expect(mockStore.get(swapQuoteCurrentSelectAtom())).toBeUndefined();
-      await act(async () => request.resolve([freshNetwork]));
-      expect(mockStore.get(swapQuoteCurrentSelectAtom())).toBeUndefined();
-      await quote(actions);
       const { quoteRequestId } = mockStore.get(swapQuoteActionLockAtom());
       if (!quoteRequestId) throw new OneKeyLocalError('Missing request');
       respond('previous-request');
@@ -1462,7 +1491,264 @@ describe('Market pair restored before the network list arrives', () => {
       expect(mockStore.get(swapQuoteCurrentSelectAtom())?.quoteId).toBe(
         quoteRequestId,
       );
+    }
+
+    it('accepts only a fresh request for the same pair and amount after validation', async () => {
+      const request = await returnToMarket(LIMIT, ethPair, { from: '25' });
+      const actions = renderFormActions();
+      const oldQuote = matchingQuote('25');
+      act(() => mockStore.set(swapQuoteListAtom(), [oldQuote]));
+      expect(mockStore.get(swapQuoteCurrentSelectAtom())).toBeUndefined();
+      await act(async () => request.resolve([freshNetwork]));
+      await expectFreshQuoteOnly(actions, '25');
     });
+
+    async function startPayNetworkSync() {
+      jest.useFakeTimers();
+      const { useSwapFromAccountNetworkSync } =
+        jest.requireActual<typeof import('./useSwapAccount')>(
+          './useSwapAccount',
+        );
+      const addressMock = jest.requireMock<{
+        useSwapAddressInfo: () => {
+          networkId: string;
+          accountInfo: { ready: boolean };
+        };
+      }>('./useSwapAccount');
+      const address = jest.spyOn(addressMock, 'useSwapAddressInfo');
+      address.mockReturnValue({
+        networkId: bnb.networkId,
+        accountInfo: { ready: true },
+      });
+      const initial = { ...nextAccount, deriveType: 'default' as const };
+      const request = await returnToMarket(
+        LIMIT,
+        ethPair,
+        { from: '25' },
+        SWAP,
+        initial,
+      );
+      const selections = createStore();
+      selections.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.swap,
+      });
+      selections.set(selectedAccountsAtom(), { 0: initial });
+      const getSelection = () => selections.get(selectedAccountsAtom())[0];
+      const selector = getAccountSelectorActions();
+      const commit = (options: INetworkChange) =>
+        selections.set(selector.updateSelectedAccountNetwork.atom(), options);
+      mockGetSelectedAccount.mockImplementation(getSelection);
+      mockUpdateSelectedAccountNetwork.mockImplementation(commit);
+      const actions = renderFormActions();
+      const closeReview = jest.fn();
+      const review = renderHook(
+        () => {
+          useSwapFromAccountNetworkSync();
+          return useSwapMarketReviewGuard(closeReview);
+        },
+        {
+          wrapper: ({ children }: PropsWithChildren) => (
+            <ProviderJotaiContextSwap store={mockStore}>
+              {children}
+            </ProviderJotaiContextSwap>
+          ),
+        },
+      );
+      expect(review.result.current()).toBe(true);
+      await act(async () => jest.advanceTimersByTimeAsync(99));
+      expect(mockUpdateSelectedAccountNetwork).not.toHaveBeenCalled();
+      const follow = async (fromAmount?: string) => {
+        await act(async () => jest.advanceTimersByTimeAsync(1));
+        expect(mockUpdateSelectedAccountNetwork).toHaveBeenCalledWith(
+          expect.objectContaining({
+            num: 0,
+            reason: 'swapFromTokenNetworkSync',
+            networkId: freshNetwork.networkId,
+          }),
+        );
+        expect(getSelection()?.networkId).toBe(freshNetwork.networkId);
+        address.mockReturnValue({
+          networkId: freshNetwork.networkId,
+          accountInfo: { ready: true },
+        });
+        request.rerender({ swapTabSwitchType: SWAP, fromAmount });
+      };
+      const switchAccount = () =>
+        selections.set(selector.updateSelectedAccount.atom(), {
+          num: 0,
+          reason: 'manual',
+          builder: (account) => ({
+            ...account,
+            indexedAccountId: 'other-account',
+          }),
+        });
+      return {
+        request,
+        actions,
+        commit,
+        follow,
+        getSelection,
+        switchAccount,
+        isBlocked: review.result.current,
+      };
+    }
+
+    it('keeps the mounted pair guarded on amount-only navigation until support is confirmed', async () => {
+      const request = await returnToMarket(LIMIT, ethPair, { from: '25' });
+      const actions = renderFormActions();
+      request.rerender({ swapTabSwitchType: SWAP, fromAmount: '7' });
+      expect(mockStore.get(swapFromTokenAmountAtom())).toEqual({
+        value: '7',
+        isInput: true,
+      });
+      await quote(actions);
+      expect(mockFetchQuotes).not.toHaveBeenCalled();
+      expect(mockStore.get(swapMarketPairBlockedAtom())).toBe(true);
+      await act(async () => request.resolve([cachedBsc]));
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+      expect(mockStore.get(swapSelectToTokenAtom())).toEqual(toToken);
+      expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('7');
+      act(() => mockStore.set(swapQuoteListAtom(), [matchingQuote('7')]));
+      await quote(actions);
+      expect(mockFetchQuotes).not.toHaveBeenCalled();
+      expect(mockStore.get(swapMarketPairBlockedAtom())).toBe(true);
+      expect(mockStore.get(swapQuoteCurrentSelectAtom())).toBeUndefined();
+      act(() => mockStore.set(swapNetworks(), [freshNetwork]));
+      await expectFreshQuoteOnly(actions, '7');
+    });
+
+    it.each(['before', 'after'])(
+      'guards amount-only navigation %s automatic pay chain sync through a failed request and retry',
+      async (timing) => {
+        const { request, actions, follow, isBlocked } =
+          await startPayNetworkSync();
+        const updateAmount = () =>
+          request.rerender({ swapTabSwitchType: SWAP, fromAmount: '7' });
+        if (timing === 'before') updateAmount();
+        await follow(timing === 'before' ? '7' : undefined);
+        if (timing === 'after') updateAmount();
+        await quote(actions);
+        expect(mockFetchQuotes).not.toHaveBeenCalled();
+        expect(isBlocked()).toBe(true);
+        await act(async () => request.reject(new Error('503')));
+        expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('failed');
+        act(() => mockStore.set(swapQuoteListAtom(), [matchingQuote('7')]));
+        await quote(actions);
+        expect(mockFetchQuotes).not.toHaveBeenCalled();
+        expect(mockStore.get(swapQuoteCurrentSelectAtom())).toBeUndefined();
+        expect(isBlocked()).toBe(true);
+        mockFetchNetworks.mockResolvedValue([freshNetwork]);
+        await act(async () => jest.advanceTimersByTimeAsync(30_000));
+        expect(isBlocked()).toBe(false);
+        await expectFreshQuoteOnly(actions, '7');
+      },
+    );
+
+    it.each(['swapFromTokenNetworkSync', 'swapTypeNetworkSync'])(
+      'keeps Review and quotes blocked when the form automatically follows the restored pay chain via %s',
+      async (reason) => {
+        const { request, actions, commit, follow, isBlocked } =
+          await startPayNetworkSync();
+        if (reason === 'swapTypeNetworkSync') {
+          await commit({ num: 0, reason, networkId: freshNetwork.networkId });
+        }
+        await follow();
+        await quote(actions);
+        expect(mockFetchQuotes).not.toHaveBeenCalled();
+        expect(isBlocked()).toBe(true);
+        act(() => mockStore.set(swapQuoteListAtom(), [matchingQuote('25')]));
+        expect(mockStore.get(swapQuoteCurrentSelectAtom())).toBeUndefined();
+        await act(async () => request.resolve([cachedBsc]));
+        expectEmptyPair();
+        expectEmptyAmounts();
+      },
+    );
+
+    it('keeps the synced draft blocked through failure and rejection until a fresh quote for the edit', async () => {
+      const { request, actions, follow, isBlocked } =
+        await startPayNetworkSync();
+      await follow();
+      await act(async () => request.reject(new Error('503')));
+      act(() =>
+        actions.setSwapUserInputAmount(ESwapDirectionType.FROM, {
+          value: '7',
+          isInput: true,
+        }),
+      );
+      await quote(actions);
+      expect(mockFetchQuotes).not.toHaveBeenCalled();
+      expect(isBlocked()).toBe(true);
+      mockFetchNetworks.mockResolvedValue([cachedBsc]);
+      await act(async () => jest.advanceTimersByTimeAsync(30_000));
+      expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('success');
+      act(() => mockStore.set(swapQuoteListAtom(), [matchingQuote('7')]));
+      await quote(actions);
+      expect(mockFetchQuotes).not.toHaveBeenCalled();
+      expect(isBlocked()).toBe(true);
+      expect(mockStore.get(swapQuoteCurrentSelectAtom())).toBeUndefined();
+      act(() => mockStore.set(swapNetworks(), [freshNetwork]));
+      expect(isBlocked()).toBe(false);
+      await expectFreshQuoteOnly(actions, '7');
+    });
+
+    it.each(['token change', 'explicit prefill'])(
+      'does not reclaim a later %s when the pay chain follows',
+      async (change) => {
+        const { request, actions, follow, isBlocked } =
+          await startPayNetworkSync();
+        if (!fromToken || !toToken) throw new OneKeyLocalError('Missing pair');
+        if (change === 'explicit prefill') {
+          act(() => actions.applySwapTabPrefill({ fromToken, toToken }));
+        } else {
+          act(() => mockStore.set(swapSelectToTokenAtom(), marketToken));
+          // Changing the pair restarts the network sync debounce.
+          await act(async () => jest.advanceTimersByTimeAsync(99));
+          expect(mockUpdateSelectedAccountNetwork).not.toHaveBeenCalled();
+        }
+        await follow();
+        expect(isBlocked()).toBe(false);
+        await act(async () => request.resolve([cachedBsc]));
+        expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(
+          change === 'explicit prefill' ? toToken : marketToken,
+        );
+      },
+    );
+
+    it.each(['same chain', 'another account', 'intervening chain'])(
+      'does not let a late network sync claim a manual choice of %s',
+      async (change) => {
+        const {
+          request,
+          follow,
+          commit,
+          getSelection,
+          switchAccount,
+          isBlocked,
+        } = await startPayNetworkSync();
+        if (change === 'another account') {
+          await switchAccount();
+        } else {
+          await commit({
+            num: 0,
+            reason: 'manual',
+            networkId:
+              change === 'same chain' ? freshNetwork.networkId : 'evm--137',
+          });
+        }
+        await follow();
+        expect(getSelection()?.indexedAccountId).toBe(
+          change === 'another account'
+            ? 'other-account'
+            : nextAccount.indexedAccountId,
+        );
+        expect(isBlocked()).toBe(false);
+        await act(async () => request.resolve([cachedBsc]));
+        expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(toToken);
+        expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('25');
+      },
+    );
 
     it('keeps the guard through initial account hydration', async () => {
       const request = await returnToMarket(LIMIT, ethPair, { from: '25' });

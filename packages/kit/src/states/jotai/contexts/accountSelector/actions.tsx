@@ -594,6 +594,19 @@ export type IFinalizeWalletSetupAccountCreationResult = {
 
 export type IHardwareWalletCreationMode = 'onboarding' | 'standard-wallet';
 
+// Match the actual committed objects, without retaining previous selections.
+const swapPayNetworkSyncs = new WeakMap<
+  IAccountSelectorSelectedAccount,
+  WeakSet<IAccountSelectorSelectedAccount>
+>();
+
+export function isSwapPayNetworkSync(
+  previous: IAccountSelectorSelectedAccount,
+  current: IAccountSelectorSelectedAccount,
+) {
+  return swapPayNetworkSyncs.get(current)?.has(previous) ?? false;
+}
+
 class AccountSelectorActions extends ContextJotaiActionsBase {
   refresh = contextAtomMethod((_, set, payload: { num: number }) => {
     const { num } = payload;
@@ -627,6 +640,16 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       selectionChanged = !isEqual(currentValue, newValue);
       if (!isForcedRefresh && !selectionChanged) {
         return currentValue;
+      }
+      if (
+        reason === 'swapFromTokenNetworkSync' ||
+        reason === 'swapTypeNetworkSync'
+      ) {
+        const previous = currentValue[0];
+        const current = newValue[0];
+        if (previous && current && previous.networkId !== current.networkId) {
+          swapPayNetworkSyncs.set(current, new WeakSet([previous]));
+        }
       }
       if (isAccountSelectorPerfDebugEnabled()) {
         const nums = new Set([
