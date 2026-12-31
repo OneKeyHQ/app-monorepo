@@ -471,9 +471,14 @@ function TokenDetailsOverview(props: IProps) {
     [accountId, swapMember],
   );
 
-  const disableBuyAction = isWatchOnly && !platformEnv.isDev;
+  const isBuyBlocked = blockReason === 'keylessSunset';
+  const disableBuyAction = isBuyBlocked || (isWatchOnly && !platformEnv.isDev);
 
   const handleBuyPress = useCallback(() => {
+    if (isBuyBlocked) {
+      showBotWalletDisabledToast('addMoney', blockReason);
+      return;
+    }
     navigation.pushModal(EModalRoutes.AssetSelectorModal, {
       screen: EAssetSelectorRoutes.AggregateTokenSelector,
       params: {
@@ -519,6 +524,8 @@ function TokenDetailsOverview(props: IProps) {
       },
     });
   }, [
+    blockReason,
+    isBuyBlocked,
     navigation,
     accountId,
     indexedAccountId,
@@ -871,6 +878,7 @@ function TokenDetailsOverview(props: IProps) {
             <RawActions.Buy
               label={intl.formatMessage({ id: ETranslations.global_buy })}
               disabled={disableBuyAction}
+              allowPressWhenDisabled={isBuyBlocked}
               onPress={handleBuyPress}
               trackID="wallet-token-details-overview-buy"
             />

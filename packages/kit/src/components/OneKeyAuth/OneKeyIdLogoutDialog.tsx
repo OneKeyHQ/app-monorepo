@@ -9,9 +9,6 @@ import type {
   IIdentityExitPlan,
   IIdentityExitReceipt,
 } from '@onekeyhq/shared/types/prime/identityExitTypes';
-import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
-
-import { useKeylessSunset } from '../KeylessWallet/useKeylessSunset';
 
 import { getOneKeyIdLogoutDialogContent } from './oneKeyIdLogoutDialogContent';
 
@@ -29,10 +26,10 @@ export type IOneKeyIdLogoutDialogResult =
       status: 'cancelled';
       reason: 'dismissed' | 'alreadyShowing';
     }
-  | {
-      status: 'blocked';
-      message: string;
-    };
+  | Pick<
+      Extract<IIdentityExitReceipt, { status: 'blocked' }>,
+      'status' | 'message' | 'reason'
+    >;
 
 type IOneKeyIdLogoutDialogOptions = {
   plan: IReadyIdentityExitPlan;
@@ -98,7 +95,7 @@ function OneKeyIdLogoutDialogContent({
     plan.confirmation.type === 'keylessRemovalAcknowledgement';
 
   const handleChange = useCallback((checked: ICheckedState) => {
-    setAcknowledged(Boolean(checked));
+    setAcknowledged(checked === true);
   }, []);
 
   return (
@@ -130,7 +127,10 @@ function OneKeyIdLogoutDialogContent({
         }}
         onConfirm={async ({ preventClose, close }) => {
           preventClose();
-          if (executionStartedRef.current) {
+          if (
+            executionStartedRef.current ||
+            (requiresAcknowledgement && !acknowledged)
+          ) {
             return;
           }
           executionStartedRef.current = true;
@@ -147,10 +147,7 @@ function OneKeyIdLogoutDialogContent({
               onCancel();
               return;
             }
-            await onResult(
-              { status: 'blocked', message: receipt.message },
-              close,
-            );
+            await onResult(receipt, close);
           } catch (error) {
             logIdentityExitError(error);
             await onResult(
@@ -168,8 +165,6 @@ let isOneKeyIdLogoutDialogShowing = false;
 
 export function useShowOneKeyIdLogoutDialog() {
   const intl = useIntl();
-  const { phase } = useKeylessSunset();
-  const isKeylessRetired = phase === EKeylessSunsetPhase.Retired;
 
   return useCallback(
     async ({
@@ -184,7 +179,6 @@ export function useShowOneKeyIdLogoutDialog() {
       const content = getOneKeyIdLogoutDialogContent({
         intl,
         plan,
-        isKeylessRetired,
       });
 
       try {
@@ -266,6 +260,6 @@ export function useShowOneKeyIdLogoutDialog() {
         isOneKeyIdLogoutDialogShowing = false;
       }
     },
-    [intl, isKeylessRetired],
+    [intl],
   );
 }

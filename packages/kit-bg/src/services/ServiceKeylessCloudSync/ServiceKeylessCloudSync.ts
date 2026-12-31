@@ -3868,14 +3868,30 @@ class ServiceKeylessCloudSync extends ServiceBase {
    */
   @backgroundMethod()
   async disableSoftwareKeylessCloudSyncIfSunset(): Promise<boolean> {
-    if (!(await this.isKeylessSunsetActive())) {
+    if (
+      !(await this.isKeylessSunsetActive()) ||
+      (await this.shouldPreserveHardwareCloudKey()) ||
+      this.hardwareCloudKeyCommitting
+    ) {
       return false;
     }
+
+    // Match the hardware commit's lock order through the last storage write.
+    return this.runWithCloudSyncSourceLock(() =>
+      this.repairCredentialMutex.runExclusive(() =>
+        this.disableSoftwareKeylessCloudSyncUnderLock(),
+      ),
+    );
+  }
+
+  private async disableSoftwareKeylessCloudSyncUnderLock(): Promise<boolean> {
     const config = await primeCloudSyncPersistAtom.get();
     if (
+      !config.isCloudSyncEnabledKeyless ||
       config.hardwareCloudSyncKeySource ||
       this.hardwareCloudKeyPending ||
-      this.hardwareCloudKeyCommitting
+      this.hardwareCloudKeyCommitting ||
+      !(await this.isCloudSyncStorageScopeCurrent())
     ) {
       return false;
     }
@@ -3884,27 +3900,40 @@ class ServiceKeylessCloudSync extends ServiceBase {
     if (walletId) {
       const storedCredential = await keylessSyncCredentialStorage
         .getCredential(walletId)
-        .catch(() => null);
-      if (storedCredential?.source?.type === 'hardware') {
+        .catch(() => undefined);
+      if (
+        storedCredential === undefined ||
+        storedCredential?.source?.type === 'hardware'
+      ) {
         return false;
       }
     }
 
-    this.pendingAutoEnableCloudSyncKeyless = false;
-    if (!config.isCloudSyncEnabledKeyless && !walletId) {
+    if (!(await this.isKeylessSunsetActive())) {
       return false;
     }
 
+    let disabled = false;
     await primeCloudSyncPersistAtom.set((v) => {
-      if (v.hardwareCloudSyncKeySource) {
+      if (
+        !v.isCloudSyncEnabledKeyless ||
+        v.hardwareCloudSyncKeySource ||
+        this.hardwareCloudKeyPending ||
+        this.hardwareCloudKeyCommitting ||
+        v.currentCloudSyncKeylessWalletId !== walletId
+      ) {
         return v;
       }
+      disabled = true;
       return {
         ...v,
         isCloudSyncEnabledKeyless: false,
         currentCloudSyncKeylessWalletId: null,
       };
     });
+    if (!disabled) return false;
+
+    this.pendingAutoEnableCloudSyncKeyless = false;
     this.currentCloudSyncKeylessWalletIdCache = null;
     this.keylessCloudSyncCredentialCache.clear();
     await this.backgroundApi.servicePrimeCloudSync

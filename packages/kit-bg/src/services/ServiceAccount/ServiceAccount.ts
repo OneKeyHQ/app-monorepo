@@ -170,7 +170,10 @@ import type {
   IPrimeTransferPublicDataWalletDetail,
 } from '@onekeyhq/shared/types/prime/primeTransferTypes';
 import { EPrimeAuthSessionSource } from '@onekeyhq/shared/types/prime/primeTypes';
-import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
+import {
+  EKeylessSunsetPhase,
+  EReasonForNeedPassword,
+} from '@onekeyhq/shared/types/setting';
 
 import { EDBAccountType } from '../../dbs/local/consts';
 import localDb from '../../dbs/local/localDb';
@@ -5871,14 +5874,16 @@ class ServiceAccount extends ServiceBase {
   async removeKeylessWalletWithCapability({
     capability,
     expectedIdentity,
+    expectedKeylessRetired,
     operationId,
     lifecycleRevision,
   }: {
     capability: IKeylessWalletRemovalCapability;
     expectedIdentity: IKeylessWalletRemovalIdentity;
+    expectedKeylessRetired: boolean;
     operationId: string;
     lifecycleRevision: number;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const wallet = await this.getWalletSafe({
       walletId: expectedIdentity.walletId,
     });
@@ -5890,29 +5895,25 @@ class ServiceAccount extends ServiceBase {
       lifecycleRevision,
     });
 
-    // Remove the parent first. The identity journal can detect this durable
-    // boundary after a crash and resume child cleanup without another
-    // password; deleting children first could lose them while the surviving
-    // parent made recovery incorrectly conclude that no removal had started.
-    await localDb.removeWallet({
-      walletId: expectedIdentity.walletId,
-    });
-    await this.removeChildBotWalletsForKeylessParent({
-      parentKeylessWalletId: expectedIdentity.walletId,
-    });
+    return this.removeAuthorizedKeylessWallet(
+      expectedIdentity.walletId,
+      expectedKeylessRetired,
+    );
   }
 
   async removeMalformedKeylessWalletWithCapability({
     capability,
     expectedFingerprint,
+    expectedKeylessRetired,
     operationId,
     lifecycleRevision,
   }: {
     capability: IMalformedKeylessWalletRemovalCapability;
     expectedFingerprint: IMalformedKeylessWalletFingerprint;
+    expectedKeylessRetired: boolean;
     operationId: string;
     lifecycleRevision: number;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const wallet = await this.getWalletSafe({
       walletId: expectedFingerprint.walletId,
     });
@@ -5924,10 +5925,33 @@ class ServiceAccount extends ServiceBase {
       lifecycleRevision,
     });
 
-    await localDb.removeWallet({ walletId: expectedFingerprint.walletId });
+    return this.removeAuthorizedKeylessWallet(
+      expectedFingerprint.walletId,
+      expectedKeylessRetired,
+    );
+  }
+
+  private async removeAuthorizedKeylessWallet(
+    walletId: string,
+    expectedKeylessRetired: boolean,
+  ): Promise<boolean> {
+    // Settings can refresh while getWalletSafe is pending. Keep this check
+    // adjacent to the first destructive write for both kinds of capability.
+    const { phase } =
+      await this.backgroundApi.serviceSetting.getEffectiveKeylessSunsetConfig();
+    if (phase === EKeylessSunsetPhase.Retired && !expectedKeylessRetired) {
+      return false;
+    }
+
+    // Remove the parent first. The identity journal can detect this durable
+    // boundary after a crash and resume child cleanup without another
+    // password; deleting children first could lose them while the surviving
+    // parent made recovery incorrectly conclude that no removal had started.
+    await localDb.removeWallet({ walletId });
     await this.removeChildBotWalletsForKeylessParent({
-      parentKeylessWalletId: expectedFingerprint.walletId,
+      parentKeylessWalletId: walletId,
     });
+    return true;
   }
 
   /**

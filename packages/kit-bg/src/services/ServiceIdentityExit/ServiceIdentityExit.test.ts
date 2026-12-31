@@ -28,17 +28,22 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type {
+  IIdentityExitIntent,
   IIdentityExitOAuthHandoff,
   IIdentityExitPlan,
   IIdentityExitPlanId,
 } from '@onekeyhq/shared/types/prime/identityExitTypes';
 import { EPrimeAuthSessionSource } from '@onekeyhq/shared/types/prime/primeTypes';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
+import localDb from '../../dbs/local/localDb';
+import mockSimpleDb from '../../dbs/simple/simpleDb';
 import { devSettingsPersistAtom } from '../../states/jotai/atoms/devSettings';
 import {
   primePersistAtom,
   primePersistAtomInitialValue,
 } from '../../states/jotai/atoms/prime';
+import ServiceAccount from '../ServiceAccount/ServiceAccount';
 import {
   readPersistedAccessTokenBySessionSourceStrict,
   revokeAuthSessionTokenOnServerBestEffort,
@@ -57,6 +62,16 @@ import ServiceIdentityExit, {
 
 import type { IDBWallet } from '../../dbs/local/types';
 import type { IIdentityExitJournalEntry } from '../../dbs/simple/entity/SimpleDbEntityPrime';
+
+jest.mock('../../dbs/local/localDb', () => ({
+  __esModule: true,
+  default: { getWalletSafe: jest.fn(), removeWallet: jest.fn() },
+}));
+
+jest.mock('../../dbs/simple/simpleDb', () => ({
+  __esModule: true,
+  default: { botWallet: { getBotWalletsForParent: jest.fn(async () => []) } },
+}));
 
 jest.mock('../ServicePrime/primeAuthSessionAccess', () => ({
   readPersistedAccessTokenBySessionSourceStrict: jest.fn(),
@@ -110,12 +125,10 @@ function createFixture({
   const promptPasswordVerify = jest.fn().mockResolvedValue({
     password: 'encoded-password',
   });
-  const removeKeylessWalletWithCapability = jest
-    .fn()
-    .mockResolvedValue(undefined);
+  const removeKeylessWalletWithCapability = jest.fn().mockResolvedValue(true);
   const removeMalformedKeylessWalletWithCapability = jest
     .fn()
-    .mockResolvedValue(undefined);
+    .mockResolvedValue(true);
   const commitIdentityExitLocalState = jest
     .fn()
     .mockResolvedValue({ status: 'committed', revision: 11 });
@@ -351,6 +364,11 @@ function createFixture({
     },
   );
   const backgroundApi = {
+    serviceSetting: {
+      getEffectiveKeylessSunsetConfig: jest.fn(async () => ({
+        phase: EKeylessSunsetPhase.Active,
+      })),
+    },
     simpleDb: {
       prime: {
         getIdentityLifecycleRevision: jest.fn(async () => {
@@ -806,9 +824,14 @@ describe('ServiceIdentityExit', () => {
       });
       expectReadyPlan(plan);
       expect(plan.presentation).toEqual({ type: 'switchEnvironment' });
-      expect(plan.confirmation).toEqual({
-        type: wallet ? 'keylessRemovalAcknowledgement' : 'normal',
-      });
+      expect(plan.confirmation).toEqual(
+        wallet
+          ? {
+              type: 'keylessRemovalAcknowledgement',
+              expectedKeylessRetired: false,
+            }
+          : { type: 'normal' },
+      );
       expect(fixture.commitIdentityExitLocalState).not.toHaveBeenCalled();
 
       await expect(
@@ -1263,6 +1286,298 @@ describe('ServiceIdentityExit', () => {
     expect(fixture.setIdentityExitJournalEntry).not.toHaveBeenCalled();
   });
 
+  test.each([
+    'standard',
+    'linked logout',
+    'malformed',
+    'explicit local',
+    'explicit local malformed',
+  ])(
+    'blocks a recoverable %s plan after cloud recovery retires',
+    async (path) => {
+      const fixture = createFixture({
+        source:
+          path === 'linked logout'
+            ? EPrimeAuthSessionSource.KeylessOAuth
+            : undefined,
+        wallet: path.includes('malformed')
+          ? { ...keylessWallet, keylessDetailsInfo: undefined }
+          : keylessWallet,
+      });
+      const { serviceSetting, simpleDb, serviceAccount } =
+        fixture.backgroundApi;
+      if (path.startsWith('explicit local')) {
+        simpleDb.prime.getAuthSessionSource.mockResolvedValue(undefined);
+        simpleDb.prime.getEffectiveAuthSessionSource.mockResolvedValue(
+          undefined,
+        );
+      }
+      serviceSetting.getEffectiveKeylessSunsetConfig.mockResolvedValue({
+        phase: EKeylessSunsetPhase.RecoveryOnly,
+      });
+      const plan = await fixture.service.prepareIdentityExit(
+        path === 'linked logout'
+          ? { type: 'logoutOneKeyId', scene: 'profile' }
+          : {
+              type: 'removeKeyless',
+              expectedWalletId: keylessWallet.id,
+              scene: 'accountSelector',
+            },
+      );
+      expectReadyPlan(plan);
+      serviceSetting.getEffectiveKeylessSunsetConfig.mockResolvedValue({
+        phase: EKeylessSunsetPhase.Retired,
+      });
+      await expect(
+        fixture.service.executeIdentityExit({
+          planId: plan.planId,
+          acknowledgement: 'keylessWalletRemoval',
+        }),
+      ).resolves.toMatchObject({
+        status: 'blocked',
+        code: 'STATE_CHANGED',
+        reason: 'keylessRecoveryRetired',
+        message: expect.stringMatching(/confirm/i),
+      });
+      expect(fixture.removeKeylessWalletWithCapability).not.toHaveBeenCalled();
+      expect(
+        fixture.removeMalformedKeylessWalletWithCapability,
+      ).not.toHaveBeenCalled();
+      expect(
+        fixture.cleanupKeylessWalletCredentialStorage,
+      ).not.toHaveBeenCalled();
+      expect(fixture.commitIdentityExitLocalState).not.toHaveBeenCalled();
+      expect(fixture.logoutPrimeServerSessionBestEffort).not.toHaveBeenCalled();
+      expect(fixture.setIdentityExitJournalEntry).not.toHaveBeenCalled();
+      expect(await serviceAccount.getKeylessWallet()).toMatchObject({
+        id: keylessWallet.id,
+      });
+      expect(isIdentityRecoveryReady()).toBe(true);
+    },
+  );
+
+  describe.each([
+    'standard',
+    'linked logout',
+    'malformed',
+    'explicit local',
+    'explicit local malformed',
+    'environment switch',
+    'OAuth switch',
+    'malformed OAuth switch',
+  ])('last wallet read during %s', (path) => {
+    const { RecoveryOnly, Retired } = EKeylessSunsetPhase;
+    test.each([
+      [RecoveryOnly, Retired, 'blocked'],
+      [RecoveryOnly, RecoveryOnly, 'completed'],
+      [Retired, Retired, 'completed'],
+    ] as const)('%s to %s returns %s', async (before, after, status) => {
+      const wallet = path.includes('malformed')
+        ? { ...keylessWallet, keylessDetailsInfo: undefined }
+        : keylessWallet;
+      const fixture = createFixture({
+        source:
+          path === 'linked logout'
+            ? EPrimeAuthSessionSource.KeylessOAuth
+            : undefined,
+        wallet,
+      });
+      const { serviceSetting, simpleDb } = fixture.backgroundApi;
+      let intent: IIdentityExitIntent = {
+        type: 'removeKeyless',
+        expectedWalletId: wallet.id,
+        scene: 'accountSelector',
+      };
+      if (path.startsWith('explicit local')) {
+        simpleDb.prime.getAuthSessionSource.mockResolvedValue(undefined);
+        simpleDb.prime.getEffectiveAuthSessionSource.mockResolvedValue(
+          undefined,
+        );
+      } else if (path === 'linked logout') {
+        intent = { type: 'logoutOneKeyId', scene: 'profile' };
+      } else if (path === 'environment switch') {
+        intent = { type: 'switchEnvironment', scene: 'devSettings' };
+      } else if (path.includes('OAuth switch')) {
+        jest
+          .mocked(primePersistAtom.get)
+          .mockResolvedValue(primePersistAtomInitialValue);
+        simpleDb.prime.getOneKeyIdAuthState.mockResolvedValue('loggedOut');
+        simpleDb.prime.getEffectiveAuthSessionSource.mockResolvedValue(
+          undefined,
+        );
+        intent = {
+          type:
+            path === 'OAuth switch' ? 'switchOAuth' : 'recoverMalformedKeyless',
+          expectedWalletId: wallet.id,
+          nextProvider: EOAuthSocialLoginProvider.Apple,
+          scene: 'oneKeyIdLogin',
+        };
+      }
+      serviceSetting.getEffectiveKeylessSunsetConfig.mockResolvedValue({
+        phase: before,
+      });
+      const plan = await fixture.service.prepareIdentityExit(intent);
+      expectReadyPlan(plan);
+
+      // Exercise the real capability checks and pause only the final database read.
+      const account = new ServiceAccount({
+        backgroundApi: fixture.backgroundApi,
+      });
+      fixture.removeKeylessWalletWithCapability.mockImplementation(
+        account.removeKeylessWalletWithCapability.bind(account),
+      );
+      fixture.removeMalformedKeylessWalletWithCapability.mockImplementation(
+        account.removeMalformedKeylessWalletWithCapability.bind(account),
+      );
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const removeWallet = jest.spyOn(localDb, 'removeWallet');
+      jest.mocked(localDb).getWalletSafe.mockImplementationOnce(async () => {
+        entered.resolve();
+        await release.promise;
+        return wallet;
+      });
+      const result = fixture.service.executeIdentityExit({
+        planId: plan.planId,
+        acknowledgement: 'keylessWalletRemoval',
+      });
+      try {
+        await Promise.race([entered.promise, result]);
+        expect(isIdentityRecoveryReady()).toBe(false);
+        expect(Object.values(fixture.journalState)).toEqual([
+          expect.objectContaining({ status: 'executing' }),
+        ]);
+        serviceSetting.getEffectiveKeylessSunsetConfig.mockResolvedValue({
+          phase: after,
+        });
+      } finally {
+        release.resolve();
+      }
+      const receipt = await result;
+      expect(isIdentityRecoveryReady()).toBe(true);
+      if (status === 'blocked') {
+        expect(removeWallet).not.toHaveBeenCalled();
+        expect(
+          mockSimpleDb.botWallet.getBotWalletsForParent,
+        ).not.toHaveBeenCalled();
+        expect(receipt).toMatchObject({
+          status,
+          code: 'STATE_CHANGED',
+          reason: 'keylessRecoveryRetired',
+        });
+        expect(fixture.journalState).toEqual({});
+        expect(
+          fixture.cleanupKeylessWalletCredentialStorage,
+        ).not.toHaveBeenCalled();
+        expect(fixture.commitIdentityExitLocalState).not.toHaveBeenCalled();
+        expect(
+          fixture.logoutPrimeServerSessionBestEffort,
+        ).not.toHaveBeenCalled();
+      } else {
+        expect(receipt).toMatchObject({ status, removedWalletId: wallet.id });
+        expect(removeWallet).toHaveBeenCalledTimes(1);
+        expect(removeWallet).toHaveBeenCalledWith({
+          walletId: wallet.id,
+        });
+      }
+    });
+  });
+
+  test('keeps the confirmed recovery state independent of the UI plan object', async () => {
+    const fixture = createFixture();
+    const plan = await fixture.service.prepareIdentityExit({
+      type: 'removeKeyless',
+      expectedWalletId: keylessWallet.id,
+      scene: 'accountSelector',
+    });
+    expectReadyPlan(plan);
+    expect(plan.confirmation).toMatchObject({ expectedKeylessRetired: false });
+    // Web and desktop can return the plan without crossing a JS heap boundary.
+    if (plan.confirmation.type === 'keylessRemovalAcknowledgement') {
+      plan.confirmation.expectedKeylessRetired = true;
+    }
+    fixture.backgroundApi.serviceSetting.getEffectiveKeylessSunsetConfig.mockResolvedValue(
+      { phase: EKeylessSunsetPhase.Retired },
+    );
+    await expect(
+      fixture.service.executeIdentityExit({
+        planId: plan.planId,
+        acknowledgement: 'keylessWalletRemoval',
+      }),
+    ).resolves.toMatchObject({
+      status: 'blocked',
+      reason: 'keylessRecoveryRetired',
+    });
+    expect(fixture.removeKeylessWalletWithCapability).not.toHaveBeenCalled();
+  });
+
+  test('abandons a pending removal if recovery retires during the journal write', async () => {
+    const fixture = createFixture();
+    const { serviceSetting } = fixture.backgroundApi;
+    const plan = await fixture.service.prepareIdentityExit({
+      type: 'removeKeyless',
+      expectedWalletId: keylessWallet.id,
+      scene: 'accountSelector',
+    });
+    expectReadyPlan(plan);
+    fixture.setIdentityExitJournalEntry.mockImplementationOnce(
+      async (entry) => {
+        fixture.journalState[entry.operationId] = entry;
+        serviceSetting.getEffectiveKeylessSunsetConfig.mockResolvedValue({
+          phase: EKeylessSunsetPhase.Retired,
+        });
+      },
+    );
+    await expect(
+      fixture.service.executeIdentityExit({
+        planId: plan.planId,
+        acknowledgement: 'keylessWalletRemoval',
+      }),
+    ).resolves.toMatchObject({
+      status: 'blocked',
+      reason: 'keylessRecoveryRetired',
+    });
+    expect(fixture.removeKeylessWalletWithCapability).not.toHaveBeenCalled();
+    expect(fixture.journalState).toEqual({});
+    expect(isIdentityRecoveryReady()).toBe(true);
+  });
+
+  test.each([EKeylessSunsetPhase.RecoveryOnly, EKeylessSunsetPhase.Retired])(
+    'removes after acknowledgement of the current %s warning',
+    async (phase) => {
+      const fixture = createFixture();
+      fixture.backgroundApi.serviceSetting.getEffectiveKeylessSunsetConfig.mockResolvedValue(
+        { phase },
+      );
+      const plan = await fixture.service.prepareIdentityExit({
+        type: 'removeKeyless',
+        expectedWalletId: keylessWallet.id,
+        scene: 'accountSelector',
+      });
+      expectReadyPlan(plan);
+      expect(plan.confirmation).toEqual({
+        type: 'keylessRemovalAcknowledgement',
+        expectedKeylessRetired: phase === EKeylessSunsetPhase.Retired,
+      });
+      fixture.backgroundApi.serviceSetting.getEffectiveKeylessSunsetConfig.mockClear();
+      await expect(
+        fixture.service.executeIdentityExit({
+          planId: plan.planId,
+          acknowledgement: 'keylessWalletRemoval',
+        }),
+      ).resolves.toMatchObject({
+        status: 'completed',
+        removedWalletId: keylessWallet.id,
+      });
+      expect(
+        fixture.backgroundApi.serviceSetting.getEffectiveKeylessSunsetConfig,
+      ).toHaveBeenCalled();
+      expect(fixture.removeKeylessWalletWithCapability).toHaveBeenCalledTimes(
+        1,
+      );
+    },
+  );
+
   test('requires explicit acknowledgement before Keyless removal', async () => {
     const fixture = createFixture();
     const plan = await fixture.service.prepareIdentityExit({
@@ -1273,6 +1588,7 @@ describe('ServiceIdentityExit', () => {
     expectReadyPlan(plan);
     expect(plan.confirmation).toEqual({
       type: 'keylessRemovalAcknowledgement',
+      expectedKeylessRetired: false,
     });
 
     await expect(

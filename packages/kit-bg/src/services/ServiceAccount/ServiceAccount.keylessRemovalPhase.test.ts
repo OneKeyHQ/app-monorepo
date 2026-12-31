@@ -119,6 +119,7 @@ import {
   revealEntropyToMnemonic,
 } from '@onekeyhq/core/src/secret';
 import { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import localDb from '../../dbs/local/localDb';
 import simpleDb from '../../dbs/simple/simpleDb';
@@ -469,7 +470,15 @@ describe('ServiceAccount Keyless removal phase', () => {
       .mockImplementation(async () => {
         phaseOrder.push('parent');
       });
-    const service = new ServiceAccount({ backgroundApi: {} });
+    const service = new ServiceAccount({
+      backgroundApi: {
+        serviceSetting: {
+          getEffectiveKeylessSunsetConfig: async () => ({
+            phase: EKeylessSunsetPhase.RecoveryOnly,
+          }),
+        },
+      },
+    });
     jest.spyOn(service, 'getWalletSafe').mockResolvedValue(keylessWallet);
     const finalizeRemovedKeylessWalletSideEffects = jest
       .spyOn(service, 'finalizeRemovedKeylessWalletSideEffects')
@@ -486,10 +495,11 @@ describe('ServiceAccount Keyless removal phase', () => {
       service.removeKeylessWalletWithCapability({
         capability,
         expectedIdentity,
+        expectedKeylessRetired: false,
         operationId,
         lifecycleRevision,
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(true);
 
     expect(phaseOrder).toEqual(['parent', 'children']);
     expect(removeWallet).toHaveBeenCalledWith({

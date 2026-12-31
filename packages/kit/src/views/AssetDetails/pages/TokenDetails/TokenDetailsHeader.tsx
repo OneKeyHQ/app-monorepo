@@ -868,8 +868,9 @@ function TokenDetailsHeaderContent({
                 <ReviewControl>
                   <ActionBuy
                     disabled={showLoadingState}
+                    buyBlockedByKeylessSunset={blockReason === 'keylessSunset'}
                     isTabView={isTabView}
-                    walletId={wallet?.id ?? ''}
+                    walletId={wallet?.id ?? walletId}
                     networkId={networkId}
                     accountId={accountId}
                     walletType={wallet?.type}

@@ -123,17 +123,15 @@ function getBaseOneKeyIdLogoutDialogContent({
 export function getOneKeyIdLogoutDialogContent({
   intl,
   plan,
-  isKeylessRetired = false,
 }: {
   intl: IntlShape;
   plan: IReadyIdentityExitPlan;
-  isKeylessRetired?: boolean;
 }): IOneKeyIdLogoutDialogContentConfig {
   const content = getBaseOneKeyIdLogoutDialogContent({ intl, plan });
   if (plan.confirmation.type !== 'keylessRemovalAcknowledgement') {
     return content;
   }
-  const removal = isKeylessRetired
+  const removal = plan.confirmation.expectedKeylessRetired
     ? getRetiredKeylessRemovalCopy(intl.locale)
     : {
         description: intl.formatMessage({

@@ -24,10 +24,64 @@ const hardware = { type: 'hardware', credentialId: 'hw-cred-1' };
 describe('ServiceKeylessCloudSync software-source shutdown', () => {
   beforeEach(() => jest.clearAllMocks());
 
+  it('does not clear a hardware source published while the credential read was pending', async () => {
+    const clearCachedSyncCredential = jest.fn(async () => undefined);
+    const service = new ServiceKeylessCloudSync({
+      backgroundApi: {
+        serviceSetting: {
+          getEffectiveKeylessSunsetConfig: async () => ({
+            phase: RecoveryOnly,
+          }),
+        },
+        servicePrimeCloudSync: { clearCachedSyncCredential },
+      },
+    });
+    const clear = jest.spyOn(service.keylessCloudSyncCredentialCache, 'clear');
+    const before = {
+      isCloudSyncEnabledKeyless: true,
+      currentCloudSyncKeylessWalletId: 'hd-keyless-1',
+    };
+    const committed = {
+      ...before,
+      currentCloudSyncKeylessWalletId: hardware.credentialId,
+      hardwareCloudSyncKeySource: hardware,
+    };
+    let state = before;
+    mockSync.get.mockImplementation(async () => state);
+    mockSync.set.mockImplementation(
+      async (update: (value: typeof before) => typeof before) => {
+        state = update(state);
+      },
+    );
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    mockStorage.getCredential.mockImplementationOnce(async () => {
+      entered.resolve();
+      await release.promise;
+      return { source: { type: 'keyless' } };
+    });
+    const cleanup = service.disableSoftwareKeylessCloudSyncIfSunset();
+    await entered.promise;
+    state = committed;
+    service.currentCloudSyncKeylessWalletIdCache = hardware.credentialId;
+    release.resolve();
+
+    await expect(cleanup).resolves.toBe(false);
+    expect(state).toEqual(committed);
+    expect(service.currentCloudSyncKeylessWalletIdCache).toBe(
+      hardware.credentialId,
+    );
+    expect(clear).not.toHaveBeenCalled();
+    expect(clearCachedSyncCredential).not.toHaveBeenCalled();
+    expect(mockStorage.removeAllCredentials).not.toHaveBeenCalled();
+  });
+
   it.each([
     [RecoveryOnly, 'software', true],
     [Retired, 'software', true],
     [Active, 'software', false],
+    [Retired, 'already disabled', false],
+    [RecoveryOnly, 'credential read failed', false],
     [Retired, 'hardware', false],
     [RecoveryOnly, 'hardware credential only', false],
   ] as const)(
@@ -42,10 +96,10 @@ describe('ServiceKeylessCloudSync software-source shutdown', () => {
           servicePrimeCloudSync: { clearCachedSyncCredential },
         },
       });
-      const walletId =
-        source === 'software' ? 'hd-keyless-1' : hardware.credentialId;
+      const isHardware = source.startsWith('hardware');
+      const walletId = isHardware ? hardware.credentialId : 'hd-keyless-1';
       const initial = {
-        isCloudSyncEnabledKeyless: true,
+        isCloudSyncEnabledKeyless: source !== 'already disabled',
         currentCloudSyncKeylessWalletId: walletId,
         hardwareCloudSyncKeySource:
           source === 'hardware' ? hardware : undefined,
@@ -60,8 +114,13 @@ describe('ServiceKeylessCloudSync software-source shutdown', () => {
       );
       mockStorage.getCredential.mockResolvedValue({
         keylessWalletId: walletId,
-        source: source === 'software' ? { type: 'keyless' } : hardware,
+        source: isHardware ? hardware : undefined,
       });
+      if (source === 'credential read failed') {
+        mockStorage.getCredential.mockRejectedValueOnce(
+          new Error('read failed'),
+        );
+      }
 
       expect(await service.disableSoftwareKeylessCloudSyncIfSunset()).toBe(
         shouldDisable,

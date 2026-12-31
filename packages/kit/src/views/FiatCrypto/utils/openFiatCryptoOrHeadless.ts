@@ -22,6 +22,8 @@ export type ITryOpenHeadlessBuyParams = {
   // (IFiatCryptoTokenListWithNetworks.fetchedAt). The row decides native vs
   // web only while this is recent, see HEADLESS_BUY_ROW_MAX_AGE_MS.
   tokenFetchedAt?: number;
+  // A block after lookup consumes the tap, including the web fallback.
+  shouldBlockBuy?: () => Promise<boolean>;
   // Launching surface — analytics only.
   entryFrom: EHeadlessBuyEntry;
 };
@@ -100,10 +102,8 @@ function logEntryDecision(
   });
 }
 
-// The single choke point for every buy entry. Returns true if it navigated to
-// the native Headless buy page (the caller must stop); returns false when the
-// native path isn't available, so the caller runs its existing web-widget flow
-// unchanged. Buy-only — sell always stays on the web widget.
+// Returns true when the tap was handled (native navigation or a policy block).
+// Only false allows the caller to fall back to the web widget.
 //
 // Spliced in ahead of `generateWidgetUrl` at every buy entry — keep this list
 // in sync when adding an 8th: ActionBuy's openFiatCryptoWidget (also serves
@@ -151,6 +151,10 @@ export async function tryOpenHeadlessBuy(
         ? undefined
         : HEADLESS_BUY_ROW_RECHECK_TIMEOUT_MS,
     );
+    // Revalidate before acting on either a native result or a fallback.
+    if (params.shouldBlockBuy && (await params.shouldBlockBuy())) {
+      return true;
+    }
     if (lookup.answered) {
       resolvedToken = lookup.token;
       tokenSource = 'lookup';
