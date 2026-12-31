@@ -128,6 +128,7 @@ import {
   EarnOffersBesideLayout,
 } from './EarnOffersBesideLayout';
 import {
+  getEarnPaymentAssetId,
   parseEarnProtocolOfferKey,
   parsePickedPayTokenKey,
 } from './earnRouter.utils';
@@ -2971,7 +2972,11 @@ function EarnOffersDepositContent({
     (value: string) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
       const previousAmount = typedAmountRef.current;
-      const isMountEcho = value !== '' && value === previousAmount;
+      // The amount input normalizes trailing zeroes on mount.
+      const isMountEcho =
+        value !== '' &&
+        !!previousAmount &&
+        new BigNumber(value).eq(previousAmount);
       const isResolverPendingNow =
         isPendingPayCurrencyResolutionRef.current ||
         ((!activeEffectivePayKeyRef.current ||
@@ -3417,6 +3422,8 @@ function EarnOffersDepositContent({
         const targetNetworkId = getOfferNetworkId(offer);
         const typed = typedAmountRef.current;
         const selectedPayKey = payKeyRef.current;
+        const currency = amountPayCurrencyRef.current;
+        const paymentAsset = getEarnPaymentAssetId(payTokenRef.current);
         const indexedAccountId =
           detailsSelection.indexedAccountId ||
           detailsAccount.indexedAccount?.id;
@@ -3439,6 +3446,9 @@ function EarnOffersDepositContent({
         if (
           !(await detailsOwner.verifyCurrent()) ||
           !isCurrent() ||
+          isScopedDraftCurrent?.() === false ||
+          amountPayCurrencyRef.current !== currency ||
+          getEarnPaymentAssetId(payTokenRef.current) !== paymentAsset ||
           typedAmountRef.current !== typed ||
           payKeyRef.current !== selectedPayKey
         )
@@ -3496,6 +3506,12 @@ function EarnOffersDepositContent({
           vaultName: offer.item.provider.vaultName,
           logoURI: logoOf(offerSymbol) ?? logoURI,
           ...carried,
+          draftAccountId:
+            detailsSelection.othersWalletAccountId || indexedAccountId,
+          initialAmountPayAsset: paymentAsset,
+          initialAmountPaySymbol: currency?.startsWith('KEY:')
+            ? undefined
+            : currency,
         });
       } finally {
         detailsInFlight.current = false;
@@ -3507,6 +3523,7 @@ function EarnOffersDepositContent({
       detailsSelection.othersWalletAccountId,
       detailsOwner,
       detailsScope,
+      isScopedDraftCurrent,
       isPhoneSheet,
       logoOf,
       logoURI,
@@ -3950,6 +3967,7 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
       ? getEarnDraftExternalIdentity(activeAccount.dbAccount, accountId)
       : undefined;
   const initialIdentity = useRef(currentIdentity);
+  const initialSelection = useRef(selector.captured.selectionKey);
   const drafts = useRef(
     new Map<
       string,
@@ -3963,16 +3981,22 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
     >(),
   );
   const seeded = useRef(false);
-  const ready = Boolean(
-    isExternal && owner.isReady && owner.ownerToken && owner.isCurrent(),
-  );
-  const ownerKey = ready ? JSON.stringify([accountId, owner.ownerToken]) : '';
-  const canUseInitial = Boolean(
-    props.draftOwner
-      ? props.draftOwner.accountId === accountId &&
-          props.draftOwner.ownerToken === owner.ownerToken
-      : initialIdentity.current && initialIdentity.current === currentIdentity,
-  );
+  const ready = isExternal
+    ? Boolean(owner.isReady && owner.ownerToken && owner.isCurrent())
+    : !selectedAccount.indexedAccountId ||
+      selectedAccount.indexedAccountId === activeAccount.indexedAccount?.id;
+  const ownerKey = isExternal
+    ? JSON.stringify([accountId, owner.ownerToken])
+    : selector.captured.selectionKey;
+  const canUseInitial = isExternal
+    ? Boolean(
+        props.draftOwner
+          ? props.draftOwner.accountId === accountId &&
+              props.draftOwner.ownerToken === owner.ownerToken
+          : initialIdentity.current &&
+              initialIdentity.current === currentIdentity,
+      )
+    : !props.draftOwner && initialSelection.current === ownerKey;
   const initialDraft = useMemo<
     | {
         amount?: string;
@@ -4012,23 +4036,19 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
   }, [ready, ownerKey, initialDraft]);
 
   const columns = useIsEarnWindowColumns();
-  if (!isExternal) return <EarnOffersDepositContent {...props} />;
-  const isScopedDraftCurrent = () =>
-    ready && owner.isCurrent() && selector.isCurrent();
-  const updateDraft = (
-    change: {
-      amount?: string;
-      amountPayCurrency?: string;
-      amountPayKey?: string;
-      payKey?: string;
-      strategyPickedPayKey?: string;
-    },
-    kind: 'amount' | 'payKey',
-  ) => {
+  const isScopedDraftCurrent = isExternal
+    ? () => ready && owner.isCurrent() && selector.isCurrent()
+    : selector.isSelectionCurrent;
+  const updateDraft = (change: {
+    amount?: string;
+    amountPayCurrency?: string;
+    amountPayKey?: string;
+    payKey?: string;
+    strategyPickedPayKey?: string;
+  }) => {
     if (!isScopedDraftCurrent()) return;
     const previous = drafts.current.get(ownerKey) ?? draft ?? {};
     drafts.current.set(ownerKey, { ...previous, ...change });
-    if (kind === 'amount') props.onAmountChange?.(change.amount ?? '');
   };
   const form = (
     <EarnOffersDepositContent
@@ -4046,20 +4066,17 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
       startAmountPayKey={draft?.amountPayKey}
       isScopedDraftCurrent={isScopedDraftCurrent}
       onScopedAmountChange={(meta) =>
-        updateDraft(
-          {
-            amount: meta.amount,
-            amountPayCurrency: meta.amountPayCurrency,
-            amountPayKey: meta.amountPayKey,
-          },
-          'amount',
-        )
+        updateDraft({
+          amount: meta.amount,
+          amountPayCurrency: meta.amountPayCurrency,
+          amountPayKey: meta.amountPayKey,
+        })
       }
       onScopedPayKeyChange={(value, strategyPickedValue) =>
-        updateDraft(
-          { payKey: value, strategyPickedPayKey: strategyPickedValue },
-          'payKey',
-        )
+        updateDraft({
+          payKey: value,
+          strategyPickedPayKey: strategyPickedValue,
+        })
       }
     />
   );

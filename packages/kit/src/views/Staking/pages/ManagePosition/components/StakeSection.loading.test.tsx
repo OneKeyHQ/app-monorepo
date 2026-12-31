@@ -5931,7 +5931,7 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
   mockPayToken = ethStalePayToken;
   mockPayHeldTokens = [ethStalePayToken];
   mockAvailablePayTokens = [ethStalePayToken];
-  const drawStaleRestore = () => (
+  const drawStaleRestore = (initialAmountPayAsset?: string) => (
     <StakeSection
       accountId="account-1"
       networkId="evm--1"
@@ -5942,11 +5942,12 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
         symbol: 'USDC',
         vault: '0x7777777777777777777777777777777777777777',
       }}
-      initialAmount="5"
+      initialAmount="5.00"
       onAmountChange={onRestoredAmountSpy}
       payWith={{
         acrossNetworks: true,
         initialAmountPaySymbol: 'USDT',
+        initialAmountPayAsset,
       }}
     />
   );
@@ -5958,6 +5959,9 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
     expect(lastProps?.isPaymentSelectionBlocked).toBe(true);
     lastProps?.onAmountChange?.('5');
   });
+  expect(mockSwapRender.mock.lastCall?.[0]?.isPaymentSelectionBlocked).toBe(
+    true,
+  );
   expect(onRestoredAmountSpy).not.toHaveBeenCalledWith('');
 
   // Fresh balances return ($1 ETH + $10 USDT, isFreshLoaded=true): switches to USDT and keeps '5'
@@ -5972,6 +5976,15 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
   expect(finalSwapProps?.isDisabled).toBe(false);
   expect(onRestoredAmountSpy).not.toHaveBeenCalledWith('');
   staleRestoreView.unmount();
+  for (const source of [
+    'evm--42161|0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9',
+    'evm--1|0x7777777777777777777777777777777777777777',
+  ]) {
+    const changedAsset = render(drawStaleRestore(source));
+    expect(onRestoredAmountSpy).toHaveBeenCalledWith('');
+    changedAsset.unmount();
+    onRestoredAmountSpy.mockClear();
+  }
 
   // R20-01: Direct Stake / Aave Supply provisional USDC cache while '5' USDT draft is pending confirmation disables direct stake & blocks onConfirm
   mockPayLoaded = true;

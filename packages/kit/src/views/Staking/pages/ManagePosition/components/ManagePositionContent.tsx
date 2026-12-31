@@ -95,6 +95,7 @@ export type IManagePositionPayWith = {
   preferDepositToken?: boolean;
   selectedKey?: string;
   preferSymbol?: string;
+  initialAmountPayAsset?: string;
   initialAmountPaySymbol?: string;
   onSelectedKeyChange?: (key: string) => void;
   onHandoffAmount?: (handoff: {

@@ -728,6 +728,21 @@ export function normalizeEarnPayTokenAddress({
         '');
 }
 
+export function getEarnPaymentAssetId(token?: {
+  networkId?: string;
+  address?: string;
+  isNative?: boolean;
+}) {
+  if (!token?.networkId || (!token.isNative && !token.address))
+    return undefined;
+  const address = normalizeEarnPayTokenAddress({
+    ...token,
+    networkId: token.networkId,
+  });
+  if (!token.isNative && !address) return undefined;
+  return `${token.networkId}|${address}`;
+}
+
 export function isPayWithTokenSelected({
   token,
   selectedToken,

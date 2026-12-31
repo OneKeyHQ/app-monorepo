@@ -473,6 +473,10 @@ jest.mock('./EarnOfferOptionCard', () => ({
 }));
 jest.mock('./earnRouter.utils', () => ({
   BETTER_RATE_MIN_GAIN: 1,
+  getEarnPaymentAssetId:
+    jest.requireActual<typeof import('./earnRouter.utils')>(
+      './earnRouter.utils',
+    ).getEarnPaymentAssetId,
   parseEarnProtocolOfferKey:
     jest.requireActual<typeof import('./earnRouter.utils')>(
       './earnRouter.utils',
@@ -1037,6 +1041,31 @@ it('drops the previous balance when the active account changes', () => {
   if (previous)
     previous.current = { title: 'Deposit', tokenSymbol: 'USDC', balance: '2' };
   mockUseExternalActive = true;
+  view.rerender(form());
+  // The previous account has gone, but the next account is not ready yet.
+  expect(screen.queryByTestId('deposit-form')).toBeNull();
+  act(() => {
+    mockSelectorStore.set(selectedAccountsAtom(), {
+      0: {
+        ...defaultSelectedAccount(),
+        walletId: 'wallet-b',
+        indexedAccountId: 'indexed-b',
+      },
+    });
+    mockSelectorStore.set(activeAccountsAtom(), {
+      0: {
+        ...defaultActiveAccountInfo(),
+        ready: true,
+        indexedAccount: {
+          id: 'indexed-b',
+          name: 'B',
+          index: 1,
+          walletId: 'wallet-b',
+          idHash: 'b',
+        },
+      },
+    });
+  });
   view.rerender(form());
   expect(mockBox?.box).toBeDefined();
   expect(mockBox?.box).not.toBe(previous);
@@ -4821,7 +4850,7 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
         isPicked: false,
         resolveDefaultPaySymbol: realEthResolver,
       });
-      mockCurrentForm.onAmountChange?.('5');
+      mockCurrentForm.onAmountChange?.('5.00');
     });
     expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDT');
 
@@ -4862,7 +4891,7 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
         offerKey="legacy:eth-morpho-usdc"
       />,
     );
-    expect(mockCurrentForm.initialAmount).toBe('5');
+    expect(mockCurrentForm.initialAmount).toBe('5.00');
     expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDT');
 
     // Child StakeSection reports USDC depositToken while wallet balances are not loaded yet (isAuthoritative: false)
@@ -5155,4 +5184,88 @@ it('keeps the focused form mounted when the window crosses both breakpoints', ()
     expect(mockFormMountCount).toBe(mounts);
     expect(document.activeElement).toBe(form);
   }
+});
+
+it('restores the HD draft only for its indexed account', () => {
+  mockUseExternalActive = true;
+  platformEnv.isDesktop = true;
+  const select = (name: string) => {
+    const indexedAccountId = `hd--wallet--${name}`;
+    mockSelectorStore.set(selectedAccountsAtom(), {
+      0: {
+        ...defaultSelectedAccount(),
+        walletId: 'hd--wallet',
+        indexedAccountId,
+      },
+    });
+    mockSelectorStore.set(activeAccountsAtom(), {
+      0: {
+        ...defaultActiveAccountInfo(),
+        ready: true,
+        indexedAccount: {
+          walletId: 'hd--wallet',
+          name,
+          index: name === 'A' ? 0 : 1,
+          idHash: indexedAccountId,
+          id: indexedAccountId,
+        },
+      },
+    });
+  };
+  select('A');
+  const draw = () => (
+    <EarnOffersDeposit symbol="USDC" networkId="evm--1" offerKey="a" />
+  );
+  const view = render(draw());
+  act(() => mockCurrentForm.onAmountChange?.('2'));
+  act(() =>
+    mockSelectorStore.set(selectedAccountsAtom(), {
+      0: {
+        ...defaultSelectedAccount(),
+        walletId: 'hd--wallet',
+        indexedAccountId: 'hd--wallet--B',
+      },
+    }),
+  );
+  view.rerender(draw());
+  expect(screen.queryByTestId('deposit-form')).toBeNull();
+  act(() => select('B'));
+  view.rerender(draw());
+  expect(mockCurrentForm.initialAmount).toBeUndefined();
+  act(() => mockCurrentForm.onAmountChange?.('1'));
+  act(() => select('A'));
+  view.rerender(draw());
+  expect(mockCurrentForm.initialAmount).toBe('2');
+});
+it('sends the original payment currency and owner with the protocol details draft', async () => {
+  mockColumns = true;
+  render(
+    <EarnOffersDeposit
+      routesBeside
+      symbol="USDC"
+      networkId="evm--1"
+      offerKey="a"
+    />,
+  );
+  act(() => mockCurrentForm.payWith?.onSelectedKeyChange?.('evm--42161|USDT'));
+  act(() => {
+    mockCurrentForm.payWith?.onTokenChange?.({
+      symbol: 'USDT',
+      networkId: 'evm--42161',
+      address: '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9',
+      isNative: false,
+      isPicked: true,
+    });
+    mockCurrentForm.onAmountChange?.('5');
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'details-a' }));
+  });
+  expect(mockPushProtocolDetails.mock.lastCall?.[1]).toMatchObject({
+    amount: '5',
+    initialAmountPaySymbol: 'USDT',
+    draftAccountId: 'indexed-a',
+    initialAmountPayAsset:
+      'evm--42161|0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9',
+  });
 });

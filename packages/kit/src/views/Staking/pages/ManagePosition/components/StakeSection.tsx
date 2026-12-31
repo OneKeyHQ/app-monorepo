@@ -67,6 +67,7 @@ import {
   checkEarnVaultQuote,
   findOffer,
   findPayToken,
+  getEarnPaymentAssetId,
   getEarnSwapDepositPreviewAmount,
   getPayTokenAddress,
   isOmittedEarnQuoteMinToAmount,
@@ -710,7 +711,11 @@ const StakeSectionContent = ({
       }
       const previousAmount =
         typedAmountRef.current ?? startAmountRef.current ?? '';
-      const isMountEcho = value !== '' && value === previousAmount;
+      // The amount input normalizes trailing zeroes on mount.
+      const isMountEcho =
+        value !== '' &&
+        !!previousAmount &&
+        new BigNumber(value).eq(previousAmount);
       typedAmountRef.current = value;
       if (value === '') {
         setStartAmount(undefined);
@@ -1871,13 +1876,27 @@ const StakeSectionContent = ({
   const expectedAmountPaySymbol =
     typedAmountPaySymbolRef.current ??
     payWith?.initialAmountPaySymbol?.toUpperCase();
+  const incomingAsset = payWith?.initialAmountPayAsset;
+  const differentSource = Boolean(
+    incomingAsset &&
+    incomingAsset !==
+      getEarnPaymentAssetId({
+        networkId: reportedPayNetworkId,
+        address: reportedPayToken
+          ? reportedPayAddress
+          : effectiveStakeTokenInfo?.token.address,
+        isNative: reportedPayToken
+          ? reportedPayIsNative
+          : effectiveStakeTokenInfo?.token.isNative,
+      }),
+  );
   const isPendingDraftCurrencyConfirm = Boolean(
     !handoff &&
     rawInputStartAmount &&
     !isPayAuthoritative &&
     !reportedPayIsPicked &&
     expectedAmountPaySymbol &&
-    expectedAmountPaySymbol !== provisionalPaySymbol,
+    (differentSource || expectedAmountPaySymbol !== provisionalPaySymbol),
   );
   const isUsdAiUsdcActualPay =
     isUSDai &&
@@ -1887,8 +1906,9 @@ const StakeSectionContent = ({
     !handoff &&
     rawInputStartAmount &&
     comparisonPaySymbol &&
-    ((expectedAmountPaySymbol &&
-      expectedAmountPaySymbol !== comparisonPaySymbol) ||
+    (differentSource ||
+      (expectedAmountPaySymbol &&
+        expectedAmountPaySymbol !== comparisonPaySymbol) ||
       (isUsdAiUsdcActualPay &&
         !validateAmountInputForStaking(rawInputStartAmount, 6))),
   );

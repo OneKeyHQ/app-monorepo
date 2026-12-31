@@ -31,6 +31,12 @@ let mockFooter: ReactNode;
 const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
 const mockRefresh = jest.fn(async () => {});
 
+jest.mock('../../hooks/useVerifiedExternalWalletOwner', () => ({
+  useVerifiedExternalWalletOwner: () => ({
+    isReady: true,
+    isCurrent: () => true,
+  }),
+}));
 jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
 jest.mock('react-intl', () => ({ useIntl: () => mockIntl }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -346,6 +352,29 @@ beforeEach(() => {
 // VAULT-01: while the vault's details are missing or failed, the wide page's
 // form keeps its side and its inputs and only its action is locked
 describe('wide vault page details lock', () => {
+  it.each(['indexed-a', 'indexed-b'])(
+    'checks the payment symbol and account of a carried draft from %s',
+    (draftAccountId) => {
+      const params = {
+        ...route.params,
+        amount: '5',
+        payKey: 'evm--42161|USDT',
+        draftAccountId,
+        initialAmountPayAsset:
+          'evm--42161|0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9',
+        initialAmountPaySymbol: 'USDT',
+      };
+      render(<EarnProtocolDetails route={{ ...route, params }} />);
+      const matches = draftAccountId === 'indexed-a';
+      expect(mockForm?.initialAmount).toBe(matches ? '5' : undefined);
+      expect(mockForm?.payWith?.initialAmountPaySymbol).toBe(
+        matches ? 'USDT' : undefined,
+      );
+      expect(mockForm?.payWith?.selectedKey).toBe(
+        matches ? params.payKey : undefined,
+      );
+    },
+  );
   // The wide layout is web, the extension and Electron alone: native takes
   // the phone layout at any width (decision 2.3), the case below
   it('locks the form action until details load, and again when they fail, on web, extension and Electron', () => {
