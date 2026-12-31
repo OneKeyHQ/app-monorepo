@@ -1556,6 +1556,7 @@ export type IEarnDesktopHoldOffer = {
   catalogOffer?: IEarnCatalogOffer;
   catalogCurrency?: string;
   catalogAsset?: Pick<IEarnHolding, 'assetId' | 'category'>;
+  strategyKind?: 'usdai-usdc';
 } & (
   | {
       kind: 'protocol';
@@ -2015,7 +2016,10 @@ export function buildOfferRows({
 // ---------- Earn table: an open token ----------
 
 /** One offer in an open token's list */
-export type IEarnDesktopTokenOffer = { catalogOffer?: IEarnCatalogOffer } & (
+export type IEarnDesktopTokenOffer = {
+  catalogOffer?: IEarnCatalogOffer;
+  strategyKind?: 'usdai-usdc';
+} & (
   | {
       kind: 'protocol';
       key: string;

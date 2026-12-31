@@ -278,4 +278,22 @@ describe("the picked card's layer (QA 12-10)", () => {
       '$bgSubdued',
     );
   });
+
+  it('renders top-left USDai Strategy corner badge only on usdai-usdc strategy cards (OK-70862)', () => {
+    const view = render(
+      <EarnOfferOptionCard testID="card" offer={offer} onSelect={jest.fn()} />,
+    );
+    expect(screen.queryByTestId('card-strategy-badge')).toBeNull();
+
+    view.rerender(
+      <EarnOfferOptionCard
+        testID="card"
+        offer={{ ...offer, strategyKind: 'usdai-usdc' }}
+        onSelect={jest.fn()}
+      />,
+    );
+    expect(screen.getByTestId('card-strategy-badge').textContent).toBe(
+      'USDai Strategy',
+    );
+  });
 });

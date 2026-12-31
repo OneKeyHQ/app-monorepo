@@ -1,5 +1,6 @@
 import BigNumber from 'bignumber.js';
 
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
@@ -10,7 +11,10 @@ import type {
   IEarnCatalogOffer,
   IEarnHolding,
 } from '@onekeyhq/shared/types/earn/desktopCatalog';
-import { getEarnProviderDisplayName } from '@onekeyhq/shared/types/earn/earnProvider.constants';
+import {
+  getEarnProviderDisplayName,
+  normalizeToEarnProvider,
+} from '@onekeyhq/shared/types/earn/earnProvider.constants';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
@@ -20,6 +24,7 @@ import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalan
 import { canEarnHoldingPayFor } from '../../protocols';
 import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
 import { getEarnYearlyEstimate } from '../../utils/availableAssetsUtils';
+import { buildUSDaiStrategyOfferKey } from '../../utils/usdAiOtherStrategy';
 
 import type {
   IEarnDesktopHoldOffer,
@@ -333,6 +338,81 @@ export function projectCatalog(
       ),
     ),
   };
+}
+
+const isArbitrumUSDaiOffer = (offer: IEarnDesktopHoldOffer) =>
+  offer.kind === 'protocol' &&
+  normalizeToEarnProvider(offer.item.provider.name) ===
+    EEarnProviderEnum.USDai &&
+  offer.item.network.networkId === getNetworkIdsMap().arbitrum;
+
+export function appendCatalogStrategies(
+  rows: IDesktopCatalogRow[],
+): IDesktopCatalogRow[] {
+  const strategyCandidates = rows
+    .filter(
+      (row) =>
+        row.item.productType === 'flexible' &&
+        row.item.symbol.toUpperCase() === 'USDAI',
+    )
+    .flatMap((row) =>
+      row.offers.filter(
+        (offer) =>
+          isArbitrumUSDaiOffer(offer) &&
+          offer.catalogOffer &&
+          isCatalogEntryAvailable(offer.catalogOffer),
+      ),
+    );
+  if (!strategyCandidates.length) return rows;
+  return rows.map((row) => {
+    if (
+      row.item.productType !== 'flexible' ||
+      row.item.symbol.toUpperCase() !== 'USDC' ||
+      row.offers.some(isArbitrumUSDaiOffer)
+    ) {
+      return row;
+    }
+    const projected = strategyCandidates.map(
+      (offer): IEarnDesktopHoldOffer => ({
+        ...offer,
+        key: buildUSDaiStrategyOfferKey(offer.key),
+        strategyKind: 'usdai-usdc',
+        catalogAsset: {
+          assetId: row.item.assetId,
+          category: row.item.category,
+        },
+      }),
+    );
+    const hasArbitrumProtocol = row.asset.protocols.some(
+      (item) => item.networkId === getNetworkIdsMap().arbitrum,
+    );
+    return {
+      ...row,
+      asset: hasArbitrumProtocol
+        ? row.asset
+        : {
+            ...row.asset,
+            protocols: [
+              ...row.asset.protocols,
+              ...strategyCandidates.map((offer) => ({
+                networkId:
+                  offer.kind === 'protocol'
+                    ? offer.item.network.networkId
+                    : offer.offer.market.networkId,
+                provider:
+                  offer.kind === 'protocol'
+                    ? offer.item.provider.name
+                    : offer.offer.market.provider,
+                vault:
+                  offer.kind === 'protocol'
+                    ? offer.item.provider.vault
+                    : undefined,
+              })),
+            ],
+          },
+      offers: [...row.offers, ...projected],
+    };
+  });
 }
 // A holding's recommendation moved to an offer it can pay for: that offer's
 // rate, and what the balance earns a year at it. Points or a rate not known

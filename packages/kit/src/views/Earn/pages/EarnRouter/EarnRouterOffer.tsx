@@ -39,6 +39,11 @@ import {
   isEarnDesktopDesignPlatform,
   useIsEarnDesktopDesign,
 } from '../../hooks/useEarnLayout';
+import {
+  buildUSDaiStrategyOfferKey,
+  fetchUSDaiOtherStrategyProtocols,
+  getUSDaiStrategyCopy,
+} from '../../utils/usdAiOtherStrategy';
 
 import {
   compareCatalogOfferRates,
@@ -73,15 +78,35 @@ export function useEarnRouterOffers({
   const { activeAccount } = useActiveAccount({ num: 0 });
   const accountId = activeAccount.account?.id;
   const accountNetworkId = activeAccount.network?.id;
-  const { result: protocols } = usePromiseResult(
-    async () =>
-      legacyEnabled
-        ? backgroundApiProxy.serviceStaking
-            .getProtocolList({ symbol, accountId, networkId: accountNetworkId })
-            .catch(() => [] as IStakeProtocolListItem[])
-        : [],
-    [accountId, accountNetworkId, legacyEnabled, symbol],
-  );
+  const { result: protocols } = usePromiseResult(async () => {
+    if (!legacyEnabled) return [];
+    const [own, strategies] = await Promise.all([
+      backgroundApiProxy.serviceStaking
+        .getProtocolList({ symbol, accountId, networkId: accountNetworkId })
+        .catch(() => [] as IStakeProtocolListItem[]),
+      symbol.toUpperCase() === 'USDC' && networkId === 'evm--42161'
+        ? fetchUSDaiOtherStrategyProtocols({
+            accountId,
+            networkId: accountNetworkId,
+          })
+        : Promise.resolve([] as IStakeProtocolListItem[]),
+    ]);
+    const dedupedStrategies = strategies
+      .filter(
+        (strategyItem) =>
+          !own.some(
+            (item) =>
+              item.provider.name.toLowerCase() ===
+                strategyItem.provider.name.toLowerCase() &&
+              item.network.networkId === strategyItem.network.networkId,
+          ),
+      )
+      .map((strategyItem) => ({
+        ...strategyItem,
+        symbol: 'USDai',
+      }));
+    return [...own, ...dedupedStrategies];
+  }, [accountId, accountNetworkId, legacyEnabled, networkId, symbol]);
   const { offerMarkets, isLoaded: isMarketsLoaded } = useEarnDesktopMarkets({
     enabled: legacyEnabled,
     isActive: legacyEnabled,
@@ -122,7 +147,17 @@ export function useEarnRouterOffers({
         collectLendingOffers({ markets: offerMarkets }).get(
           symbol.toLowerCase(),
         ) ?? [],
-    });
+    }).map((offer) =>
+      symbol.toUpperCase() === 'USDC' &&
+      offer.kind === 'protocol' &&
+      offer.item.symbol?.toUpperCase() === 'USDAI'
+        ? {
+            ...offer,
+            key: buildUSDaiStrategyOfferKey(offer.key),
+            strategyKind: 'usdai-usdc' as const,
+          }
+        : offer,
+    );
   }, [desktop, rows, offerMarkets, networkId, protocols, symbol]);
   useEffect(() => {
     if (legacyEnabled && isFetched && fetchedOffers.length) {
@@ -175,6 +210,9 @@ export const getOfferSubtitle = (
   offer: IEarnDesktopHoldOffer,
   intl: IntlShape,
 ) => {
+  if (offer.strategyKind === 'usdai-usdc') {
+    return getUSDaiStrategyCopy(intl.locale).subtitle;
+  }
   if (offer.kind === 'lending') {
     if (offer.offer.marketPair) return offer.offer.marketPair;
     return offer.catalogOffer?.kind === 'lending' &&

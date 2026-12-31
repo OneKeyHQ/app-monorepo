@@ -97,6 +97,7 @@ import {
   earnPortfolioAccountScope,
   earnPortfolioDataScope,
 } from '../../utils/portfolioAccountScope';
+import { USD_AI_USDC_PAY_KEY } from '../../utils/usdAiOtherStrategy';
 import { getEarnAssetClassLabel } from '../EarnAssetSelect/earnAssetClassLabel';
 import { EarnAssetLogos } from '../EarnAssetSelect/EarnAssetLogos';
 import { scopeAssetSelectTokens } from '../EarnAssetSelect/earnAssetSelect.utils';
@@ -900,6 +901,7 @@ function EarnOffersDepositContent({
         (offersBySymbol.get(token.symbol.toLowerCase()) ?? [])
           .filter(
             (offer) =>
+              !offer.strategyKind &&
               (!token.assetId ||
                 token.assetId === offer.catalogAsset?.assetId) &&
               isInScope(offer),
@@ -1113,9 +1115,12 @@ function EarnOffersDepositContent({
         return payToken;
       }
       const offerSymbol = getOfferSymbol(offer, tokenSymbol);
-      const paySymbol = pickedClass
-        ? (classPaySymbol ?? payToken?.symbol)
-        : offerSymbol;
+      let paySymbol = offerSymbol;
+      if (pickedClass) {
+        paySymbol = classPaySymbol ?? payToken?.symbol ?? '';
+      } else if (offer.strategyKind === 'usdai-usdc') {
+        paySymbol = 'USDC';
+      }
       if (!paySymbol) {
         return undefined;
       }
@@ -1334,7 +1339,10 @@ function EarnOffersDepositContent({
     (openingGuide
       ? offers.find((o) => !o.catalogOffer?.disable && isGuideVaultOffer(o))
       : undefined);
-  const firstEnabled = offers.find((offer) => !offer.catalogOffer?.disable);
+  const firstEnabled =
+    offers.find(
+      (offer) => !offer.catalogOffer?.disable && !offer.strategyKind,
+    ) ?? offers.find((offer) => !offer.catalogOffer?.disable);
   const allDisabled = isLoaded && offers.length > 0 && !firstEnabled;
   const needsFirstChoice = Boolean(
     isLoaded &&
@@ -1382,6 +1390,16 @@ function EarnOffersDepositContent({
     isLoaded && !needsFirstChoice && !(isRunning && switchingSource)
       ? (match ?? heldOffer ?? firstEnabled)
       : heldOffer;
+  const effectivePayKey =
+    payKey ??
+    (selected?.strategyKind === 'usdai-usdc' ? USD_AI_USDC_PAY_KEY : undefined);
+  const payWithWithStrategy = useMemo<IManagePositionPayWith>(
+    () =>
+      effectivePayKey === payWith.selectedKey
+        ? payWith
+        : { ...payWith, selectedKey: effectivePayKey },
+    [effectivePayKey, payWith],
+  );
   useLayoutEffect(() => {
     committedOffer.current = selected
       ? { scope: pickScope, offer: selected }
@@ -1454,9 +1472,14 @@ function EarnOffersDepositContent({
       nextPayPlace.symbol.toLowerCase() === payToken.symbol.toLowerCase() &&
       nextPayPlace.networkId === payToken.networkId,
     );
+  const nextPayRoute = selected ? payRouteOf(selected) : undefined;
   const amountBoxCarry = useMemo(
-    () => ({ box: amountBox, keepsToken: keepsPayToken }),
-    [amountBox, keepsPayToken],
+    () => ({
+      box: amountBox,
+      keepsToken: keepsPayToken,
+      payRoute: nextPayRoute,
+    }),
+    [amountBox, keepsPayToken, nextPayRoute],
   );
   // Kept from then on, so a refresh that reorders close rates doesn't swap
   // the form while it is being filled
@@ -1619,6 +1642,10 @@ function EarnOffersDepositContent({
   // Every offer in view: a pick goes to the form at once, with what was typed
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
+  const payKeyRef = useRef(effectivePayKey);
+  useLayoutEffect(() => {
+    payKeyRef.current = effectivePayKey;
+  }, [effectivePayKey]);
   const handleRoutePick = useCallback(
     (offer: IEarnDesktopHoldOffer) => {
       if (
@@ -1628,6 +1655,9 @@ function EarnOffersDepositContent({
       ) {
         return;
       }
+      if (payKeyRef.current === USD_AI_USDC_PAY_KEY && !offer.strategyKind) {
+        handlePayKeyChange(undefined);
+      }
       easeModalHeightChanges();
       setStartAmount(typedAmountRef.current || undefined);
       setPick({
@@ -1636,7 +1666,7 @@ function EarnOffersDepositContent({
         assetScope,
       });
     },
-    [assetScope],
+    [assetScope, handlePayKeyChange],
   );
   const warmOfferForm = useWarmOfferForm({
     networkId,
@@ -1787,10 +1817,6 @@ function EarnOffersDepositContent({
     ]),
   );
   const detailsInFlight = useRef(false);
-  const payKeyRef = useRef(payKey);
-  useLayoutEffect(() => {
-    payKeyRef.current = payKey;
-  }, [payKey]);
   const handleOpenDetails = useCallback(
     async (offer: IEarnDesktopHoldOffer) => {
       if (detailsInFlight.current || isRunningRef.current) return;
@@ -2305,7 +2331,7 @@ function EarnOffersDepositContent({
                 logoURI={selectedLogo}
                 logoOf={logoOf}
                 initialAmount={startAmount}
-                payWith={payWith}
+                payWith={payWithWithStrategy}
                 offerSwitch={offerSwitch}
                 onAmountChange={handleAmountChange}
                 onHeaderRightChange={onHeaderRightChange}
