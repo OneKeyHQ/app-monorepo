@@ -4993,5 +4993,136 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
     expect(mockCurrentForm.payWith?.selectedKey).toBe('evm--1-usdt');
     expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDT');
     pickedHeldRestoreView.unmount();
+
+    // Case Q (P1-R21-01 wallet A defaults to USDT, user manually picks held ETH 'evm--1-eth' with empty amount -> A -> B -> A where temporary cache only has unpicked USDT -> user types '1' -> B -> A where ETH 'evm--1-eth' is ready before mount): clears '1' instead of keeping '1 ETH'
+    const crossCurrencyEditView = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="legacy:eth-morpho-usdc"
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onSelectedKeyChange?.('evm--1-eth');
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'ETH',
+        networkId: 'evm--1',
+        address: '',
+        isNative: true,
+        isPicked: true,
+        resolveDefaultPaySymbol: realEthResolver,
+      });
+    });
+    // Step 2: A -> B -> A, temporary cache only has USDT (unpicked fallback while effectivePayKey is 'evm--1-eth')
+    act(() => {
+      mockExternalOwnerToken = 'owner-b';
+      mockSelectorStore.set(selectedAccountsAtom(), {
+        0: {
+          ...defaultSelectedAccount(),
+          walletId: 'external',
+          othersWalletAccountId: externalIdB,
+        },
+      });
+    });
+    crossCurrencyEditView.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="legacy:eth-morpho-usdc"
+      />,
+    );
+    act(() => {
+      mockExternalOwnerToken = 'owner-a';
+      mockSelectorStore.set(selectedAccountsAtom(), {
+        0: {
+          ...defaultSelectedAccount(),
+          walletId: 'external',
+          othersWalletAccountId: externalIdA,
+        },
+      });
+    });
+    crossCurrencyEditView.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="legacy:eth-morpho-usdc"
+      />,
+    );
+    const pendingUsdtResolver = Object.assign(() => 'USDT', {
+      isAuthoritative: false,
+      walletFingerprint: 'evm--1:usdt=10',
+      filterMask: 3,
+    });
+    act(() => {
+      mockCurrentForm.payWith?.onDefaultPayResolverChange?.(
+        pendingUsdtResolver,
+        ethMorphoUsdcWide.catalogOffer.token,
+      );
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'USDT',
+        networkId: 'evm--1',
+        address: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+        isNative: false,
+        isPicked: false,
+        resolveDefaultPaySymbol: pendingUsdtResolver,
+      });
+    });
+    // Step 3: User types '1' while input box displays USDT
+    act(() => {
+      mockCurrentForm.onAmountChange?.('1');
+    });
+    // Step 4: B -> A again before previous fresh read settled, and ETH ('evm--1-eth') is now ready on mount
+    act(() => {
+      mockExternalOwnerToken = 'owner-b';
+      mockSelectorStore.set(selectedAccountsAtom(), {
+        0: {
+          ...defaultSelectedAccount(),
+          walletId: 'external',
+          othersWalletAccountId: externalIdB,
+        },
+      });
+    });
+    crossCurrencyEditView.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="legacy:eth-morpho-usdc"
+      />,
+    );
+    act(() => {
+      mockExternalOwnerToken = 'owner-a';
+      mockSelectorStore.set(selectedAccountsAtom(), {
+        0: {
+          ...defaultSelectedAccount(),
+          walletId: 'external',
+          othersWalletAccountId: externalIdA,
+        },
+      });
+    });
+    crossCurrencyEditView.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="legacy:eth-morpho-usdc"
+      />,
+    );
+    expect(mockCurrentForm.payWith?.selectedKey).toBe('evm--1-eth');
+    expect(mockCurrentForm.payWith?.initialAmountPaySymbol).toBe('USDT');
+    act(() => {
+      mockCurrentForm.payWith?.onDefaultPayResolverChange?.(
+        realEthResolver,
+        ethMorphoUsdcWide.catalogOffer.token,
+      );
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'ETH',
+        networkId: 'evm--1',
+        address: '',
+        isNative: true,
+        isPicked: true,
+        resolveDefaultPaySymbol: realEthResolver,
+      });
+    });
+    expect(mockCurrentForm.initialAmount).toBeUndefined();
+    crossCurrencyEditView.unmount();
   });
 });

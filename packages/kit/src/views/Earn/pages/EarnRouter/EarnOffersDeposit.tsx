@@ -1110,6 +1110,8 @@ function EarnOffersDepositContent({
   >(startStrategyPickedPayKey);
   const selectedStrategyKindRef = useRef<string | undefined>(undefined);
   const activeEffectivePayKeyRef = useRef<string | undefined>(startPayKey);
+  const activePayTokenSymbolRef = useRef<string | undefined>(undefined);
+  const activePayTokenIsPickedRef = useRef(false);
   const activeSelectedOfferKeyRef = useRef<string | undefined>(undefined);
   const activeSelectedDepositRouteRef = useRef<string | undefined>(undefined);
   const activeSelectedSymbolRef = useRef<string | undefined>(undefined);
@@ -1183,6 +1185,8 @@ function EarnOffersDepositContent({
       setHandoffPayCurrency(undefined);
     }
     lastSelectedOfferRef.current = undefined;
+    activePayTokenSymbolRef.current = undefined;
+    activePayTokenIsPickedRef.current = false;
     if (hasSwitchedOffer) {
       setHasSwitchedOffer(false);
     }
@@ -1195,6 +1199,9 @@ function EarnOffersDepositContent({
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
       const nextStrategyPicked =
         selectedStrategyKindRef.current === 'usdai-usdc' ? value : undefined;
+      if (value !== activeEffectivePayKeyRef.current) {
+        activePayTokenIsPickedRef.current = false;
+      }
       activeEffectivePayKeyRef.current = value;
       setPayKey(value);
       setStrategyPickedPayKey(nextStrategyPicked);
@@ -1306,6 +1313,10 @@ function EarnOffersDepositContent({
         latestChildDefaultResolverRef.current = token.resolveDefaultPaySymbol;
         setChildDefaultPayResolver(() => token.resolveDefaultPaySymbol);
       }
+      if (!token) {
+        activePayTokenSymbolRef.current = undefined;
+        activePayTokenIsPickedRef.current = false;
+      }
       if (!token && !observedPayKey) {
         defaultPaySymbolByOfferKeyRef.current.clear();
         defaultPaySymbolByNetworkAssetRef.current.clear();
@@ -1318,11 +1329,16 @@ function EarnOffersDepositContent({
       }
       if (token?.symbol) {
         const upperTokenSymbol = token.symbol.toUpperCase();
+        activePayTokenSymbolRef.current = upperTokenSymbol;
+        activePayTokenIsPickedRef.current = Boolean(token.isPicked);
+        if (
+          !handoffPayCurrencyRef.current &&
+          selectedStrategyKindRef.current !== 'usdai-usdc'
+        ) {
+          currentResolvedPayCurrencyRef.current = upperTokenSymbol;
+        }
         if (effectiveOwnerPayKey) {
           paySymbolByKeyRef.current.set(effectiveOwnerPayKey, upperTokenSymbol);
-          if (!handoffPayCurrencyRef.current) {
-            currentResolvedPayCurrencyRef.current = upperTokenSymbol;
-          }
         } else if (
           !token.isPicked &&
           token.resolveDefaultPaySymbol?.isAuthoritative !== false
@@ -1611,6 +1627,8 @@ function EarnOffersDepositContent({
       setKeepsInitialUsdAiUsdcKey(false);
     }
     lastSelectedOfferRef.current = undefined;
+    activePayTokenSymbolRef.current = undefined;
+    activePayTokenIsPickedRef.current = false;
     if (hasSwitchedOffer) {
       setHasSwitchedOffer(false);
     }
@@ -2028,11 +2046,13 @@ function EarnOffersDepositContent({
       if (value && value !== USD_AI_USDC_PAY_KEY && typedAmountRef.current) {
         const nextCurrency = resolveExplicitPayKeyCurrency(value);
         setAmountPayCurrency(nextCurrency);
-        onScopedAmountChange?.({
-          amount: typedAmountRef.current,
-          amountPayCurrency: nextCurrency,
-          amountPayKey: value,
-        });
+        if (nextCurrency && !nextCurrency.startsWith('KEY:')) {
+          onScopedAmountChange?.({
+            amount: typedAmountRef.current,
+            amountPayCurrency: nextCurrency,
+            amountPayKey: value,
+          });
+        }
       }
     },
     [
@@ -2388,8 +2408,6 @@ function EarnOffersDepositContent({
       if (
         payToken &&
         !payToken.isPicked &&
-        (!payToken.hasChildResolver ||
-          activeChildResolver?.isAuthoritative !== false) &&
         (payToken.ownerOfferKey === selected.key ||
           Boolean(
             selectedDepositRoute &&
@@ -2637,6 +2655,8 @@ function EarnOffersDepositContent({
     selectedSymbol,
   ]);
   currentResolvedPayCurrencyRef.current = resolvedStrategyPayCurrency;
+  activePayTokenSymbolRef.current = payToken?.symbol?.toUpperCase();
+  activePayTokenIsPickedRef.current = Boolean(payToken?.isPicked);
   amountPayCurrencyRef.current = amountPayCurrency;
   isPendingPayCurrencyResolutionRef.current = false;
   const [amountResetEpoch, setAmountResetEpoch] = useState(0);
@@ -2791,13 +2811,37 @@ function EarnOffersDepositContent({
       amountPayCurrency &&
       !amountPayCurrency.startsWith('KEY:')
     ) {
+      let confirmedAmountPayKey: string | undefined;
+      if (handoffBoundKeyRef.current) {
+        confirmedAmountPayKey = handoffBoundKeyRef.current;
+      } else if (
+        activeEffectivePayKeyRef.current &&
+        (activeEffectivePayKeyRef.current === USD_AI_USDC_PAY_KEY ||
+          selectedStrategyKindRef.current === 'usdai-usdc' ||
+          activePayTokenIsPickedRef.current)
+      ) {
+        confirmedAmountPayKey = activeEffectivePayKeyRef.current;
+      } else if (
+        isPendingPayCurrencyResolutionRef.current &&
+        startAmountPayKey &&
+        startAmountPayCurrency &&
+        amountPayCurrency === startAmountPayCurrency.toUpperCase()
+      ) {
+        confirmedAmountPayKey = startAmountPayKey;
+      }
       onScopedAmountChange?.({
         amount: currentAmount,
         amountPayCurrency,
-        amountPayKey: activeEffectivePayKeyRef.current,
+        amountPayKey: confirmedAmountPayKey,
       });
     }
-  }, [amountPayCurrency, onScopedAmountChange, startAmount]);
+  }, [
+    amountPayCurrency,
+    onScopedAmountChange,
+    startAmount,
+    startAmountPayCurrency,
+    startAmountPayKey,
+  ]);
   const { dbAccount } = activeAccount;
   // Only a matching single-account identity proves incompatibility.
   // Indexed wallets can create a missing address in the normal form.
@@ -2927,23 +2971,51 @@ function EarnOffersDepositContent({
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
       const previousAmount = typedAmountRef.current;
       const isMountEcho = value !== '' && value === previousAmount;
+      const isResolverPendingNow =
+        isPendingPayCurrencyResolutionRef.current ||
+        ((!activeEffectivePayKeyRef.current ||
+          !activePayTokenIsPickedRef.current) &&
+          selectedStrategyKindRef.current !== 'usdai-usdc' &&
+          (latestChildDefaultResolverRef.current?.isAuthoritative === false ||
+            (!latestChildDefaultResolverRef.current &&
+              networkDefaultPayResolver?.isAuthoritative === false)));
+      const preservesPendingDraftCurrency = Boolean(
+        isMountEcho &&
+        isResolverPendingNow &&
+        amountPayCurrencyRef.current &&
+        !amountPayCurrencyRef.current.startsWith('KEY:'),
+      );
       typedAmountRef.current = value;
       let nextPayCurrency: string | undefined;
       if (value) {
         if (handoffPayCurrencyRef.current) {
           nextPayCurrency = handoffPayCurrencyRef.current;
-        } else if (
-          isMountEcho &&
-          isPendingPayCurrencyResolutionRef.current &&
-          amountPayCurrencyRef.current &&
-          !amountPayCurrencyRef.current.startsWith('KEY:')
-        ) {
+        } else if (preservesPendingDraftCurrency) {
           nextPayCurrency = amountPayCurrencyRef.current;
         } else {
-          nextPayCurrency = currentResolvedPayCurrencyRef.current;
+          const resolvedCurrency = currentResolvedPayCurrencyRef.current;
+          nextPayCurrency =
+            resolvedCurrency && !resolvedCurrency.startsWith('KEY:')
+              ? resolvedCurrency
+              : activePayTokenSymbolRef.current ||
+                activeSelectedSymbolRef.current?.toUpperCase();
         }
       }
-      const nextPayKey = value ? activeEffectivePayKeyRef.current : undefined;
+      let nextPayKey: string | undefined;
+      if (value) {
+        if (handoffBoundKeyRef.current) {
+          nextPayKey = handoffBoundKeyRef.current;
+        } else if (preservesPendingDraftCurrency) {
+          nextPayKey = startAmountPayKey;
+        } else if (
+          activeEffectivePayKeyRef.current &&
+          (activeEffectivePayKeyRef.current === USD_AI_USDC_PAY_KEY ||
+            selectedStrategyKindRef.current === 'usdai-usdc' ||
+            activePayTokenIsPickedRef.current)
+        ) {
+          nextPayKey = activeEffectivePayKeyRef.current;
+        }
+      }
       setAmountPayCurrency(nextPayCurrency);
       if (value === '') {
         setStartAmount(undefined);
@@ -2962,7 +3034,14 @@ function EarnOffersDepositContent({
       });
       onAmountChange?.(value);
     },
-    [isScopedDraftCurrent, onAmountChange, onScopedAmountChange, outcomeCarry],
+    [
+      isScopedDraftCurrent,
+      networkDefaultPayResolver,
+      onAmountChange,
+      onScopedAmountChange,
+      outcomeCarry,
+      startAmountPayKey,
+    ],
   );
   // What went in: the form's own figure (paid in another token, or typed),
   // read as the deposit lands, with the result the form showed for it. A
