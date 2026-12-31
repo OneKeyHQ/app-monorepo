@@ -42,10 +42,14 @@ describe('watchlist token cache', () => {
         renderBar();
         return useIsWatchlistTokenCacheReady(visible);
       },
-      { initialProps: true },
+      { initialProps: false },
     );
     expect(result.current).toBe(false);
+    renderBar.mockClear();
     act(() => publishWatchlistTokenCache(owner, tokens('home')));
+    expect(renderBar).not.toHaveBeenCalled();
+    expect(result.current).toBe(false);
+    rerender(true);
     expect(result.current).toBe(true);
 
     rerender(false);

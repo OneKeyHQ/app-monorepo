@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import { noop, uniq } from 'lodash';
+import { uniq } from 'lodash';
 import pLimit from 'p-limit';
 
 import { useCarouselIndex } from '@onekeyhq/components';
@@ -95,7 +95,7 @@ export function subscribeWatchlistTokenCache(cb: () => void) {
 }
 
 const getIsReady = () => watchlistTokenCache.length > 0;
-const skipSubscription = () => noop;
+const skipSubscription = () => () => undefined;
 
 export function useIsWatchlistTokenCacheReady(enabled = true): boolean {
   const ready = useSyncExternalStore(
