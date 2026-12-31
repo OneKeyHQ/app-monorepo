@@ -21,6 +21,25 @@ describe('resolveWalletMoreGridSections', () => {
     ]);
   });
 
+  it('keeps approvals above the Prime tools, side by side', () => {
+    const [tools] = resolveWalletMoreGridSections([
+      'addressRiskCheck',
+      'bulkCopyAddresses',
+      'sign',
+      'approvals',
+      'explorer',
+      'copy',
+    ]);
+    expect(tools.keys).toEqual([
+      'copy',
+      'explorer',
+      'approvals',
+      'sign',
+      'bulkCopyAddresses',
+      'addressRiskCheck',
+    ]);
+  });
+
   it('leaves out a section without entries', () => {
     expect(resolveWalletMoreGridSections(['copy']).map((s) => s.id)).toEqual([
       'tools',

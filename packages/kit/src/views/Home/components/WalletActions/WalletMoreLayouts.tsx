@@ -26,8 +26,8 @@ import type { LayoutChangeEvent } from 'react-native';
 // send, stake), Tools for everything else (addresses, approvals, signing).
 // Prime is a mark on the tile, not a section: a feature can become free or
 // Prime without moving. Within a section, the fixed order below, with its Prime
-// entries next to each other; missing entries are skipped and the rows close up
-// around them.
+// entries next to each other, after approvals, whose risk dot has to be seen;
+// missing entries are skipped and the rows close up around them.
 export const WALLET_MORE_GRID_SECTIONS: {
   id: string;
   titleId: ETranslations;
@@ -45,10 +45,10 @@ export const WALLET_MORE_GRID_SECTIONS: {
       'copy',
       'addressList',
       'explorer',
-      'bulkCopyAddresses',
-      'addressRiskCheck',
       'approvals',
       'sign',
+      'bulkCopyAddresses',
+      'addressRiskCheck',
       'portfolioSync',
       'export',
     ],
