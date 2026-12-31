@@ -5357,7 +5357,7 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
         tokenSymbol: 'WETH',
         isDisabled: true,
         initialAmount: '0.0123',
-        autoSubmitKey: 1,
+        autoSubmitKey: undefined,
         completedFunding: { kind: 'swap', actionLabel: 'Swap' },
       }),
     );
@@ -5374,8 +5374,137 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
         completedFunding: { kind: 'swap', actionLabel: 'Swap' },
       }),
     );
+
+    // P2-R6-02: If a subsequent successful /v1/asset-list refresh omits WETH (returning only ETH),
+    // the form stays pinned to WETH, disabled, with autoSubmitKey withheld until WETH returns
+    mockGetEarnAssetsList
+      .mockResolvedValueOnce({ assets: [item(nativeEth)] })
+      .mockResolvedValueOnce({
+        assets: [item(nativeEth), item(canonicalWeth)],
+      });
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalPendingTxConfirmed, {
+        accountId: 'account-1',
+        networkId: 'evm--1',
+        txid: '0xswap-weth-2',
+        status: EDecodedTxStatus.Confirmed,
+      });
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(3000);
+    });
+    expect(mockStakeRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'WETH',
+        isDisabled: true,
+        initialAmount: '0.0123',
+        autoSubmitKey: undefined,
+        completedFunding: { kind: 'swap', actionLabel: 'Swap' },
+      }),
+    );
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(7000);
+    });
+    expect(mockStakeRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'WETH',
+        isDisabled: false,
+        initialAmount: '0.0123',
+        autoSubmitKey: 1,
+        completedFunding: { kind: 'swap', actionLabel: 'Swap' },
+      }),
+    );
   } finally {
     handoffRecoveryView.unmount();
+    jest.useRealTimers();
+  }
+
+  // P2-R6-01: While swap confirmation modal is still open (before Done / onSwapped),
+  // transient 3s asset refresh failure and 10s recovery keep EarnRouterSwapDepositForm mounted on WETH
+  mockStakeRender.mockClear();
+  mockSwapRender.mockClear();
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [item(nativeEth), item(canonicalWeth)],
+  });
+  const preDoneView = render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: nativeEth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  await waitFor(() =>
+    expect(mockSwapRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        depositToken: expect.objectContaining({ symbol: 'WETH' }),
+      }),
+    ),
+  );
+  mockStakeRender.mockClear();
+  const preDoneCallsBefore = mockSwapRender.mock.calls.length;
+  jest.useFakeTimers();
+  try {
+    mockGetEarnAssetsList
+      .mockRejectedValueOnce(new OneKeyLocalError('pre-done 3s error'))
+      .mockResolvedValueOnce({
+        assets: [item(nativeEth), item(canonicalWeth)],
+      });
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalPendingTxConfirmed, {
+        accountId: 'account-1',
+        networkId: 'evm--1',
+        txid: '0xswap-pre-done',
+        status: EDecodedTxStatus.Confirmed,
+      });
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(3000);
+    });
+    expect(mockStakeRender).not.toHaveBeenCalled();
+    for (const [rendered] of mockSwapRender.mock.calls.slice(
+      preDoneCallsBefore,
+    )) {
+      expect(rendered.depositToken?.symbol).toBe('WETH');
+    }
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(7000);
+    });
+    const activeSwapProps =
+      mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+    expect(activeSwapProps?.depositToken?.symbol).toBe('WETH');
+    await act(async () => {
+      activeSwapProps?.onSwapped({
+        amount: '0.025',
+        balance: '0.025',
+        fundingKey: 'swap-pre-done-key',
+        fundingTxId: '0xswap-pre-done',
+        funding: { kind: 'swap', actionLabel: 'Swap' },
+      });
+    });
+    expect(mockStakeRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'WETH',
+        isDisabled: false,
+        initialAmount: '0.025',
+        autoSubmitKey: 1,
+        completedFunding: { kind: 'swap', actionLabel: 'Swap' },
+      }),
+    );
+  } finally {
+    preDoneView.unmount();
     jest.useRealTimers();
   }
 });

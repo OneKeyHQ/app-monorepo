@@ -22,6 +22,7 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
+import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 
 import { EarnAmountBoxCarryContext } from '../../../Staking/components/StakingAmountInput';
 import { EarnOutcomeCarryContext } from '../../../Staking/components/UniversalStake/EarnFormSummary';
@@ -2871,6 +2872,115 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
     fireEvent.click(screen.getByRole('button', { name: 'arb-usdai-strategy' }));
     expect(mockCurrentForm.payWith?.selectedKey).toBe('usdai-usdc');
     expect(mockCurrentForm.initialAmount).toBe('12.345678');
+  });
+
+  it('clears cross-currency amounts across header assetPick switches ETH -> Arbitrum USDC USD.AI strategy -> ETH (P2-R6-03)', () => {
+    const baseProvider = {
+      group: EStakeProtocolGroupEnum.Available,
+      logoURI: '',
+      website: '',
+      rewardUnit: 'APY' as const,
+      poolFee: '0',
+      totalStaked: '0',
+      totalStakedFiatValue: '0',
+      totalFiatValue: '0',
+      minStakeAmount: '0',
+      maxStakeAmount: '0',
+      buttonStake: true,
+      buttonUnstake: true,
+      alerts: [],
+    };
+    const ethOffer: IEarnDesktopHoldOffer = {
+      kind: 'protocol',
+      key: 'eth-etherfi',
+      apr: 3.5,
+      isFixedRate: false,
+      item: {
+        symbol: 'ETH',
+        isEarning: false,
+        network: { networkId: 'evm--1', name: 'Ethereum', logoURI: '' },
+        provider: {
+          ...baseProvider,
+          name: 'EtherFi',
+          vaultName: 'Liquid ETH',
+          vault: '0xf0bb20865277abd641a307ece5ee04e79073416c',
+        },
+      },
+    };
+    const arbUsdAiStrategyOffer: IEarnDesktopHoldOffer = {
+      kind: 'protocol',
+      key: 'arb-usdai-strategy',
+      apr: 11.4,
+      isFixedRate: false,
+      strategyKind: 'usdai-usdc',
+      item: {
+        symbol: 'USDai',
+        isEarning: false,
+        network: { networkId: 'evm--42161', name: 'Arbitrum', logoURI: '' },
+        provider: {
+          ...baseProvider,
+          name: 'USDai',
+          vaultName: 'Staked USDai',
+          vault: '0x0B2b2B2076d95dda7817e785989fE353fe955ef9',
+        },
+      },
+    };
+    const networkAssets: IEarnNetworkAssets = {
+      tokens: [],
+      offersBySymbol: new Map([
+        ['eth', [ethOffer]],
+        ['usdc', [arbUsdAiStrategyOffer]],
+      ]),
+      heldNetworkIdsBySymbol: new Map(),
+      networks: [],
+      networkById: new Map(),
+      stableSymbols: new Set(['USDC']),
+      isLoaded: true,
+    };
+    const onAmountChange = jest.fn();
+    const view = render(
+      <EarnOffersDeposit
+        symbol="ETH"
+        networkId="evm--1"
+        assetPick={{ kind: 'token', symbol: 'ETH', networkId: 'evm--1' }}
+        networkAssets={networkAssets}
+        onAmountChange={onAmountChange}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.onAmountChange?.('0.125');
+    });
+
+    // Switch header assetPick from ETH to Arbitrum USDC (USD.AI strategy): 0.125 ETH must not become 0.125 USDC
+    view.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--42161' }}
+        networkAssets={networkAssets}
+        onAmountChange={onAmountChange}
+      />,
+    );
+    expect(mockCurrentForm.payWith?.selectedKey).toBe('usdai-usdc');
+    expect(mockCurrentForm.initialAmount).toBeUndefined();
+    expect(onAmountChange).toHaveBeenLastCalledWith('');
+
+    // Enter 2 USDC on USD.AI strategy, then switch header assetPick back to ETH: 2 USDC must not become 2 ETH
+    act(() => {
+      mockCurrentForm.onAmountChange?.('2');
+    });
+    view.rerender(
+      <EarnOffersDeposit
+        symbol="ETH"
+        networkId="evm--1"
+        assetPick={{ kind: 'token', symbol: 'ETH', networkId: 'evm--1' }}
+        networkAssets={networkAssets}
+        onAmountChange={onAmountChange}
+      />,
+    );
+    expect(mockCurrentForm.payWith?.selectedKey).toBeUndefined();
+    expect(mockCurrentForm.initialAmount).toBeUndefined();
+    expect(onAmountChange).toHaveBeenLastCalledWith('');
   });
 
   it('omits swap badge when paying an Ethereum ether.fi ETH offer directly with WETH', () => {

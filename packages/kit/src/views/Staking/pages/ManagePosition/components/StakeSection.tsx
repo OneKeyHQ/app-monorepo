@@ -513,6 +513,31 @@ const StakeSectionContent = ({
         : undefined,
     [isBorrowStake, networkId, providerName],
   );
+  const wrappedAssetScopeKey = JSON.stringify([
+    accountId,
+    networkId,
+    providerName.toLowerCase(),
+    normalizeTaskAccountAddress(networkId, protocolInfo?.vault),
+    Boolean(tokenInfo?.token.isNative),
+  ]);
+  const lastConfirmedWrappedAssetRef = useRef<
+    { scopeKey: string; asset: IEarnTokenItem } | undefined
+  >(undefined);
+  if (hasCurrentStakeAssets && stakeAssetsList?.status === 'success') {
+    lastConfirmedWrappedAssetRef.current = confirmedWrappedStakeAsset
+      ? { scopeKey: wrappedAssetScopeKey, asset: confirmedWrappedStakeAsset }
+      : undefined;
+  } else if (
+    lastConfirmedWrappedAssetRef.current?.scopeKey !== wrappedAssetScopeKey
+  ) {
+    lastConfirmedWrappedAssetRef.current = undefined;
+  }
+  const retainedConfirmedWrappedAsset =
+    confirmedWrappedStakeAsset ??
+    (lastConfirmedWrappedAssetRef.current?.scopeKey === wrappedAssetScopeKey &&
+    stakeAssetsList?.status !== 'success'
+      ? lastConfirmedWrappedAssetRef.current.asset
+      : undefined);
   const wrappedSwapSpec = useMemo(
     () => (tokenInfo?.token.isNative ? canonicalWrappedSpec : undefined),
     [canonicalWrappedSpec, tokenInfo?.token.isNative],
@@ -521,19 +546,19 @@ const StakeSectionContent = ({
     if (
       !wrappedSwapSpec ||
       !tokenInfo?.token ||
-      !confirmedWrappedStakeAsset?.info
+      !retainedConfirmedWrappedAsset?.info
     ) {
       return undefined;
     }
     return {
       ...tokenInfo.token,
-      ...confirmedWrappedStakeAsset.info,
+      ...retainedConfirmedWrappedAsset.info,
       address: wrappedSwapSpec.address,
       symbol: wrappedSwapSpec.symbol,
       decimals: wrappedSwapSpec.decimals,
       isNative: false,
     };
-  }, [confirmedWrappedStakeAsset?.info, tokenInfo?.token, wrappedSwapSpec]);
+  }, [retainedConfirmedWrappedAsset?.info, tokenInfo?.token, wrappedSwapSpec]);
   // The tokens Pendle and wrapped-ETH staking take in themselves, as the form's
   // pay mode reads them
   const takesSelectableAssets =
@@ -1578,7 +1603,7 @@ const StakeSectionContent = ({
       token: handoff.stakeToken,
     }),
   );
-  if (hasValidHandoffWrappedStakeToken && confirmedWrappedStakeAsset) {
+  if (hasValidHandoffWrappedStakeToken) {
     activeStakeAsset = confirmedWrappedStakeAsset;
   }
   if (retainedTask) {
@@ -2949,13 +2974,16 @@ const StakeSectionContent = ({
   ]);
   // Pendle's form presses itself once it is on the token the swap brought,
   // never on another token it takes
+  const requiresVerifiedSwappedAsset =
+    isPendleProvider || hasValidHandoffWrappedStakeToken;
   const isOnSwappedToken =
-    !isPendleProvider ||
-    normalizeEarnPayTokenAddress({
-      networkId,
-      address: effectiveStakeTokenInfo?.token.address,
-      isNative: effectiveStakeTokenInfo?.token.isNative,
-    }) === swapTokenAddress;
+    !requiresVerifiedSwappedAsset ||
+    (Boolean(activeStakeAsset) &&
+      normalizeEarnPayTokenAddress({
+        networkId,
+        address: effectiveStakeTokenInfo?.token.address,
+        isNative: effectiveStakeTokenInfo?.token.isNative,
+      }) === swapTokenAddress);
   const handoffSubmitKey =
     handoff?.target === handoffTarget &&
     isOnSwappedToken &&
@@ -3156,7 +3184,10 @@ const StakeSectionContent = ({
   // the tokens it takes (Pendle), for that list and the pick from it: the
   // form is keyed by that token, so starting on its own token and changing
   // a moment later would build it again, restarting what it shows
-  const isStakeAssetComing = isWaitingForStakeAsset;
+  const isStakeAssetComing =
+    isWaitingForStakeAsset &&
+    !hasValidHandoffWrappedStakeToken &&
+    !retainedConfirmedWrappedAsset;
   if (canPayWith && pay.hasError) {
     return (
       <YStack px="$5">

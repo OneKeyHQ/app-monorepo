@@ -1553,6 +1553,70 @@ function EarnOffersDepositContent({
     ? getOfferSymbol(selected, tokenSymbol)
     : tokenSymbol;
   const selectedLogo = logoOf(selectedSymbol) ?? logoURI;
+  const resolvedStrategyPayCurrency = useMemo(() => {
+    if (!selected) return undefined;
+    if (selected.strategyKind === 'usdai-usdc') {
+      return matchesArbitrumPayKeyContract(effectivePayKey, ArbitrumUSDai)
+        ? 'USDAI'
+        : 'USDC';
+    }
+    if (!effectivePayKey) {
+      return (
+        pickedClass ? classPaySymbol || selectedSymbol : selectedSymbol
+      ).toUpperCase();
+    }
+    if (isStrategyUsdcKey(effectivePayKey)) {
+      return 'USDC';
+    }
+    if (matchesArbitrumPayKeyContract(effectivePayKey, ArbitrumUSDai)) {
+      return 'USDAI';
+    }
+    return (payToken?.symbol || selectedSymbol).toUpperCase();
+  }, [
+    classPaySymbol,
+    effectivePayKey,
+    isStrategyUsdcKey,
+    matchesArbitrumPayKeyContract,
+    payToken?.symbol,
+    pickedClass,
+    selected,
+    selectedSymbol,
+  ]);
+  const [committedStrategyBoundary, setCommittedStrategyBoundary] = useState<
+    { isStrategy: boolean; currency: string } | undefined
+  >(undefined);
+  const pendingDraftAmountClearRef = useRef(false);
+  if (selected && resolvedStrategyPayCurrency) {
+    const isStrategy = selected.strategyKind === 'usdai-usdc';
+    if (!committedStrategyBoundary) {
+      setCommittedStrategyBoundary({
+        isStrategy,
+        currency: resolvedStrategyPayCurrency,
+      });
+    } else if (
+      committedStrategyBoundary.isStrategy !== isStrategy ||
+      committedStrategyBoundary.currency !== resolvedStrategyPayCurrency
+    ) {
+      const crossesStrategy =
+        committedStrategyBoundary.isStrategy !== isStrategy;
+      const candidate = startAmount || typedAmountRef.current;
+      const incompatibleWithNewPay =
+        crossesStrategy &&
+        Boolean(candidate) &&
+        (committedStrategyBoundary.currency !== resolvedStrategyPayCurrency ||
+          (resolvedStrategyPayCurrency === 'USDC' &&
+            !validateAmountInputForStaking(candidate, 6)));
+      setCommittedStrategyBoundary({
+        isStrategy,
+        currency: resolvedStrategyPayCurrency,
+      });
+      if (incompatibleWithNewPay) {
+        pendingDraftAmountClearRef.current = true;
+        typedAmountRef.current = '';
+        setStartAmount(undefined);
+      }
+    }
+  }
   const { dbAccount } = activeAccount;
   // Only a matching single-account identity proves incompatibility.
   // Indexed wallets can create a missing address in the normal form.
@@ -1637,6 +1701,13 @@ function EarnOffersDepositContent({
     () => ({ quoteKey }),
     [quoteKey],
   );
+  useEffect(() => {
+    if (!pendingDraftAmountClearRef.current) return;
+    pendingDraftAmountClearRef.current = false;
+    typedAmountRef.current = '';
+    outcomeCarry.current = undefined;
+    onAmountChange?.('');
+  }, [committedStrategyBoundary, onAmountChange, outcomeCarry, startAmount]);
   // An offer filling another form starts it over, and the typed amount goes
   // along (typedAmountRef and startAmount above)
   const handleAmountChange = useCallback(

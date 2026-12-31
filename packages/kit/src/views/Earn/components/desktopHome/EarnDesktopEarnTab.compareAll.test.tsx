@@ -14,7 +14,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import { parseEarnCatalog } from '@onekeyhq/shared/types/earn/desktopCatalog';
 
-import { projectCatalog } from './desktopCatalog';
+import { appendCatalogStrategies, projectCatalog } from './desktopCatalog';
 import { EarnDesktopEarnTab } from './EarnDesktopEarnTab';
 
 import type { IEarnDesktopAccountMarket } from './useEarnDesktopHomeData';
@@ -1134,5 +1134,82 @@ describe('the list past its first twenty tokens', () => {
     search('USDC');
     expect(shown()).toEqual([]);
     expect(screen.getByTestId('earn-desktop-earn-clear-search')).toBeTruthy();
+  });
+
+  it('recomputes parent USDC rateRange and TVL from actual projected offers instead of inheriting unrelated USDai products (P2-R6-04)', () => {
+    const usdcEth = catalog(1, 'USDC', {
+      assetId: 'usdc',
+      symbol: 'USDC',
+      name: 'USD Coin',
+      rateRange: { kind: 'apy', min: '4.2', max: '4.2' },
+      tvlFiatValue: '1000',
+      offers: [
+        {
+          ...catalogProtocol,
+          actionType: 'deposit',
+          offerId: 'eth-usdc-plain',
+          networkId: 'evm--1',
+          symbol: 'USDC',
+          rate: { kind: 'apy', value: '4.2' },
+          tvlFiatValue: '1000',
+        },
+      ],
+    })[0];
+    const usdAiMulti = catalog(1, 'USDai', {
+      assetId: 'usdai-arb',
+      symbol: 'USDai',
+      name: 'USDai',
+      rateRange: { kind: 'apy', min: '11.4', max: '22.1' },
+      tvlFiatValue: '1400',
+      offers: [
+        {
+          ...catalogProtocol,
+          actionType: 'deposit',
+          offerId: 'usdai-arb-strategy',
+          networkId: 'evm--42161',
+          symbol: 'USDai',
+          provider: 'USDai',
+          vault: '0x0B2b2B2076d95dda7817e785989fE353fe955ef9',
+          rate: { kind: 'apy', value: '11.4' },
+          tvlFiatValue: '500',
+        },
+        {
+          ...catalogProtocol,
+          actionType: 'deposit',
+          offerId: 'usdai-arb-other',
+          networkId: 'evm--42161',
+          symbol: 'USDai',
+          provider: 'morpho',
+          vault: '0x2222222222222222222222222222222222222222',
+          rate: { kind: 'apy', value: '22.1' },
+          tvlFiatValue: '900',
+        },
+      ],
+    })[0];
+
+    const allNetworkProjected = appendCatalogStrategies([usdcEth, usdAiMulti]);
+    const allUsdc = allNetworkProjected.find(
+      (row) => row.item.assetId === 'usdc',
+    );
+    expect(allUsdc?.item.rateRange).toEqual({
+      kind: 'apy',
+      min: '4.2',
+      max: '11.4',
+    });
+    expect(allUsdc?.item.tvlFiatValue).toBe('1500');
+
+    const arbFilteredProjected = appendCatalogStrategies(
+      [usdAiMulti],
+      [usdcEth, usdAiMulti],
+    );
+    const arbUsdc = arbFilteredProjected.find(
+      (row) => row.item.assetId === 'usdc',
+    );
+    expect(arbUsdc?.item.rateRange).toEqual({
+      kind: 'apy',
+      min: '11.4',
+      max: '11.4',
+    });
+    expect(arbUsdc?.item.tvlFiatValue).toBe('500');
   });
 });

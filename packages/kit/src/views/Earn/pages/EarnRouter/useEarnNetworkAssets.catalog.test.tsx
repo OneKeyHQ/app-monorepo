@@ -6,6 +6,7 @@ import {
   ArbitrumSUSDai,
   ArbitrumUSDC,
   ArbitrumUSDai,
+  EthereumUSDC,
 } from '@onekeyhq/shared/src/consts/addresses';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnCatalogItem } from '@onekeyhq/shared/types/earn/desktopCatalog';
@@ -661,4 +662,75 @@ it('binds Arbitrum USDC wallet holdings to the USDC catalog token when Arbitrum 
     coexistingUsdc?.addresses.find((entry) => entry.networkId === 'evm--42161')
       ?.rate,
   ).toBe(11.4);
+
+  // P2-R6-05: Canonical USDC uniquely receives the USD.AI strategy and Arbitrum USDC balance regardless of namesake directory order
+  const canonicalUsdc = makeCatalogRow('USDC', '4.2', {
+    assetId: 'usdc',
+    offers: [
+      {
+        kind: 'protocol',
+        offerId: 'usdc-eth-canonical',
+        networkId: 'evm--1',
+        symbol: 'USDC',
+        provider: 'Morpho',
+        token: { address: EthereumUSDC, decimals: 6 },
+        vault: '0x3333333333333333333333333333333333333333',
+        logoURI: 'USDC',
+        withdrawal: [],
+        rate: { kind: 'apy', value: '4.2' },
+        tvlFiatValue: null,
+        actionType: 'deposit',
+        actions: ['deposit'],
+      },
+    ],
+  });
+  const namesakeUsdc = makeCatalogRow('USDC', '9.9', {
+    assetId: 'token:evm--56:0x9999999999999999999999999999999999999999',
+    offers: [
+      {
+        kind: 'protocol',
+        offerId: 'usdc-bsc-namesake',
+        networkId: 'evm--56',
+        symbol: 'USDC',
+        provider: 'Morpho',
+        token: {
+          address: '0x9999999999999999999999999999999999999999',
+          decimals: 18,
+        },
+        vault: '0x4444444444444444444444444444444444444444',
+        logoURI: 'USDC',
+        withdrawal: [],
+        rate: { kind: 'apy', value: '9.9' },
+        tvlFiatValue: null,
+        actionType: 'deposit',
+        actions: ['deposit'],
+      },
+    ],
+  });
+
+  for (const ordered of [
+    [canonicalUsdc, namesakeUsdc, usdAiArbitrum],
+    [namesakeUsdc, canonicalUsdc, usdAiArbitrum],
+  ]) {
+    mockCatalogRows = appendCatalogStrategies(ordered);
+    const { result: orderResult } = renderHook(() => useEarnNetworkAssets({}));
+    const canonicalToken = orderResult.current.tokens.find(
+      (token) => token.assetId === 'usdc',
+    );
+    const namesakeToken = orderResult.current.tokens.find(
+      (token) =>
+        token.assetId ===
+        'token:evm--56:0x9999999999999999999999999999999999999999',
+    );
+    expect(canonicalToken?.balance).toBe('15');
+    expect(namesakeToken?.balance).toBeUndefined();
+    const arbContractMatches = orderResult.current.tokens.filter((token) =>
+      token.addresses.some(
+        (addr) =>
+          addr.networkId === 'evm--42161' &&
+          addr.address.toLowerCase() === ArbitrumUSDC.toLowerCase(),
+      ),
+    );
+    expect(arbContractMatches.map((token) => token.assetId)).toEqual(['usdc']);
+  }
 });
