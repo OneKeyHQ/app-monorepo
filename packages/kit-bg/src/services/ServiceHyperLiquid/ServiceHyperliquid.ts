@@ -3404,6 +3404,10 @@ export default class ServiceHyperliquid extends ServiceBase {
       }
       return {
         accountAddress: perpsAccount.accountAddress,
+        isKeyless: accountUtils.isKeylessAccount({
+          accountId:
+            perpsAccount.accountId ?? perpsAccount.indexedAccountId ?? '',
+        }),
       };
     });
     if (!this.isLatestActivePerpsAccountChange(requestId)) {

@@ -170,7 +170,10 @@ import type {
   IPrimeTransferPublicDataWalletDetail,
 } from '@onekeyhq/shared/types/prime/primeTransferTypes';
 import { EPrimeAuthSessionSource } from '@onekeyhq/shared/types/prime/primeTypes';
-import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
+import {
+  EKeylessSunsetPhase,
+  EReasonForNeedPassword,
+} from '@onekeyhq/shared/types/setting';
 
 import { EDBAccountType } from '../../dbs/local/consts';
 import localDb from '../../dbs/local/localDb';
@@ -211,6 +214,7 @@ import {
 } from '../../states/jotai/atoms';
 import { hardwareForceTransportAtom } from '../../states/jotai/atoms/desktopBluetooth';
 import { appIsLocked } from '../../states/jotai/atoms/passwordLock';
+import { checkKeylessActive, isKeylessSunset } from '../../utils/keylessSunset';
 import {
   hasStoredLedgerChainFingerprint,
   verifySeedMatch as verifyLedgerSeedMatch,
@@ -1665,6 +1669,13 @@ class ServiceAccount extends ServiceBase {
     return keyTypes;
   }
 
+  private async isPublicKeyExportBlocked(accountId: string) {
+    return (
+      accountUtils.isKeylessAccount({ accountId }) &&
+      !(await checkKeylessActive(this.backgroundApi.serviceSetting))
+    );
+  }
+
   @backgroundMethod()
   @toastIfError()
   async exportAccountKeysByType({
@@ -1681,13 +1692,20 @@ class ServiceAccount extends ServiceBase {
     exportType: IExportKeyType;
     accountName: string | undefined;
   }) {
-    if (!accountId && !indexedAccountId) {
+    const exportAccountId = accountId || indexedAccountId;
+    if (!exportAccountId) {
       throw new OneKeyLocalError('accountId or indexedAccountId is required');
     }
     if (accountId && indexedAccountId) {
       throw new OneKeyLocalError(
         'accountId and indexedAccountId can not be used at the same time',
       );
+    }
+    if (
+      exportType === 'publicKey' &&
+      (await this.isPublicKeyExportBlocked(exportAccountId))
+    ) {
+      return undefined;
     }
     let dbAccountId = accountId;
     if (indexedAccountId) {
@@ -1782,6 +1800,16 @@ class ServiceAccount extends ServiceBase {
     networkId: string;
     keyType: ECoreApiExportedSecretKeyType;
   }): Promise<string> {
+    const walletId = accountUtils.getWalletIdFromAccountId({ accountId });
+    if (accountUtils.isKeylessWallet({ walletId })) {
+      const sunsetConfig =
+        await this.backgroundApi.serviceSetting?.getEffectiveKeylessSunsetConfig?.();
+      if (isKeylessSunset(sunsetConfig?.phase)) {
+        throw new OneKeyLocalError(
+          'Exporting private keys from a Keyless wallet is disabled',
+        );
+      }
+    }
     const vault = await vaultFactory.getVault({ networkId, accountId });
     const { password } =
       await this.backgroundApi.servicePassword.promptPasswordVerifyByAccount({
@@ -1805,7 +1833,11 @@ class ServiceAccount extends ServiceBase {
     networkId: string;
     keyType: ECoreApiExportedSecretKeyType;
   }): Promise<string | undefined> {
+    // A denied export returns no key so the UI can show the localized sunset message.
+    if (await this.isPublicKeyExportBlocked(accountId)) return undefined;
     const buildResult = async (account: IDBAccount | undefined) => {
+      // Password verification can outlive the phase that allowed the request.
+      if (await this.isPublicKeyExportBlocked(accountId)) return undefined;
       if (!account) {
         throw new OneKeyLocalError(
           'exportAccountPublicKey ERROR: account not found',
@@ -5860,14 +5892,16 @@ class ServiceAccount extends ServiceBase {
   async removeKeylessWalletWithCapability({
     capability,
     expectedIdentity,
+    expectedKeylessRetired,
     operationId,
     lifecycleRevision,
   }: {
     capability: IKeylessWalletRemovalCapability;
     expectedIdentity: IKeylessWalletRemovalIdentity;
+    expectedKeylessRetired: boolean;
     operationId: string;
     lifecycleRevision: number;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const wallet = await this.getWalletSafe({
       walletId: expectedIdentity.walletId,
     });
@@ -5879,29 +5913,25 @@ class ServiceAccount extends ServiceBase {
       lifecycleRevision,
     });
 
-    // Remove the parent first. The identity journal can detect this durable
-    // boundary after a crash and resume child cleanup without another
-    // password; deleting children first could lose them while the surviving
-    // parent made recovery incorrectly conclude that no removal had started.
-    await localDb.removeWallet({
-      walletId: expectedIdentity.walletId,
-    });
-    await this.removeChildBotWalletsForKeylessParent({
-      parentKeylessWalletId: expectedIdentity.walletId,
-    });
+    return this.removeAuthorizedKeylessWallet(
+      expectedIdentity.walletId,
+      expectedKeylessRetired,
+    );
   }
 
   async removeMalformedKeylessWalletWithCapability({
     capability,
     expectedFingerprint,
+    expectedKeylessRetired,
     operationId,
     lifecycleRevision,
   }: {
     capability: IMalformedKeylessWalletRemovalCapability;
     expectedFingerprint: IMalformedKeylessWalletFingerprint;
+    expectedKeylessRetired: boolean;
     operationId: string;
     lifecycleRevision: number;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const wallet = await this.getWalletSafe({
       walletId: expectedFingerprint.walletId,
     });
@@ -5913,10 +5943,58 @@ class ServiceAccount extends ServiceBase {
       lifecycleRevision,
     });
 
-    await localDb.removeWallet({ walletId: expectedFingerprint.walletId });
+    return this.removeAuthorizedKeylessWallet(
+      expectedFingerprint.walletId,
+      expectedKeylessRetired,
+    );
+  }
+
+  private async removeAuthorizedKeylessWallet(
+    walletId: string,
+    expectedKeylessRetired: boolean,
+  ): Promise<boolean> {
+    const { serviceSetting } = this.backgroundApi;
+    const needsConfirmation = (phase: EKeylessSunsetPhase) =>
+      phase === EKeylessSunsetPhase.Retired && !expectedKeylessRetired;
+    const { phase } = await serviceSetting.getEffectiveKeylessSunsetConfig();
+    if (needsConfirmation(phase)) {
+      return false;
+    }
+
+    // Remove the parent first. The identity journal can detect this durable
+    // boundary after a crash and resume child cleanup without another
+    // password; deleting children first could lose them while the surviving
+    // parent made recovery incorrectly conclude that no removal had started.
+    const removalBlocked = new OneKeyLocalError(
+      'Keyless wallet removal could not be authorized at commit',
+    );
+    const explicitCommitUnavailable = new OneKeyLocalError(
+      'IndexedDB requires auto-commit',
+    );
+    const warningExpired = () =>
+      needsConfirmation(
+        serviceSetting.getEffectiveKeylessSunsetConfigSync().phase,
+      );
+    const assertCanCommit = (canCommit: boolean) => {
+      if (warningExpired()) throw removalBlocked;
+      if (!canCommit) throw explicitCommitUnavailable;
+    };
+    try {
+      await localDb.removeWallet(
+        expectedKeylessRetired ? { walletId } : { walletId, assertCanCommit },
+      );
+    } catch (error) {
+      if (error === removalBlocked) return false;
+      if (error !== explicitCommitUnavailable) throw error;
+      // IndexedDB reports this before issuing any writes. Recheck once more
+      // after unwinding the empty transaction, then let the browser commit.
+      if (warningExpired()) return false;
+      await localDb.removeWallet({ walletId });
+    }
     await this.removeChildBotWalletsForKeylessParent({
-      parentKeylessWalletId: expectedFingerprint.walletId,
+      parentKeylessWalletId: walletId,
     });
+    return true;
   }
 
   /**

@@ -3,11 +3,17 @@ import { memo, useCallback, useMemo } from 'react';
 
 import BigNumber from 'bignumber.js';
 
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
+import {
+  blockIfKeylessSunset,
+  getKeylessDestinationWalletId,
+} from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { TokenList } from '@onekeyhq/kit/src/views/FiatCrypto/components/TokenList';
 import { useGetTokensListWithNetworks } from '@onekeyhq/kit/src/views/FiatCrypto/hooks';
-import { tryOpenHeadlessBuy } from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
+import {
+  getFiatCryptoWidget,
+  tryOpenHeadlessBuy,
+} from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -91,7 +97,12 @@ export const SellOrBuyContent = memo(
         token: IFiatCryptoToken;
         realAccountId?: string;
       }) => {
+        const walletId = getKeylessDestinationWalletId({ accountId });
         if (type === 'buy') {
+          if (
+            await blockIfKeylessSunset({ walletId, accountId: realAccountId })
+          )
+            return;
           defaultLogger.wallet.walletActions.buyStarted({
             tokenAddress: token.address,
             tokenSymbol: token.symbol,
@@ -104,6 +115,7 @@ export const SellOrBuyContent = memo(
             networkId: token.networkId,
             tokenAddress: token.address,
             accountId: realAccountId,
+            walletId,
             token,
             // The rows may be the persisted snapshot or a list left open: the
             // gate re-checks the region flag once this is no longer recent.
@@ -113,17 +125,16 @@ export const SellOrBuyContent = memo(
         ) {
           return;
         }
-        const { url } =
-          await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl({
-            networkId: token.networkId,
-            tokenAddress: token.address,
-            accountId: realAccountId,
-            type,
-          });
-        if (!url) return;
-        openFiatCryptoUrl(url);
+        const widget = await getFiatCryptoWidget({
+          walletId,
+          networkId: token.networkId,
+          tokenAddress: token.address,
+          accountId: realAccountId,
+          type,
+        });
+        if (widget?.url) openFiatCryptoUrl(widget.url);
       },
-      [type, fetchedAt],
+      [type, fetchedAt, accountId],
     );
 
     return (

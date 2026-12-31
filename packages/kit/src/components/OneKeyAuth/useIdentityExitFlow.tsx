@@ -4,6 +4,7 @@ import { useIntl } from 'react-intl';
 
 import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { getRetiredKeylessRemovalCopy } from '@onekeyhq/kit/src/views/KeylessMigration/keylessSunsetCopy';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -158,7 +159,16 @@ export function useIdentityExitFlow() {
               exitResult.message,
             )}`,
           });
-          showBlockedMessage(intl);
+          if (exitResult.reason === 'keylessRecoveryRetired') {
+            Toast.error({
+              title: intl.formatMessage({
+                id: ETranslations.global_review_again,
+              }),
+              message: getRetiredKeylessRemovalCopy(intl.locale).description,
+            });
+          } else {
+            showBlockedMessage(intl);
+          }
           return { status: 'blocked', message: exitResult.message };
         }
 

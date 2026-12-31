@@ -14,7 +14,9 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
+import { useKeylessSunset } from '../components/KeylessWallet/useKeylessSunset';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '../components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
+import { showBotWalletDisabledToast } from '../utils/botWalletDisabledToast';
 
 import useAppNavigation from './useAppNavigation';
 
@@ -22,6 +24,7 @@ export const useCopyAccountAddress = () => {
   const appNavigation = useAppNavigation();
   const { copyText } = useClipboard();
   const intl = useIntl();
+  const { isSunset: isKeylessSunset } = useKeylessSunset();
   return useCallback(
     async ({
       accountId,
@@ -38,6 +41,15 @@ export const useCopyAccountAddress = () => {
       onDeriveTypeChange?: (deriveType: IAccountDeriveTypes) => void;
       localWalletAddressForm?: 'public' | 'private';
     }) => {
+      if (
+        isKeylessSunset &&
+        accountUtils.isKeylessWallet({
+          walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
+        })
+      ) {
+        showBotWalletDisabledToast('copyAddress', 'keylessSunset');
+        return;
+      }
       if (
         await blockIfWalletLocalSecretEnvelopeUnavailable({
           accountId,
@@ -111,7 +123,7 @@ export const useCopyAccountAddress = () => {
         }
       }
     },
-    [appNavigation, copyText, intl],
+    [appNavigation, copyText, intl, isKeylessSunset],
   );
 };
 

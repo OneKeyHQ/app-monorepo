@@ -75,11 +75,15 @@ import {
   useSelectedUTXOsAtom,
   useSendConfirmActions,
 } from '@onekeyhq/kit/src/states/jotai/contexts/sendConfirm';
+import { blockIfKeylessSunset } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { convertTokenFiatToCurrency } from '@onekeyhq/kit/src/utils/fiatConvert';
 import { formatPrivacyChainPoolKindLabel } from '@onekeyhq/kit/src/utils/privacyChainEndpointLabel';
 import { confirmLocalWalletVerify } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/LocalWalletFrozenLines';
 import { LocalWalletPasswordAlert } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/LocalWalletPasswordAlert';
-import { tryOpenHeadlessBuy } from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
+import {
+  getFiatCryptoWidget,
+  tryOpenHeadlessBuy,
+} from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
 import { SendTestIDs } from '@onekeyhq/kit/src/views/Send/testIDs';
 import type { IStarknetPrivateBalances } from '@onekeyhq/kit/src/views/StarknetPrivacy/hooks/useStarknetPrivacy';
 import { useStarknetPrivateBalances } from '@onekeyhq/kit/src/views/StarknetPrivacy/hooks/useStarknetPrivacy';
@@ -2661,6 +2665,8 @@ function SendAmountInputContainer({
   );
   const [isBuyLoading, setIsBuyLoading] = useState(false);
   const handleBuyToken = useCallback(async () => {
+    if (await blockIfKeylessSunset({ walletId, accountId: currentAccountId }))
+      return;
     setIsBuyLoading(true);
     try {
       if (
@@ -2668,19 +2674,21 @@ function SendAmountInputContainer({
           networkId,
           tokenAddress: tokenInfo?.address ?? '',
           accountId: currentAccountId,
+          walletId,
           entryFrom: EHeadlessBuyEntry.SendInsufficientBalance,
         })
       ) {
         return;
       }
-      const { url } =
-        await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl({
-          networkId,
-          tokenAddress: tokenInfo?.address ?? '',
-          accountId: currentAccountId,
-          type: 'buy',
-        });
-      if (url) {
+      const widget = await getFiatCryptoWidget({
+        walletId,
+        networkId,
+        tokenAddress: tokenInfo?.address ?? '',
+        accountId: currentAccountId,
+        type: 'buy',
+      });
+      if (widget?.url) {
+        const { url } = widget;
         if (platformEnv.isDesktop || platformEnv.isNative) {
           openFiatCryptoUrl(url);
         } else {
@@ -2690,7 +2698,7 @@ function SendAmountInputContainer({
     } finally {
       setIsBuyLoading(false);
     }
-  }, [networkId, tokenInfo?.address, currentAccountId]);
+  }, [networkId, tokenInfo?.address, currentAccountId, walletId]);
   const handleSwapToken = useCallback(() => {
     if (!sendSwapTargetToken) return;
     navigation.pushModal(EModalRoutes.SwapModal, {

@@ -141,4 +141,16 @@ describe('useKeylessLocalExistenceLogin', () => {
     expect(mockPersistKeylessOAuthSession).not.toHaveBeenCalled();
     expect(mockLogout).not.toHaveBeenCalled();
   });
+
+  it('opens the account page without choosing a provider first', async () => {
+    const { result } = renderHook(() => useKeylessLocalExistenceLogin());
+
+    await act(async () => {
+      await result.current.openKeylessLoginPage();
+    });
+
+    expect(mockCheckKeylessWalletLocalExistence).toHaveBeenCalledTimes(1);
+    expect(mockCheckKeylessWalletLocalExistence).toHaveBeenCalledWith();
+    expect(mockSignInWithSocialLogin).not.toHaveBeenCalled();
+  });
 });

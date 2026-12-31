@@ -261,14 +261,19 @@ class ServiceBootstrap extends ServiceBase {
         ),
         timedDeferred(
           'serviceKeylessCloudSync.startHardwareCloudKeySweep',
-          async () =>
-            this.backgroundApi.serviceKeylessCloudSync.startHardwareCloudKeySweep(),
+          async () => {
+            await this.backgroundApi.serviceKeylessCloudSync.disableSoftwareKeylessCloudSyncIfSunset();
+            this.backgroundApi.serviceKeylessCloudSync.startHardwareCloudKeySweep();
+          },
         ),
         timedDeferred('serviceSetting.fetchReviewControl', () =>
           this.backgroundApi.serviceSetting.fetchReviewControl(),
         ),
         timedDeferred('serviceSetting.fetchInscriptionProtectionControl', () =>
           this.backgroundApi.serviceSetting.fetchInscriptionProtectionControl(),
+        ),
+        timedDeferred('serviceSetting.fetchKeylessSunsetConfig', () =>
+          this.backgroundApi.serviceSetting.fetchKeylessSunsetConfig(),
         ),
         timedDeferred(
           'servicePassword.addExtIntervalCheckLockStatusListener',

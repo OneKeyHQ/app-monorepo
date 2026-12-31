@@ -6,6 +6,7 @@ import { Toast } from '@onekeyhq/components';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { blockIfKeylessSunset } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
@@ -150,6 +151,15 @@ export function useSwapDepositEntryPress({
       }
       if (!mountedRef.current) return;
       if (requestId !== latestRequestIdRef.current) return;
+      const target = depositAccountInfo ?? pressed.activeAccount;
+      const destination = {
+        walletId: target?.wallet?.id,
+        accountId: target?.account?.id || target?.dbAccount?.id,
+        indexedAccountId: target?.indexedAccount?.id,
+      };
+      if (await blockIfKeylessSunset(destination)) return;
+      if (!mountedRef.current || requestId !== latestRequestIdRef.current)
+        return;
       if (
         await blockIfWalletLocalSecretEnvelopeUnavailable({
           walletId:
@@ -170,6 +180,9 @@ export function useSwapDepositEntryPress({
       }
       if (!mountedRef.current) return;
       if (requestId !== latestRequestIdRef.current) return;
+      if (await blockIfKeylessSunset(destination)) return;
+      if (!mountedRef.current || requestId !== latestRequestIdRef.current)
+        return;
       const opened = openSwapDepositEntry({
         navigation,
         token: pressed.token,

@@ -4,9 +4,26 @@ import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import { useSwapDepositEntryPress } from './useSwapDepositEntry';
+
+const { Active, RecoveryOnly, Retired } = EKeylessSunsetPhase;
+let mockPhase = Active;
+const mockDisabledToast = jest.fn<void, unknown[]>();
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceSetting: {
+      getEffectiveKeylessSunsetConfig: async () => ({ phase: mockPhase }),
+    },
+  },
+}));
+jest.mock('@onekeyhq/kit/src/utils/botWalletDisabledToast', () => ({
+  showBotWalletDisabledToast: (...args: unknown[]) =>
+    mockDisabledToast(...args),
+}));
 
 const mockPushModal = jest.fn();
 const mockNavigation = { pushModal: mockPushModal };
@@ -92,6 +109,61 @@ function receiveParams() {
 describe('useSwapDepositEntryPress', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPhase = Active;
+  });
+
+  it.each([
+    [Active, 'hd-keyless-1', true],
+    [RecoveryOnly, 'hd-keyless-1', false],
+    [Retired, 'hd-keyless-1', false],
+    [Retired, 'hd-1', true],
+  ] as const)(
+    'checks the resolved wallet in %s for %s',
+    async (phase, walletId, allowed) => {
+      mockPhase = phase;
+      const { result } = renderHook(() =>
+        useSwapDepositEntryPress({
+          token: bnbUsdc,
+          accountInfo: {
+            ...activeAccount,
+            wallet: { ...activeAccount.wallet!, id: walletId },
+          },
+          onClose: jest.fn(),
+        }),
+      );
+      await act(async () => {
+        result.current();
+      });
+      expect(mockPushModal).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      expect(mockBuyOnLowBalance).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      if (!allowed)
+        expect(mockDisabledToast).toHaveBeenCalledWith(
+          'addMoney',
+          'keylessSunset',
+        );
+    },
+  );
+
+  it('rechecks the actual target when sunset starts during network account resolution', async () => {
+    const lookup = createDeferred<{ account: INetworkAccount | undefined }>();
+    mockResolveSwapNetworkAccount.mockReturnValueOnce(lookup.promise);
+    const { result } = renderHook(() =>
+      useSwapDepositEntryPress({
+        token: bnbUsdc,
+        activeAccount,
+        onClose: jest.fn(),
+      }),
+    );
+    await act(async () => {
+      result.current();
+      mockPhase = Retired;
+      lookup.resolve({
+        account: { ...bnbAccount, id: 'hd-keyless-1--evm--56' },
+      });
+    });
+    expect(mockPushModal).not.toHaveBeenCalled();
+    expect(mockToastMessage).not.toHaveBeenCalled();
+    expect(mockDisabledToast).toHaveBeenCalledWith('addMoney', 'keylessSunset');
   });
 
   it('opens with the resolved account and skips the lookup', async () => {

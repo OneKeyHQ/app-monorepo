@@ -9,6 +9,7 @@ import type {
   ILocalWalletAccountState,
   ILocalWalletAccountSupport,
 } from '@onekeyhq/kit-bg/src/vaults/localWallet/types';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 import type { IAccountToken } from '@onekeyhq/shared/types/token';
 
 import ReceiveToken from './ReceiveToken';
@@ -21,6 +22,7 @@ type IMockAccountChangeEvent = {
 type IMockAppEventHandler = (event?: IMockAccountChangeEvent) => void;
 
 let mockRouteParams: IMockRouteParams = {};
+let mockPhase = EKeylessSunsetPhase.Active;
 const mockScanAtom = atom<{ pausedNetworkIds: string[] }>({
   pausedNetworkIds: [],
 });
@@ -32,6 +34,8 @@ const mockPush = jest.fn();
 const mockPushModal = jest.fn();
 const mockVerifyHWAccountAddresses = jest.fn<Promise<string[]>, [unknown]>();
 const mockCopyAddress = jest.fn<void, [unknown]>();
+const mockGenerateShare = jest.fn<Promise<string>, []>();
+const mockShowShareDialog = jest.fn<void, [unknown]>();
 const mockGetLocalWalletAccountAddresses = jest.fn<
   Promise<{ privateAddress?: string } | undefined>,
   [unknown]
@@ -142,6 +146,12 @@ type IMockAccount = {
 };
 
 const ACCOUNTS: Record<string, IMockAccount> = {
+  'hd-keyless-1--evm1': {
+    id: 'hd-keyless-1--evm1',
+    address: '0xkeyless',
+    indexedAccountId: 'hd-keyless-1--0',
+    addressDetail: { receiveAddressPath: '' },
+  },
   'hw-1--zec': {
     id: 'hw-1--zec',
     address: 't1Transparent',
@@ -290,7 +300,12 @@ jest.mock('@onekeyhq/components', () => {
     IconButton: ({ testID }: { testID?: string }) =>
       React.createElement('button', { 'data-testid': testID }),
     Image: () => null,
-    Page: Object.assign(Box, { Header: () => null, Body: Box, Footer }),
+    Page: Object.assign(Box, {
+      Header: ({ headerRight }: { headerRight?: () => ReactNode }) =>
+        headerRight?.() ?? null,
+      Body: Box,
+      Footer,
+    }),
     Select: ({
       testID,
       value,
@@ -342,6 +357,8 @@ jest.mock('@onekeyhq/components', () => {
 });
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useSettingsPersistAtom: () => [{ keylessSunsetConfig: { phase: mockPhase } }],
+  useDevSettingsPersistAtom: () => [undefined],
   EHardwareUiStateAction: { REQUEST_BUTTON: 'REQUEST_BUTTON' },
   EThirdPartyHardwareUiAction: { confirmOnDevice: 'confirmOnDevice' },
   useHardwareUiStateAtom: () => [undefined],
@@ -433,26 +450,33 @@ jest.mock('@onekeyhq/shared/src/routes', () => ({
   EModalSettingRoutes: { SettingPrivacyNetwork: 'SettingPrivacyNetwork' },
 }));
 
-jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
-  __esModule: true,
-  default: {
-    isQrWallet: ({ walletId }: { walletId: string }) =>
-      walletId.startsWith('qr-'),
-    isHwWallet: ({ walletId }: { walletId: string }) =>
-      walletId.startsWith('hw-'),
-    isOthersWallet: ({ walletId }: { walletId: string }) =>
-      walletId.startsWith('imported'),
-    isAccountCompatibleWithNetwork: ({
-      account,
-      networkId,
-    }: {
-      account: { impl?: string };
-      networkId: string;
-    }) => networkId.startsWith(`${account.impl ?? ''}--`),
-    getWalletIdFromAccountId: ({ accountId }: { accountId: string }) =>
-      accountId.split('--')[0],
-  },
-}));
+jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => {
+  const { isKeylessWallet, isKeylessAccount } = jest.requireActual<
+    typeof import('@onekeyhq/shared/src/utils/accountUtils')
+  >('@onekeyhq/shared/src/utils/accountUtils').default;
+  return {
+    __esModule: true,
+    default: {
+      isKeylessWallet,
+      isKeylessAccount,
+      isQrWallet: ({ walletId }: { walletId: string }) =>
+        walletId.startsWith('qr-'),
+      isHwWallet: ({ walletId }: { walletId: string }) =>
+        walletId.startsWith('hw-'),
+      isOthersWallet: ({ walletId }: { walletId: string }) =>
+        walletId.startsWith('imported'),
+      isAccountCompatibleWithNetwork: ({
+        account,
+        networkId,
+      }: {
+        account: { impl?: string };
+        networkId: string;
+      }) => networkId.startsWith(`${account.impl ?? ''}--`),
+      getWalletIdFromAccountId: ({ accountId }: { accountId: string }) =>
+        accountId.split('--')[0],
+    },
+  };
+});
 
 jest.mock('@onekeyhq/shared/src/utils/debug/debugUtils', () => ({
   useDebugComponentRemountLog: () => undefined,
@@ -793,18 +817,19 @@ jest.mock('../components/ReceiveQRCode', () => {
 jest.mock('../components/ReceiveShare', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
-    ShareImageGenerator: ({
-      data,
-    }: {
-      data: { address: string; titleLogo?: { uri: string; symbol: string } };
-    }) =>
-      React.createElement('span', {
+    ShareImageGenerator: React.forwardRef<
+      { generate: () => Promise<string> },
+      { data: { address: string; titleLogo?: { uri: string; symbol: string } } }
+    >(function ShareImageGenerator({ data }, ref) {
+      React.useImperativeHandle(ref, () => ({ generate: mockGenerateShare }));
+      return React.createElement('span', {
         'data-testid': 'share-image',
         'data-icon': data.titleLogo?.uri,
         'data-symbol': data.titleLogo?.symbol,
         'data-address': data.address,
-      }),
-    showReceiveShareDialog: jest.fn(),
+      });
+    }),
+    showReceiveShareDialog: (data: unknown) => mockShowShareDialog(data),
   };
 });
 
@@ -929,6 +954,7 @@ async function openSelectorAndSelect(
 
 describe('ReceiveToken network switch', () => {
   beforeEach(() => {
+    mockPhase = EKeylessSunsetPhase.Active;
     getDefaultStore().set(mockScanAtom, { pausedNetworkIds: [] });
     mockStartForegroundBoost.mockReset();
     mockStartForegroundBoost.mockImplementation(async ({ networkId }) => {
@@ -950,6 +976,8 @@ describe('ReceiveToken network switch', () => {
     mockPushModal.mockReset();
     mockVerifyHWAccountAddresses.mockReset();
     mockCopyAddress.mockReset();
+    mockGenerateShare.mockReset().mockResolvedValue('preview');
+    mockShowShareDialog.mockReset();
     mockGetLocalWalletAccountAddresses.mockReset();
     mockGetLocalWalletAccountAddresses.mockResolvedValue({
       privateAddress: 'u1Private',
@@ -978,6 +1006,107 @@ describe('ReceiveToken network switch', () => {
     mockGetNetworkAccountsWithDeriveTypes.mockResolvedValue({
       networkAccounts: [],
     });
+  });
+
+  it.each([
+    [EKeylessSunsetPhase.Active, 'hd-keyless-1', '0xkeyless'],
+    [EKeylessSunsetPhase.RecoveryOnly, 'hd-1', '0xaaa'],
+    [EKeylessSunsetPhase.Retired, 'hd-1', '0xaaa'],
+  ] as const)(
+    'allows direct receive during %s for %s',
+    async (phase, walletId, address) => {
+      mockPhase = phase;
+      mockRouteParams = {
+        source: 'earn',
+        networkId: 'evm--1',
+        walletId,
+        accountId: `${walletId}--evm1`,
+      };
+      const { getByTestId } = render(<ReceiveToken />);
+      await waitFor(() =>
+        expect(getByTestId('qr-value').textContent).toBe(address),
+      );
+      expect(getByTestId('address').textContent).toBe(address);
+      expect(getByTestId('share-image').getAttribute('data-address')).toBe(
+        address,
+      );
+      fireEvent.click(getByTestId('receive-address-text'));
+      expect(mockCopyAddress).toHaveBeenCalledWith(
+        expect.objectContaining({ address }),
+      );
+      await act(async () => {
+        fireEvent.click(getByTestId('receive-share-button'));
+      });
+      expect(mockShowShareDialog).toHaveBeenCalledWith(
+        expect.objectContaining({ address }),
+      );
+    },
+  );
+
+  it.each([
+    [
+      EKeylessSunsetPhase.RecoveryOnly,
+      'borrow',
+      'hd-keyless-1',
+      'hd-keyless-1--evm1',
+    ],
+    [EKeylessSunsetPhase.Retired, 'earn', '', 'hd-keyless-1--evm1'],
+    [EKeylessSunsetPhase.Retired, 'borrow', 'hd-keyless-1', 'hd-1--evm1'],
+    [EKeylessSunsetPhase.RecoveryOnly, 'earn', 'hd-1', 'hd-keyless-1--evm1'],
+  ] as const)(
+    'blocks direct %s receive from %s for %s / %s',
+    (phase, source, walletId, accountId) => {
+      mockPhase = phase;
+      mockRouteParams = { source, networkId: 'evm--1', walletId, accountId };
+      const { queryByTestId, getByText } = render(<ReceiveToken />);
+      expect(getByText(/can no longer receive assets/)).toBeTruthy();
+      for (const id of [
+        'address',
+        'qr-value',
+        'share-image',
+        'receive-address-text',
+        'receive-share-button',
+        'receive-copy-address-button',
+      ]) {
+        expect(queryByTestId(id)).toBeNull();
+      }
+      expect(mockCopyAddress).not.toHaveBeenCalled();
+      expect(mockShowShareDialog).not.toHaveBeenCalled();
+      expect(mockReceivePageShown).not.toHaveBeenCalled();
+    },
+  );
+
+  it('removes an open Keyless receive card and cancels a pending share at sunset', async () => {
+    mockRouteParams = {
+      source: 'borrow',
+      networkId: 'evm--1',
+      walletId: 'hd-keyless-1',
+      accountId: 'hd-keyless-1--evm1',
+    };
+    const { getByTestId, queryByTestId, rerender } = render(<ReceiveToken />);
+    await waitFor(() =>
+      expect(getByTestId('qr-value').textContent).toBe('0xkeyless'),
+    );
+    const preview = Promise.withResolvers<string>();
+    mockGenerateShare.mockReturnValueOnce(preview.promise);
+    fireEvent.click(getByTestId('receive-share-button'));
+    expect(mockGenerateShare).toHaveBeenCalledTimes(1);
+    mockPhase = EKeylessSunsetPhase.RecoveryOnly;
+    rerender(<ReceiveToken />);
+    await act(async () => {
+      preview.resolve('late-preview');
+      await preview.promise;
+    });
+    expect(mockShowShareDialog).not.toHaveBeenCalled();
+    expect(queryByTestId('qr-value')).toBeNull();
+    expect(queryByTestId('address')).toBeNull();
+    expect(queryByTestId('share-image')).toBeNull();
+    expect(queryByTestId('receive-copy-address-button')).toBeNull();
+    mockPhase = EKeylessSunsetPhase.Active;
+    rerender(<ReceiveToken />);
+    await waitFor(() =>
+      expect(getByTestId('qr-value').textContent).toBe('0xkeyless'),
+    );
   });
 
   it('uses the ordinary network address despite a private receive preference', async () => {

@@ -12,6 +12,7 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import {
   useKeylessWallet,
   useVerifyKeylessPinChecking,
@@ -72,6 +73,7 @@ function WalletEditButtonView({
   } = useActiveAccount({ num: num ?? 0 });
   const isKeyless = useMemo(() => wallet?.isKeyless, [wallet]);
   const [devSettings] = useDevSettingsPersistAtom();
+  const { isSunset, canRecover } = useKeylessSunset();
 
   const { isPrimeAvailable } = usePrimeAvailable();
   const { isPrimeActive, isPrimeSubscriptionActive } = useOneKeyAuth();
@@ -159,6 +161,9 @@ function WalletEditButtonView({
     accountUtils.isHwWallet({ walletId: wallet.id }),
   );
 
+  const showKeylessPinActions = Boolean(isKeyless && canRecover);
+  const showKeylessCloudSyncAction = Boolean(isKeyless && !isSunset);
+
   const isBotWalletFeatureEnabled = useMemo(
     () =>
       Boolean(
@@ -235,7 +240,7 @@ function WalletEditButtonView({
             />
           )}
 
-          {isKeyless ? (
+          {showKeylessPinActions ? (
             <ActionList.Item
               icon="InputOutline"
               label={intl.formatMessage({ id: ETranslations.reset_pin })}
@@ -251,7 +256,7 @@ function WalletEditButtonView({
           ) : null}
 
           {/* Keyless wallet: Verify PIN */}
-          {isKeyless && devSettings.enabled ? (
+          {showKeylessPinActions && devSettings.enabled ? (
             <ActionList.Item
               icon="ChecklistOutline"
               label="Verify PIN"
@@ -315,7 +320,7 @@ function WalletEditButtonView({
             />
           ) : null}
 
-          {isKeyless ? (
+          {showKeylessCloudSyncAction ? (
             <ActionList.Item
               icon="CloudOutline"
               label={intl.formatMessage({
@@ -330,7 +335,8 @@ function WalletEditButtonView({
             />
           ) : null}
 
-          {isKeyless ||
+          {showKeylessPinActions ||
+          showKeylessCloudSyncAction ||
           showDeviceManagementButton ||
           showAddHiddenWalletButton ||
           showMockedWalletBulkCopyAddressesButton ? (
@@ -358,7 +364,8 @@ function WalletEditButtonView({
       config,
       bindWalletInviteCode,
       wallet,
-      isKeyless,
+      showKeylessPinActions,
+      showKeylessCloudSyncAction,
       intl,
       isResetPinLoading,
       isVerifyPinLoading,

@@ -12,9 +12,18 @@ import {
   useTabIsRefreshingFocused,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
-import { tryOpenHeadlessBuy } from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
+import {
+  blockIfKeylessSunset,
+  getKeylessDestinationWalletId,
+} from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
+import {
+  getFiatCryptoWidget,
+  tryOpenHeadlessBuy,
+} from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
 import { ActionItem } from '@onekeyhq/kit/src/views/Home/components/WalletActions/RawActions';
 import { WALLET_TYPE_WATCHING } from '@onekeyhq/shared/src/consts/dbConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -30,6 +39,7 @@ import { EHeadlessBuyEntry } from '@onekeyhq/shared/types/fiatCrypto';
 import type { IActionProps } from './type';
 
 type IActionBuyProps = IActionProps & {
+  buyBlockedByKeylessSunset?: boolean;
   inList?: boolean;
   onClose?: () => void;
 };
@@ -61,6 +71,9 @@ export async function openFiatCryptoWidget({
   source: IActionProps['source'];
   isSoftwareWalletOnlyUser: boolean;
 }) {
+  if (type === 'buy' && (await blockIfKeylessSunset({ walletId, accountId }))) {
+    return;
+  }
   if (
     await backgroundApiProxy.serviceAccount.checkIsWalletNotBackedUp({
       walletId,
@@ -99,17 +112,21 @@ export async function openFiatCryptoWidget({
       tokenAddress,
       accountId,
       entryFrom: EHeadlessBuyEntry.TokenDetail,
+      walletId,
     }))
   ) {
     return;
   }
 
-  const { url } = await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl({
+  const widget = await getFiatCryptoWidget({
+    walletId,
     networkId,
     tokenAddress,
     accountId,
     type,
   });
+  if (!widget) return;
+  const { url } = widget;
   if (!url) {
     Toast.error({ title: 'Failed to get widget url' });
     return;
@@ -129,6 +146,7 @@ function ActionBuyContent({
   walletId,
   walletType,
   disabled,
+  buyBlockedByKeylessSunset,
   source,
   focusParam,
   inList = false,
@@ -183,11 +201,20 @@ function ActionBuyContent({
   }, [isResolved, walletType, neitherSupported]);
 
   const effectiveDisabled = disabled || isDisabled;
+  const { isSunset } = useKeylessSunset();
+  const isBuyBlocked =
+    isBuySupported &&
+    (buyBlockedByKeylessSunset ??
+      (isSunset && !!getKeylessDestinationWalletId({ walletId, accountId })));
 
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
 
   const openFiatUrl = useCallback(
     async (type: IFiatCryptoType) => {
+      if (type === 'buy' && isBuyBlocked) {
+        showBotWalletDisabledToast('addMoney', 'keylessSunset');
+        return;
+      }
       if (loadingRef.current) return;
 
       loadingRef.current = true;
@@ -211,6 +238,7 @@ function ActionBuyContent({
       }
     },
     [
+      isBuyBlocked,
       walletId,
       tokenAddress,
       tokenSymbol,
@@ -254,7 +282,10 @@ function ActionBuyContent({
             testID="token-details-more-buy"
             icon="PlusLargeOutline"
             label={intl.formatMessage({ id: ETranslations.global_buy })}
-            disabled={effectiveDisabled || loading}
+            disabled={effectiveDisabled || loading || isBuyBlocked}
+            allowPressWhenDisabled={
+              isBuyBlocked && !effectiveDisabled && !loading
+            }
             onClose={onClose}
             onPress={() => openFiatUrl('buy')}
           />
@@ -274,7 +305,8 @@ function ActionBuyContent({
         testID="token-details-more-buy"
         icon={iconName}
         label={label}
-        disabled={effectiveDisabled || loading}
+        disabled={effectiveDisabled || loading || isBuyBlocked}
+        allowPressWhenDisabled={isBuyBlocked && !effectiveDisabled && !loading}
         onClose={onClose}
         onPress={handleDirectPress}
       />
@@ -288,7 +320,8 @@ function ActionBuyContent({
         loading={loading}
         label={label}
         icon={actionItemIcon}
-        disabled={effectiveDisabled}
+        disabled={effectiveDisabled || isBuyBlocked}
+        allowPressWhenDisabled={isBuyBlocked && !effectiveDisabled}
         onPress={handleDirectPress}
         {...rest}
       />
@@ -303,6 +336,8 @@ function ActionBuyContent({
         {
           label: intl.formatMessage({ id: ETranslations.global_buy }),
           icon: 'PlusLargeOutline' as const,
+          disabled: isBuyBlocked,
+          allowPressWhenDisabled: isBuyBlocked,
           onPress: () => openFiatUrl('buy'),
         },
         {

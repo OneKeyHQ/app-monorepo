@@ -3,6 +3,7 @@ import { useCallback, useRef } from 'react';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { blockIfKeylessSunset } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { EModalReceiveRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
 import type { IServerNetwork } from '@onekeyhq/shared/types';
@@ -197,6 +198,13 @@ export const useSupplyActions = ({
       }
 
       if (
+        await blockIfKeylessSunset(
+          { walletId, accountId, indexedAccountId },
+          'receive',
+        )
+      )
+        return;
+      if (
         await blockIfWalletLocalSecretEnvelopeUnavailable({
           walletId,
           accountId,
@@ -236,6 +244,13 @@ export const useSupplyActions = ({
           isNative: !token.address || token.address === '',
         };
 
+        if (
+          await blockIfKeylessSunset(
+            { walletId, accountId: networkAccount.id, indexedAccountId },
+            'receive',
+          )
+        )
+          return;
         navigation.pushModal(EModalRoutes.ReceiveModal, {
           screen: EModalReceiveRoutes.ReceiveToken,
           params: {

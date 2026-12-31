@@ -72,6 +72,7 @@ import {
 import type {
   IClearCacheOnAppState,
   IFetchWalletConfigResp,
+  IKeylessSunsetConfig,
   ITermsConsentPrompt,
   ITermsConsentSource,
 } from '@onekeyhq/shared/types/setting';
@@ -87,6 +88,7 @@ import {
   currencyPersistAtom,
   desktopBluetoothAtom,
 } from '../states/jotai/atoms';
+import { devSettingsPersistAtom } from '../states/jotai/atoms/devSettings';
 import { primePersistAtom } from '../states/jotai/atoms/prime';
 import {
   inscriptionProtectionControlPersistAtom,
@@ -95,6 +97,12 @@ import {
   settingsPersistAtom,
   termsConsentPersistAtom,
 } from '../states/jotai/atoms/settings';
+import { jotaiDefaultStore } from '../states/jotai/utils/jotaiDefaultStore';
+import {
+  isKeylessSunset,
+  isValidKeylessSunsetPhase,
+  resolveKeylessSunsetConfig,
+} from '../utils/keylessSunset';
 
 import ServiceBase from './ServiceBase';
 import { KytIntroPromptClaimManager } from './ServiceSetting/kytIntroPromptClaim';
@@ -118,6 +126,7 @@ export type IAccountDerivationConfigItem = {
 };
 
 const INSCRIPTION_PROTECTION_SETTING_KEY = 'BTC_INSCRIPTION_PROTECTION_ENABLED';
+const KEYLESS_SUNSET_CONFIG_SETTING_KEY = 'KEYLESS_SUNSET_CONFIG';
 
 function parseInscriptionProtectionServerEnabled(
   value: string,
@@ -125,6 +134,33 @@ function parseInscriptionProtectionServerEnabled(
   try {
     const parsed = JSON.parse(value) as { value?: unknown };
     return typeof parsed?.value === 'boolean' ? parsed.value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function parseKeylessSunsetConfig(
+  value?: string,
+): IKeylessSunsetConfig | undefined {
+  if (!value) return undefined;
+  try {
+    const parsed = JSON.parse(value) as {
+      phase?: unknown;
+      sunsetTimestamp?: unknown;
+    };
+    if (!isValidKeylessSunsetPhase(parsed?.phase)) {
+      return undefined;
+    }
+    const { phase, sunsetTimestamp } = parsed;
+    if (sunsetTimestamp === undefined) return { phase };
+    if (
+      typeof sunsetTimestamp !== 'number' ||
+      !Number.isFinite(sunsetTimestamp) ||
+      sunsetTimestamp <= 0
+    ) {
+      return undefined;
+    }
+    return { phase, sunsetTimestamp };
   } catch {
     return undefined;
   }
@@ -642,6 +678,82 @@ class ServiceSetting extends ServiceBase {
         error instanceof Error ? error.message : 'Unknown error',
       );
     }
+  }
+
+  private keylessSunsetGeneration = 0;
+
+  private _fetchKeylessSunsetConfig = memoizee(
+    async (generation: number) => {
+      const parsed = parseKeylessSunsetConfig(
+        await this.fetchUtilitySettingValue(KEYLESS_SUNSET_CONFIG_SETTING_KEY),
+      );
+      if (generation !== this.keylessSunsetGeneration) return;
+      if (parsed === undefined) {
+        throw new OneKeyLocalError('Invalid keyless sunset config response');
+      }
+      await settingsPersistAtom.set((prev) =>
+        generation === this.keylessSunsetGeneration
+          ? { ...prev, keylessSunsetConfig: parsed }
+          : prev,
+      );
+      if (
+        generation === this.keylessSunsetGeneration &&
+        isKeylessSunset(parsed.phase)
+      ) {
+        void this.backgroundApi.serviceKeylessCloudSync
+          ?.disableSoftwareKeylessCloudSyncIfSunset?.()
+          .catch(() => undefined);
+      }
+      return parsed;
+    },
+    {
+      promise: true,
+      maxAge: timerUtils.getTimeDurationMs({ minute: 5 }),
+    },
+  );
+
+  @backgroundMethod()
+  public async fetchKeylessSunsetConfig({
+    forceRefresh,
+  }: {
+    forceRefresh?: boolean;
+  } = {}) {
+    if (forceRefresh) {
+      this.keylessSunsetGeneration += 1;
+      void this._fetchKeylessSunsetConfig.clear();
+    }
+    const generation = this.keylessSunsetGeneration;
+    try {
+      await this._fetchKeylessSunsetConfig(generation);
+    } catch (error) {
+      if (generation !== this.keylessSunsetGeneration) return;
+      void this._fetchKeylessSunsetConfig.clear();
+      defaultLogger.setting.page.consoleError(
+        'fetchKeylessSunsetConfig error',
+        error instanceof Error ? error.message : 'Unknown error',
+      );
+    }
+  }
+
+  @backgroundMethod()
+  public async getEffectiveKeylessSunsetConfig(): Promise<IKeylessSunsetConfig> {
+    const [settings, devSettings] = await Promise.all([
+      settingsPersistAtom.get(),
+      devSettingsPersistAtom.get(),
+    ]);
+    return resolveKeylessSunsetConfig(
+      settings?.keylessSunsetConfig,
+      devSettings,
+    );
+  }
+
+  // BG commit guards must first await getEffectiveKeylessSunsetConfig to
+  // hydrate both atoms, then read them without yielding before commit.
+  getEffectiveKeylessSunsetConfigSync(): IKeylessSunsetConfig {
+    return resolveKeylessSunsetConfig(
+      jotaiDefaultStore.get(settingsPersistAtom.atom())?.keylessSunsetConfig,
+      jotaiDefaultStore.get(devSettingsPersistAtom.atom()),
+    );
   }
 
   private _fetchTermsConsentVersion = memoizee(

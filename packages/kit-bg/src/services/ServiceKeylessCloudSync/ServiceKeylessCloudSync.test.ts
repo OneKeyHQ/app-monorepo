@@ -68,7 +68,14 @@ const serviceInstances = new Set<ServiceKeylessCloudSync>();
 function createService(
   params: ConstructorParameters<typeof ServiceKeylessCloudSync>[0],
 ) {
-  const service = new ServiceKeylessCloudSync(params);
+  const service = new ServiceKeylessCloudSync({
+    backgroundApi: {
+      serviceSetting: {
+        getEffectiveKeylessSunsetConfig: async () => ({ phase: 'active' }),
+      },
+      ...params.backgroundApi,
+    },
+  });
   serviceInstances.add(service);
   return service;
 }

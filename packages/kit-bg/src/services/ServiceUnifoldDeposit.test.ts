@@ -1,7 +1,9 @@
 import { OneKeyError, OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 import {
   type IUnifoldDepositExecution,
   type IUnifoldSupportedAsset,
+  UNIFOLD_ERROR_CODE_FEATURE_DISABLED,
   UNIFOLD_ERROR_CODE_LOCAL_ACTIVATION_UNAVAILABLE,
   UNIFOLD_ERROR_CODE_LOCAL_INVALID_DEPOSIT_ADDRESS_RESPONSE,
   UNIFOLD_ERROR_CODE_LOCAL_RECIPIENT_MISMATCH,
@@ -26,7 +28,7 @@ type ITrackingUpdate =
 const mockEventEmit = jest.fn<void, unknown[]>();
 const mockErrorLog = jest.fn<void, [string]>();
 const mockActiveAccountGet = jest.fn<
-  Promise<{ accountAddress: string | null }>,
+  Promise<{ accountAddress: string | null; isKeyless?: boolean }>,
   []
 >();
 let mockTrackingState: IPerpsUnifoldDepositTrackingState;
@@ -349,6 +351,100 @@ describe('ServiceUnifoldDeposit tracking delivery', () => {
     ]);
   });
 
+  it.each([EKeylessSunsetPhase.RecoveryOnly, EKeylessSunsetPhase.Retired])(
+    'blocks Keyless address creation in %s before the activation check',
+    async (phase) => {
+      const service = new ServiceUnifoldDeposit({
+        backgroundApi: {
+          serviceSetting: {
+            getEffectiveKeylessSunsetConfig: async () => ({ phase }),
+          },
+        },
+      });
+      mockActiveAccountGet.mockResolvedValue({
+        accountAddress: RECIPIENT,
+        isKeyless: true,
+      });
+      const activation = jest.spyOn(service, 'getActivationStatus');
+      await expect(
+        service.createDepositAddress({
+          recipientAddress: RECIPIENT,
+          ...SUPPORTED_ASSETS_DESTINATION,
+        }),
+      ).rejects.toMatchObject({ code: UNIFOLD_ERROR_CODE_FEATURE_DISABLED });
+      expect(activation).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not admit a pre-OTA address with unknown ownership during sunset', async () => {
+    const service = new ServiceUnifoldDeposit({
+      backgroundApi: {
+        serviceSetting: {
+          getEffectiveKeylessSunsetConfig: async () => ({
+            phase: EKeylessSunsetPhase.RecoveryOnly,
+          }),
+        },
+      },
+    });
+    mockActiveAccountGet.mockResolvedValue({ accountAddress: RECIPIENT });
+    await expect(
+      service.fetchRecipientAccountMode({ recipientAddress: RECIPIENT }),
+    ).rejects.toMatchObject({ code: UNIFOLD_ERROR_CODE_FEATURE_DISABLED });
+  });
+
+  it('revalidates recipient identity after a Keyless phase lookup', async () => {
+    const service = new ServiceUnifoldDeposit({
+      backgroundApi: {
+        serviceSetting: {
+          getEffectiveKeylessSunsetConfig: async () => ({
+            phase: EKeylessSunsetPhase.Active,
+          }),
+        },
+      },
+    });
+    mockActiveAccountGet
+      .mockResolvedValueOnce({ accountAddress: RECIPIENT, isKeyless: true })
+      .mockResolvedValueOnce({ accountAddress: null });
+    await expect(
+      service.fetchRecipientAccountMode({ recipientAddress: RECIPIENT }),
+    ).rejects.toMatchObject({
+      code: UNIFOLD_ERROR_CODE_LOCAL_RECIPIENT_MISMATCH,
+    });
+  });
+
+  it('stops a Keyless address request if sunset starts during activation', async () => {
+    let phase = EKeylessSunsetPhase.Active;
+    const service = new ServiceUnifoldDeposit({
+      backgroundApi: {
+        serviceSetting: {
+          getEffectiveKeylessSunsetConfig: async () => ({ phase }),
+        },
+      },
+    });
+    mockActiveAccountGet.mockResolvedValue({
+      accountAddress: RECIPIENT,
+      isKeyless: true,
+    });
+    const activation = jest
+      .spyOn(service, 'getActivationStatus')
+      .mockImplementation(async () => {
+        phase = EKeylessSunsetPhase.Retired;
+        return {
+          userExists: true,
+          activationFee: '0',
+          isSanctioned: false,
+          sponsored: false,
+        };
+      });
+    await expect(
+      service.createDepositAddress({
+        recipientAddress: RECIPIENT,
+        ...SUPPORTED_ASSETS_DESTINATION,
+      }),
+    ).rejects.toMatchObject({ code: UNIFOLD_ERROR_CODE_FEATURE_DISABLED });
+    expect(activation).toHaveBeenCalledTimes(1);
+  });
+
   it('fails closed when bg cannot restore the active perps account', async () => {
     mockActiveAccountGet.mockResolvedValue({
       accountAddress: null,
@@ -372,9 +468,11 @@ describe('ServiceUnifoldDeposit tracking delivery', () => {
     mockActiveAccountGet
       .mockResolvedValueOnce({
         accountAddress: RECIPIENT,
+        isKeyless: false,
       })
       .mockResolvedValueOnce({
         accountAddress: RECIPIENT,
+        isKeyless: false,
       })
       .mockResolvedValueOnce({
         accountAddress: nextRecipient,
@@ -440,6 +538,7 @@ describe('ServiceUnifoldDeposit tracking delivery', () => {
   ])('quietly rejects an address response with $label', async ({ patch }) => {
     mockActiveAccountGet.mockResolvedValue({
       accountAddress: RECIPIENT,
+      isKeyless: false,
     });
     const service = createService();
     const params = {
@@ -475,6 +574,7 @@ describe('ServiceUnifoldDeposit tracking delivery', () => {
   it('fails closed before requesting an address for a sanctioned recipient', async () => {
     mockActiveAccountGet.mockResolvedValue({
       accountAddress: RECIPIENT,
+      isKeyless: false,
     });
     const service = createService();
     const activationStatusSpy = jest
@@ -512,6 +612,7 @@ describe('ServiceUnifoldDeposit tracking delivery', () => {
   it('fails closed before requesting an address when sanction lookup fails', async () => {
     mockActiveAccountGet.mockResolvedValue({
       accountAddress: RECIPIENT,
+      isKeyless: false,
     });
     const service = createService();
     const lookupError = new Error('activation unavailable');
@@ -540,6 +641,7 @@ describe('ServiceUnifoldDeposit tracking delivery', () => {
   it('keeps typed activation errors quiet and blocks the address request', async () => {
     mockActiveAccountGet.mockResolvedValue({
       accountAddress: RECIPIENT,
+      isKeyless: false,
     });
     const service = createService();
     const lookupError = new OneKeyError({
@@ -887,7 +989,10 @@ describe('ServiceUnifoldDeposit destination by account mode (OK-67767)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockActiveAccountGet.mockResolvedValue({ accountAddress: RECIPIENT });
+    mockActiveAccountGet.mockResolvedValue({
+      accountAddress: RECIPIENT,
+      isKeyless: false,
+    });
   });
 
   it('reads the mode live, dropping the shared memo first', async () => {
@@ -942,7 +1047,7 @@ describe('ServiceUnifoldDeposit destination by account mode (OK-67767)', () => {
 
   it('discards the mode when the active account changes in flight', async () => {
     mockActiveAccountGet
-      .mockResolvedValueOnce({ accountAddress: RECIPIENT })
+      .mockResolvedValueOnce({ accountAddress: RECIPIENT, isKeyless: false })
       .mockResolvedValueOnce({
         accountAddress: '0x3333333333333333333333333333333333333333',
       });

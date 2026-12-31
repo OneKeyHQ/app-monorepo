@@ -24,7 +24,6 @@ import {
   SizableText,
   Skeleton,
   TextArea,
-  Toast,
   XStack,
   YStack,
   useMedia,
@@ -50,7 +49,8 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { useValidateMemoField } from '@onekeyhq/kit/src/hooks/useValidateMemoField';
-import { isAddressOwnedByDeactivatedBotWallet } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import { getDeactivatedWalletReasonForAddress } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
 import { SendTestIDs } from '@onekeyhq/kit/src/views/Send/testIDs';
 import type {
   IChainValue,
@@ -701,18 +701,12 @@ function SendDataInputContainer() {
       // Use already-watched toResolved instead of re-getting from form
       if (!toResolved) return;
 
-      // Reject sending to a deactivated Bot Wallet account. The helper covers
-      // the BTC fresh-address fallback so the regular index miss does not
-      // silently let the deactivated Bot Wallet through.
-      const isDeactivatedBotReceiver =
-        await isAddressOwnedByDeactivatedBotWallet({
-          networkId: currentAccount.networkId,
-          address: toResolved,
-        });
-      if (isDeactivatedBotReceiver) {
-        Toast.error({
-          title: '该 Bot 钱包已停用，无法作为接收地址',
-        });
+      const blockReason = await getDeactivatedWalletReasonForAddress({
+        networkId: currentAccount.networkId,
+        address: toResolved,
+      });
+      if (blockReason) {
+        showBotWalletDisabledToast('beReceiver', blockReason);
         return;
       }
 

@@ -4,14 +4,7 @@ import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
-import {
-  Form,
-  Icon,
-  Page,
-  SizableText,
-  Toast,
-  XStack,
-} from '@onekeyhq/components';
+import { Form, Icon, Page, SizableText, XStack } from '@onekeyhq/components';
 import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import type { IAddressInputValue } from '@onekeyhq/kit/src/components/AddressInput';
@@ -26,7 +19,8 @@ import {
   useSwapToAnotherAccountSwitch,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { buildSwapManualProviderSelectionIntent } from '@onekeyhq/kit/src/states/jotai/contexts/swap/quoteProgress';
-import { isAddressOwnedByDeactivatedBotWallet } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import { getDeactivatedWalletReasonForAddress } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type {
@@ -140,17 +134,12 @@ const SwapToAnotherAddressPage = () => {
     async (data) => {
       const finallyAddress = data.address.resolved;
       if (!finallyAddress || !networkId) return;
-      // Use the unified helper so BTC fresh addresses owned by a deactivated
-      // Bot Wallet are also rejected.
-      const isDeactivatedBotReceiver =
-        await isAddressOwnedByDeactivatedBotWallet({
-          networkId,
-          address: finallyAddress,
-        });
-      if (isDeactivatedBotReceiver) {
-        Toast.error({
-          title: '该 Bot 钱包已停用，无法作为接收地址',
-        });
+      const blockReason = await getDeactivatedWalletReasonForAddress({
+        networkId,
+        address: finallyAddress,
+      });
+      if (blockReason) {
+        showBotWalletDisabledToast('beReceiver', blockReason);
         return;
       }
       setRecipientAddressSetting(true);

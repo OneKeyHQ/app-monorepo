@@ -10,6 +10,7 @@ import type {
   ISignedTxPro,
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
+import { blockIfKeylessSunset } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import {
   type IPerpsDepositToken,
   usePerpsActiveAccountAtom,
@@ -929,6 +930,19 @@ const usePerpDeposit = (
         },
         encodedTx: updatedUnsignedTxItem.encodedTx,
       });
+      // Each step can wait for fee confirmation, including a prior approval.
+      if (
+        await blockIfKeylessSunset({
+          walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
+          accountId: selectedAccountId,
+          indexedAccountId,
+        })
+      ) {
+        throw new OneKeyError({
+          message: 'Keyless deposits are unavailable',
+          autoToast: false,
+        });
+      }
       const res = await backgroundApiProxy.serviceSend.signAndSendTransaction({
         networkId: token.networkId,
         accountId,
@@ -963,7 +977,7 @@ const usePerpDeposit = (
       });
       return res;
     },
-    [accountId, token?.networkId],
+    [accountId, token?.networkId, selectedAccountId, indexedAccountId],
   );
 
   const perpSendTxAction = useCallback(

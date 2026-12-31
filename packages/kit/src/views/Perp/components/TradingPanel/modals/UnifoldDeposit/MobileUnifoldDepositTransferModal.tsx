@@ -1,4 +1,5 @@
 // cspell: words unifold Unifold
+import type { PropsWithChildren } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -27,6 +28,7 @@ import type {
 } from '@onekeyhq/shared/types/unifoldDeposit';
 
 import { PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS } from '../../../PerpDialogLayout';
+import { PerpsDepositGuard } from '../../../TradingGuardWrapper';
 
 import { MobileUnifoldSourceSelectorContent } from './MobileUnifoldSourceSelectorContent';
 import {
@@ -40,6 +42,19 @@ type IMobileUnifoldFlowStep = 'transfer' | 'token' | 'chain';
 const MOBILE_PAGE_SCROLL_PROPS = {
   contentContainerStyle: { flexGrow: 1 },
 } as const;
+
+function DepositBody({ children }: PropsWithChildren) {
+  return (
+    <Page.Body
+      flex={1}
+      minHeight={0}
+      position="relative"
+      {...PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS}
+    >
+      <PerpsDepositGuard>{children}</PerpsDepositGuard>
+    </Page.Body>
+  );
+}
 
 export default function MobileUnifoldDepositTransferModal() {
   const intl = useIntl();
@@ -223,12 +238,7 @@ export default function MobileUnifoldDepositTransferModal() {
             }
           : { headerLeft, headerRight: renderHeaderRight })}
       />
-      <Page.Body
-        flex={1}
-        minHeight={0}
-        position="relative"
-        {...PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS}
-      >
+      <DepositBody>
         <Stack px="$4">
           <UnifoldTransferContent
             key={sessionKey}
@@ -310,7 +320,7 @@ export default function MobileUnifoldDepositTransferModal() {
             />
           </Stack>
         ) : null}
-      </Page.Body>
+      </DepositBody>
     </Page>
   );
 }

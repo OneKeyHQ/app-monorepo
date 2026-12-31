@@ -1,3 +1,4 @@
+import { getRetiredKeylessRemovalCopy } from '@onekeyhq/kit/src/views/KeylessMigration/keylessSunsetCopy';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { getOAuthSocialLoginProviderName } from '@onekeyhq/shared/src/utils/oauthProviderUtils';
 import type { IIdentityExitPlan } from '@onekeyhq/shared/types/prime/identityExitTypes';
@@ -12,6 +13,7 @@ type IOneKeyIdLogoutDialogContentConfig = {
   title: string;
   description: string;
   confirmText: string;
+  checkboxLabel?: string;
 };
 
 function getBaseOneKeyIdLogoutDialogContent({
@@ -129,12 +131,20 @@ export function getOneKeyIdLogoutDialogContent({
   if (plan.confirmation.type !== 'keylessRemovalAcknowledgement') {
     return content;
   }
-  const requiredKeylessRecoveryDescription = intl.formatMessage({
-    id: ETranslations.log_out_wallet_desc,
-  });
+  const removal = plan.confirmation.expectedKeylessRetired
+    ? getRetiredKeylessRemovalCopy(intl.locale)
+    : {
+        description: intl.formatMessage({
+          id: ETranslations.log_out_wallet_desc,
+        }),
+        checkboxLabel: intl.formatMessage({
+          id: ETranslations.log_out_wallet_checkbox_label,
+        }),
+      };
   return {
     ...content,
-    description: [content.description, requiredKeylessRecoveryDescription]
+    checkboxLabel: removal.checkboxLabel,
+    description: [content.description, removal.description]
       .filter(Boolean)
       .join('\n\n'),
   };

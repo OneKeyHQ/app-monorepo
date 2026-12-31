@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 import type { ICheckedState } from '@onekeyhq/components';
 import { Checkbox, Dialog } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   IIdentityExitPlan,
   IIdentityExitReceipt,
@@ -27,10 +26,10 @@ export type IOneKeyIdLogoutDialogResult =
       status: 'cancelled';
       reason: 'dismissed' | 'alreadyShowing';
     }
-  | {
-      status: 'blocked';
-      message: string;
-    };
+  | Pick<
+      Extract<IIdentityExitReceipt, { status: 'blocked' }>,
+      'status' | 'message' | 'reason'
+    >;
 
 type IOneKeyIdLogoutDialogOptions = {
   plan: IReadyIdentityExitPlan;
@@ -71,6 +70,7 @@ function OneKeyIdLogoutDialogContent({
   plan,
   confirmText,
   confirmButtonTestID,
+  checkboxLabel,
   beforeExecute,
   onExecutionStarted,
   onCancel,
@@ -79,6 +79,7 @@ function OneKeyIdLogoutDialogContent({
   plan: IReadyIdentityExitPlan;
   confirmText: string;
   confirmButtonTestID?: string;
+  checkboxLabel?: string;
   beforeExecute?: () => void | Promise<void>;
   onExecutionStarted: () => void;
   onCancel: () => void;
@@ -87,7 +88,6 @@ function OneKeyIdLogoutDialogContent({
     close: (extra?: { flag?: string }) => Promise<void> | void,
   ) => Promise<void>;
 }) {
-  const intl = useIntl();
   const [acknowledged, setAcknowledged] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
   const executionStartedRef = useRef(false);
@@ -95,7 +95,7 @@ function OneKeyIdLogoutDialogContent({
     plan.confirmation.type === 'keylessRemovalAcknowledgement';
 
   const handleChange = useCallback((checked: ICheckedState) => {
-    setAcknowledged(Boolean(checked));
+    setAcknowledged(checked === true);
   }, []);
 
   return (
@@ -106,9 +106,7 @@ function OneKeyIdLogoutDialogContent({
           value={acknowledged}
           disabled={isExecuting}
           onChange={handleChange}
-          label={intl.formatMessage({
-            id: ETranslations.log_out_wallet_checkbox_label,
-          })}
+          label={checkboxLabel}
         />
       ) : null}
       <Dialog.Footer
@@ -129,7 +127,10 @@ function OneKeyIdLogoutDialogContent({
         }}
         onConfirm={async ({ preventClose, close }) => {
           preventClose();
-          if (executionStartedRef.current) {
+          if (
+            executionStartedRef.current ||
+            (requiresAcknowledgement && !acknowledged)
+          ) {
             return;
           }
           executionStartedRef.current = true;
@@ -146,10 +147,7 @@ function OneKeyIdLogoutDialogContent({
               onCancel();
               return;
             }
-            await onResult(
-              { status: 'blocked', message: receipt.message },
-              close,
-            );
+            await onResult(receipt, close);
           } catch (error) {
             logIdentityExitError(error);
             await onResult(
@@ -178,7 +176,10 @@ export function useShowOneKeyIdLogoutDialog() {
         return { status: 'cancelled', reason: 'alreadyShowing' };
       }
       isOneKeyIdLogoutDialogShowing = true;
-      const content = getOneKeyIdLogoutDialogContent({ intl, plan });
+      const content = getOneKeyIdLogoutDialogContent({
+        intl,
+        plan,
+      });
 
       try {
         return await new Promise<IOneKeyIdLogoutDialogResult>((resolve) => {
@@ -243,6 +244,7 @@ export function useShowOneKeyIdLogoutDialog() {
                 plan={plan}
                 confirmText={content.confirmText}
                 confirmButtonTestID={confirmButtonTestID}
+                checkboxLabel={content.checkboxLabel}
                 beforeExecute={beforeExecute}
                 onExecutionStarted={() => {
                   executionStarted = true;

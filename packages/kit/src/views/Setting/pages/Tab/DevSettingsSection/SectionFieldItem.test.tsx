@@ -63,6 +63,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useSettingsPersistAtom: () => [{}],
   useDevSettingsPersistAtom: () => [
     {
       enabled: mockDeveloperMode,
