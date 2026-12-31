@@ -1598,8 +1598,9 @@ function EarnOffersDepositContent({
     selected,
     selectedSymbol,
   ]);
+  const [amountResetEpoch, setAmountResetEpoch] = useState(0);
   const [committedStrategyBoundary, setCommittedStrategyBoundary] = useState<
-    { isStrategy: boolean; currency: string } | undefined
+    { isStrategy: boolean; currency: string; pickId: string } | undefined
   >(undefined);
   const pendingDraftAmountClearRef = useRef(false);
   if (selected && resolvedStrategyPayCurrency) {
@@ -1608,28 +1609,34 @@ function EarnOffersDepositContent({
       setCommittedStrategyBoundary({
         isStrategy,
         currency: resolvedStrategyPayCurrency,
+        pickId,
       });
     } else if (
       committedStrategyBoundary.isStrategy !== isStrategy ||
-      committedStrategyBoundary.currency !== resolvedStrategyPayCurrency
+      committedStrategyBoundary.currency !== resolvedStrategyPayCurrency ||
+      committedStrategyBoundary.pickId !== pickId
     ) {
       const crossesStrategy =
         committedStrategyBoundary.isStrategy !== isStrategy;
+      const crossesPickId = committedStrategyBoundary.pickId !== pickId;
       const candidate = startAmount || typedAmountRef.current;
       const incompatibleWithNewPay =
-        crossesStrategy &&
+        (crossesStrategy || crossesPickId) &&
         Boolean(candidate) &&
         (committedStrategyBoundary.currency !== resolvedStrategyPayCurrency ||
-          (resolvedStrategyPayCurrency === 'USDC' &&
+          (isStrategy &&
+            resolvedStrategyPayCurrency === 'USDC' &&
             !validateAmountInputForStaking(candidate, 6)));
       setCommittedStrategyBoundary({
         isStrategy,
         currency: resolvedStrategyPayCurrency,
+        pickId,
       });
       if (incompatibleWithNewPay) {
         pendingDraftAmountClearRef.current = true;
         typedAmountRef.current = '';
         setStartAmount(undefined);
+        setAmountResetEpoch((epoch) => epoch + 1);
       }
     }
   }
@@ -2563,11 +2570,11 @@ function EarnOffersDepositContent({
               value={offersServerOrderDepositHost}
             >
               <OfferDepositForm
-                // Another network's offer starts the form over on its network
+                // Another network's offer, strategy mode, or currency reset starts the form over cleanly
                 key={`${getOfferNetworkId(selected)}|${getOfferFormKind(
                   selected,
                   selectedSymbol,
-                )}`}
+                )}|${selected.strategyKind ?? ''}|${amountResetEpoch}`}
                 offer={selected}
                 catalogEnabled={desktopCatalog || isRunning}
                 symbol={selectedSymbol}

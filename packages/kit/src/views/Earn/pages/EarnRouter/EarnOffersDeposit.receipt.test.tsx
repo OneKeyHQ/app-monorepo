@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { StrictMode, createContext, useContext } from 'react';
+import { StrictMode, createContext, useContext, useEffect } from 'react';
 import type { ContextType, ReactNode } from 'react';
 
 import {
@@ -91,6 +91,7 @@ let mockCarry: {
 let mockBeginRunning: (() => () => void) | undefined;
 // What the protocol row over a form shows of its offer
 let mockOfferRowProps: Record<string, unknown> = {};
+let mockFormMountCount = 0;
 
 const mockOffers = [
   {
@@ -335,6 +336,9 @@ jest.mock(
     ManagePositionContent: (
       props: typeof mockCurrentForm & { offerSwitch?: ReactNode },
     ) => {
+      useEffect(() => {
+        mockFormMountCount += 1;
+      }, []);
       mockBox = useContext(EarnAmountBoxCarryContext);
       mockCarry = useContext(EarnOutcomeCarryContext);
       mockBeginRunning = useContext(EarnFormRunningContext);
@@ -3035,6 +3039,130 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
       });
     });
     expect(mockCurrentForm.initialAmount).toBeUndefined();
+  });
+
+  it('remounts the deposit form when switching on the same Arbitrum network between USD.AI USDC strategy and plain USDai offer without leaking typedAmountRef across currencies (OK-70861, OK-70862)', () => {
+    const usdaiOffer = {
+      kind: 'protocol' as const,
+      key: 'arb-usdai',
+      apr: 12.5,
+      isFixedRate: false,
+      item: {
+        symbol: 'USDai',
+        tokenAddress: '0x0A1a1A107E45b7Ced86833863f482BC5f4ed82EF',
+        network: { networkId: 'evm--42161' },
+        provider: {
+          name: 'USDai',
+          vaultName: 'Staked USDai',
+          vault: '0x0B2b2B2076d95dda7817e785989fE353fe955ef9',
+        },
+      },
+    };
+    const usdaiStrategyOffer = {
+      ...usdaiOffer,
+      key: 'strategy:usdai-usdc:arb-usdai',
+      strategyKind: 'usdai-usdc' as const,
+    };
+    const morphoArbUsdcOffer = {
+      kind: 'protocol' as const,
+      key: 'arb-morpho-usdc',
+      apr: 5.2,
+      isFixedRate: false,
+      item: {
+        symbol: 'USDC',
+        tokenAddress: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+        network: { networkId: 'evm--42161' },
+        provider: {
+          name: 'Morpho',
+          vaultName: 'Morpho USDC',
+          vault: '0x9999999999999999999999999999999999999999',
+        },
+      },
+    };
+    mockVisibleOffers = [
+      usdaiOffer,
+      usdaiStrategyOffer,
+      morphoArbUsdcOffer,
+    ] as unknown as typeof mockOffers;
+    const networkAssets: IEarnNetworkAssets = {
+      tokens: [],
+      offersBySymbol: new Map([
+        ['usdai', [usdaiOffer as never]],
+        ['usdc', [usdaiStrategyOffer as never, morphoArbUsdcOffer as never]],
+      ]),
+      heldNetworkIdsBySymbol: new Map(),
+      networks: [],
+      networkById: new Map(),
+      stableSymbols: new Set(['USDC']),
+      isLoaded: true,
+    };
+    const onAmountChange = jest.fn();
+    const mountsAtStart = mockFormMountCount;
+
+    const view = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="strategy:usdai-usdc:arb-usdai"
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--42161' }}
+        networkAssets={networkAssets}
+        onAmountChange={onAmountChange}
+      />,
+    );
+    expect(mockFormMountCount).toBe(mountsAtStart + 1);
+    expect(mockCurrentForm.payWith?.selectedKey).toBe('usdai-usdc');
+    act(() => {
+      mockCurrentForm.onAmountChange?.('2');
+    });
+
+    // Same-network, same-vault switch from Arbitrum USDC USD.AI strategy -> Arbitrum USDai plain offer must remount and clear
+    view.rerender(
+      <EarnOffersDeposit
+        symbol="USDai"
+        networkId="evm--42161"
+        offerKey="arb-usdai"
+        assetPick={{ kind: 'token', symbol: 'USDai', networkId: 'evm--42161' }}
+        networkAssets={networkAssets}
+        onAmountChange={onAmountChange}
+      />,
+    );
+    expect(mockFormMountCount).toBe(mountsAtStart + 2);
+    expect(mockCurrentForm.payWith?.selectedKey).toBeUndefined();
+    expect(mockCurrentForm.initialAmount).toBeUndefined();
+    expect(onAmountChange).toHaveBeenLastCalledWith('');
+
+    // Reverse same-network switch from Arbitrum USDai plain offer (0.125 USDai) -> Arbitrum USDC (landing on Morpho USDC first, then USD.AI strategy) must remount and clear
+    act(() => {
+      mockCurrentForm.onAmountChange?.('0.125');
+    });
+    view.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        offerKey="strategy:usdai-usdc:arb-usdai"
+        assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--42161' }}
+        networkAssets={networkAssets}
+        onAmountChange={onAmountChange}
+      />,
+    );
+    expect(mockFormMountCount).toBe(mountsAtStart + 3);
+    expect(mockCurrentForm.initialAmount).toBeUndefined();
+    expect(onAmountChange).toHaveBeenLastCalledWith('');
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'strategy:usdai-usdc:arb-usdai' }),
+    );
+    expect(mockFormMountCount).toBe(mountsAtStart + 4);
+    expect(mockCurrentForm.payWith?.selectedKey).toBe('usdai-usdc');
+    expect(mockCurrentForm.initialAmount).toBeUndefined();
+
+    // Same-currency card click on Arbitrum USDC from USD.AI USDC strategy -> Morpho USDC remounts and preserves compatible 6-decimal USDC amount
+    act(() => {
+      mockCurrentForm.onAmountChange?.('12.345678');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'arb-morpho-usdc' }));
+    expect(mockFormMountCount).toBe(mountsAtStart + 5);
+    expect(mockCurrentForm.initialAmount).toBe('12.345678');
   });
 
   it('omits swap badge when paying an Ethereum ether.fi ETH offer directly with WETH', () => {

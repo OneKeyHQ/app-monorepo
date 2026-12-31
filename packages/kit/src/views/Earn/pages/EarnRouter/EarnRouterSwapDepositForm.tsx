@@ -1117,17 +1117,24 @@ export function EarnRouterSwapDepositForm({
   const isInsufficient =
     hasAmount && amountValue.gt(payToken.amount) && !isTransferHeld;
   const isIdle = flow.status === 'idle';
-  const onSwapHoldRef = useRef(onSwapHold);
+  const [isStartPending, setIsStartPending] = useState(false);
+  const activeStartHoldRef = useRef<AbortController | undefined>(undefined);
+  const releaseStartHold = useCallback((candidate?: AbortController) => {
+    if (
+      activeStartHoldRef.current &&
+      (!candidate || activeStartHoldRef.current === candidate)
+    ) {
+      activeStartHoldRef.current = undefined;
+      setIsStartPending(false);
+    }
+  }, []);
+  const isSwapHeld = isStartPending || !isIdle || Boolean(retainedFunding);
   useLayoutEffect(() => {
-    onSwapHoldRef.current = onSwapHold;
-  }, [onSwapHold]);
-  useLayoutEffect(() => {
-    const isHeld = !isIdle || Boolean(retainedFunding);
-    onSwapHold?.(isHeld);
+    onSwapHold?.(isSwapHeld);
     return () => {
       onSwapHold?.(false);
     };
-  }, [isIdle, onSwapHold, retainedFunding]);
+  }, [isSwapHeld, onSwapHold]);
 
   // What the swap service quotes for the amount, asked again as it changes.
   // More than the balance is quoted too, as the Swap page and the Pendle
@@ -1579,16 +1586,19 @@ export function EarnRouterSwapDepositForm({
       // funding still held by this one from starting twice
       runRef.current = undefined;
       run.abort();
+      releaseStartHold(run);
       dispatch({ type: 'stop' });
     },
-    [runScope],
+    [releaseStartHold, runScope],
   );
   useEffect(() => {
     if (runRef.current && isPaymentIntentCurrent?.() === false) {
-      runRef.current.abort();
+      const activeRun = runRef.current;
+      activeRun.abort();
+      releaseStartHold(activeRun);
       dispatch({ type: 'stop' });
     }
-  }, [isPaymentIntentCurrent]);
+  }, [isPaymentIntentCurrent, releaseStartHold]);
   const onSwappedRef = useRef(onSwapped);
   useLayoutEffect(() => {
     onSwappedRef.current = onSwapped;
@@ -1605,419 +1615,428 @@ export function EarnRouterSwapDepositForm({
     }
     const run = new AbortController();
     runRef.current = run;
-    onSwapHoldRef.current?.(true);
-    const fundingIsCurrent = fundingScope.capture();
-    const isCurrent = () =>
-      fundingIsCurrent() &&
-      (isPaymentIntentCurrent?.() ?? true) &&
-      (!requiresExternalOwner || Boolean(externalOwner?.isCurrent()));
-    // The claim before the send reads storage again, so a read that fails
-    // here goes on with what is on screen
-    let existing = await refreshEarnFunding(fundingKey).catch(() =>
-      getEarnFunding(fundingKey),
-    );
-    if (
-      existing?.status === 'unknown' &&
-      existing.swapTxUuid &&
-      !isEarnFundingActive(fundingKey)
-    ) {
-      // A send whose result was lost: found by its uuid, it is the pending
-      // swap it is, and nothing new is sent
-      existing = await backgroundApiProxy.serviceStaking
-        .recoverEarnSwapFunding(fundingKey)
-        .then(() => refreshEarnFunding(fundingKey))
-        .catch(() => existing);
-    }
-    if (!isCurrent() || run.signal.aborted) {
+    activeStartHoldRef.current = run;
+    setIsStartPending(true);
+    const finishAttempt = () => {
       if (runRef.current === run) runRef.current = undefined;
-      return;
-    }
-    if (existing?.status === 'funded') {
-      try {
-        const canContinue = () => {
-          const current = getEarnFunding(fundingKey);
-          return (
-            isCurrent() &&
-            current?.status === 'funded' &&
-            current.txId === existing.txId &&
-            current.receivedAmount === existing.receivedAmount
-          );
-        };
-
-        // Do not resume an old service-only amount without verifying the credit.
-        const evidence = await readEarnSwapCredit({
-          txId: existing.txId,
-          sender: account,
-          receiver: landingAccount,
-          token: toToken,
-        });
-        if (!canContinue()) return;
-        if (!evidence && isFundingRouteAvailable)
-          throw new EarnSwapError('unknown');
-        const available = await readEarnSwapBalance({
-          token: toToken,
-          account: landingAccount,
-        });
-        if (!canContinue()) return;
-        let receivedAmount = '0';
-        if (evidence?.type === 'credit')
-          receivedAmount = BigNumber.min(
-            existing.receivedAmount,
-            evidence.amount,
-          ).toFixed();
-
-        const deposit = getEarnSwapDepositAmount({
-          receivedAmount,
-          balanceAfter: available,
-          decimals: depositToken.inputDecimals ?? depositToken.decimals,
-        });
-        if (new BigNumber(deposit).gt(0)) {
-          onSwappedRef.current({
-            amount: deposit,
-            balance: available,
-            fundingKey,
-            fundingTxId: existing.txId,
-            funding: { kind: isBridge ? 'bridge' : 'swap', actionLabel },
-          });
-        } else if (available !== undefined) {
-          // Nothing to carry on with: the swap's tokens have left the wallet, or
-          // its receipt shows it brought none
-          await finishUnquantifiedEarnSwap({
-            scope: fundingKey,
-            txId: existing.txId,
-            account,
-            receiver: landingAccount,
-            expectedStatus: 'funded',
-            isCurrent: canContinue,
-          });
-        }
-      } catch {
-        if (isCurrent()) {
-          Toast.error({
-            title: intl.formatMessage({
-              id: ETranslations.global_an_error_occurred,
-            }),
-          });
-        }
-      } finally {
-        if (runRef.current === run) runRef.current = undefined;
-      }
-      return;
-    }
-    // A destination transaction can batch multiple orders, and some outputs
-    // can't be proven. Existing records can still be reconciled above
-    // without starting another such order.
-    if (existing || !supportsSwapFunding || !isFundingRouteAvailable) {
-      if (runRef.current === run) runRef.current = undefined;
-      return;
-    }
-    const reservation = reserveEarnFunding(fundingKey, { amount });
-    if (!reservation) {
-      if (runRef.current === run) runRef.current = undefined;
-      return;
-    }
-    const { signal } = run;
-    const assertCurrent = () => {
-      if (!isCurrent() || signal.aborted) throw new EarnSwapError('cancelled');
+      releaseStartHold(run);
     };
-    let confirmationOwnsReservation = false;
-    dispatch({ type: 'prepare' });
     try {
-      // A fresh quote: the one on screen may be a while old
-      const freshQuote = await fetchEarnSwapQuote({
-        fromToken,
-        toToken,
-        amount,
-        account,
-        toAccount,
-        signal,
-        distinguishQuoteErrors: true,
-        depositQuoteIntl: intl,
-      });
-      assertCurrent();
-      const freshPreview = {
-        scope: quoteScope,
-        amount,
-        quote: freshQuote,
-        expiresAt: getQuoteDeadline(freshQuote),
-        attempt: previewAttempt,
-        isLoading: false,
-      };
-      const quoteExpectedAmount =
-        freshQuote.minToAmount || freshQuote.toAmount || '0';
-      const mayProceed =
-        !beforeSwap ||
-        (await beforeSwap(quoteExpectedAmount, freshQuote.toAmount));
-      assertCurrent();
-      if (!mayProceed) {
-        await reservation.release();
-        dispatch({ type: 'stop' });
+      const fundingIsCurrent = fundingScope.capture();
+      const isCurrent = () =>
+        fundingIsCurrent() &&
+        (isPaymentIntentCurrent?.() ?? true) &&
+        (!requiresExternalOwner || Boolean(externalOwner?.isCurrent()));
+      // The claim before the send reads storage again, so a read that fails
+      // here goes on with what is on screen
+      let existing = await refreshEarnFunding(fundingKey).catch(() =>
+        getEarnFunding(fundingKey),
+      );
+      if (
+        existing?.status === 'unknown' &&
+        existing.swapTxUuid &&
+        !isEarnFundingActive(fundingKey)
+      ) {
+        // A send whose result was lost: found by its uuid, it is the pending
+        // swap it is, and nothing new is sent
+        existing = await backgroundApiProxy.serviceStaking
+          .recoverEarnSwapFunding(fundingKey)
+          .then(() => refreshEarnFunding(fundingKey))
+          .catch(() => existing);
+      }
+      if (!isCurrent() || run.signal.aborted) {
         return;
       }
-      const prepared = await prepareEarnSwap({
-        quote: freshQuote,
-        fromToken,
-        toToken,
-        amount,
-        account,
-        toAccount,
-      });
-      assertCurrent();
-      const builtResult = prepared.buildRes?.result;
-      if (beforeSwap && builtResult) {
-        const builtToAmount = builtResult.toAmount || freshQuote.toAmount;
-        const builtExpectedAmount =
-          builtResult.minToAmount || builtToAmount || '0';
-        if (
-          builtExpectedAmount !== quoteExpectedAmount ||
-          builtToAmount !== freshQuote.toAmount
-        ) {
-          const mayUseBuilt = await beforeSwap(
-            builtExpectedAmount,
-            builtToAmount,
-          );
-          assertCurrent();
-          if (!mayUseBuilt) {
-            await reservation.release();
-            dispatch({ type: 'stop' });
-            return;
-          }
-        }
-      }
-      setQuoteState(freshPreview);
-      dispatch({ type: 'confirm' });
-      let activePrepared = prepared;
-      let monitor: Promise<void> | undefined;
-      let resolveConfirmClosed!: () => void;
-      const confirmClosed = new Promise<void>((resolve) => {
-        resolveConfirmClosed = resolve;
-      });
-      const swapRecovery = createEarnSwapRecovery({
-        prepared: activePrepared,
-        currencyInfo,
-      });
-      confirmationOwnsReservation = true;
-      let sent: Awaited<ReturnType<typeof confirmEarnSwap>>;
-      try {
-        sent = await confirmEarnSwap({
-          prepared: activePrepared,
-          fundingKey,
-          reservation,
-          isCurrent,
-          signal,
-          navigateToConfirm: navigationToTxConfirm,
-          swapRecovery,
-          onPreparedChange: (nextPrepared) => {
-            activePrepared = nextPrepared;
-          },
-          reviewDialog: {
-            intl,
-            currencyInfo,
-            currencyMap,
-            useGasAccountByDefault,
-            rebuildPrepared: async (slippagePercentage) => {
-              const rebuiltPrepared = await prepareEarnSwap({
-                quote: freshQuote,
-                fromToken,
-                toToken,
-                amount,
-                account,
-                toAccount,
-                slippageOverride: slippagePercentage,
-              });
-              const rebuiltResult = rebuiltPrepared.buildRes.result;
-              const mayUseRebuilt =
-                !beforeSwap ||
-                (await beforeSwap(
-                  rebuiltResult.minToAmount ||
-                    rebuiltResult.toAmount ||
-                    freshQuote.toAmount ||
-                    '0',
-                  rebuiltResult.toAmount || freshQuote.toAmount,
-                ));
-              if (!mayUseRebuilt) {
-                const blockedError = new EarnSwapError('unsupported');
-                blockedError.autoToast = false;
-                throw blockedError;
-              }
-              return {
-                prepared: rebuiltPrepared,
-                swapRecovery: createEarnSwapRecovery({
-                  prepared: rebuiltPrepared,
-                  currencyInfo,
-                }),
-              };
-            },
-          },
-          onAccepted: async (txId, accepted) => {
-            // Persist history even if this view has already been abandoned.
-            await recordSwap(txId, activePrepared, accepted).catch(() => {
-              throw new EarnSwapError('unknown');
-            });
-            if (!accepted || !isCurrent() || signal.aborted) return;
-            dispatch({ type: 'sent' });
-            monitor = (async () => {
-              const { receivedAmount } = await waitForEarnSwap({
-                txId,
-                prepared: activePrepared,
-                toToken,
-                account,
-                toAccount,
-                signal,
-              });
-              if (!receivedAmount) {
-                // Landed with no amount to carry on with: its tokens are in
-                // the wallet, for the deposit form to take as any balance
-                await finishUnquantifiedEarnSwap({
-                  scope: fundingKey,
-                  txId,
-                  account,
-                  receiver: landingAccount,
-                  isCurrent,
-                });
-                await confirmClosed;
-                if (isCurrent()) dispatch({ type: 'stop' });
-                return;
-              }
-              const balanceAfter = await waitForEarnSwapBalance({
-                token: toToken,
-                atLeast: receivedAmount,
-                account: landingAccount,
-                signal,
-              });
-              const deposit = getEarnSwapDepositAmount({
-                receivedAmount,
-                balanceAfter,
-                decimals: depositToken.inputDecimals ?? depositToken.decimals,
-              });
-              if (!new BigNumber(deposit).gt(0))
-                throw new EarnSwapError('unknown');
-              await reservation.markFunded(deposit);
-              const funded = getEarnFunding(fundingKey);
-              if (funded?.status !== 'funded' || funded.txId !== txId) {
-                throw new EarnSwapError('unknown');
-              }
-              await confirmClosed;
-              if (isCurrent()) {
-                dispatch({
-                  type: 'landed',
-                  amount: deposit,
-                  balance: balanceAfter,
-                });
-                onSwappedRef.current({
-                  amount: deposit,
-                  balance: balanceAfter,
-                  fundingKey,
-                  fundingTxId: txId,
-                  funding: { kind: isBridge ? 'bridge' : 'swap', actionLabel },
-                });
-              }
-            })().catch(async (error: unknown) => {
-              let reason =
-                error instanceof EarnSwapError ? error.reason : 'unknown';
-              if (error instanceof EarnSwapError && error.reason === 'failed') {
-                try {
-                  await releaseEarnFunding(fundingKey, txId);
-                } catch {
-                  reason = 'unknown';
-                }
-              }
-              await confirmClosed;
-              if (!isCurrent()) return;
-              dispatch({ type: 'stop' });
-              const messageId = SWAP_ERROR_MESSAGE[reason];
-              if (messageId)
-                Toast.error({ title: intl.formatMessage({ id: messageId }) });
-            });
-          },
-        });
-      } finally {
-        resolveConfirmClosed();
-      }
-      if (!sent) {
-        if (isCurrent()) dispatch({ type: 'stop' });
-        return;
-      }
-      await monitor;
-    } catch (error: unknown) {
-      if (!confirmationOwnsReservation) {
+      if (existing?.status === 'funded') {
         try {
-          await reservation.release();
+          const canContinue = () => {
+            const current = getEarnFunding(fundingKey);
+            return (
+              isCurrent() &&
+              current?.status === 'funded' &&
+              current.txId === existing.txId &&
+              current.receivedAmount === existing.receivedAmount
+            );
+          };
+
+          // Do not resume an old service-only amount without verifying the credit.
+          const evidence = await readEarnSwapCredit({
+            txId: existing.txId,
+            sender: account,
+            receiver: landingAccount,
+            token: toToken,
+          });
+          if (!canContinue()) return;
+          if (!evidence && isFundingRouteAvailable)
+            throw new EarnSwapError('unknown');
+          const available = await readEarnSwapBalance({
+            token: toToken,
+            account: landingAccount,
+          });
+          if (!canContinue()) return;
+          let receivedAmount = '0';
+          if (evidence?.type === 'credit')
+            receivedAmount = BigNumber.min(
+              existing.receivedAmount,
+              evidence.amount,
+            ).toFixed();
+
+          const deposit = getEarnSwapDepositAmount({
+            receivedAmount,
+            balanceAfter: available,
+            decimals: depositToken.inputDecimals ?? depositToken.decimals,
+          });
+          if (new BigNumber(deposit).gt(0)) {
+            onSwappedRef.current({
+              amount: deposit,
+              balance: available,
+              fundingKey,
+              fundingTxId: existing.txId,
+              funding: { kind: isBridge ? 'bridge' : 'swap', actionLabel },
+            });
+          } else if (available !== undefined) {
+            // Nothing to carry on with: the swap's tokens have left the wallet, or
+            // its receipt shows it brought none
+            await finishUnquantifiedEarnSwap({
+              scope: fundingKey,
+              txId: existing.txId,
+              account,
+              receiver: landingAccount,
+              expectedStatus: 'funded',
+              isCurrent: canContinue,
+            });
+          }
         } catch {
           if (isCurrent()) {
-            dispatch({ type: 'stop' });
             Toast.error({
               title: intl.formatMessage({
                 id: ETranslations.global_an_error_occurred,
               }),
             });
           }
+        }
+        return;
+      }
+      // A destination transaction can batch multiple orders, and some outputs
+      // can't be proven. Existing records can still be reconciled above
+      // without starting another such order.
+      if (existing || !supportsSwapFunding || !isFundingRouteAvailable) {
+        return;
+      }
+      const reservation = reserveEarnFunding(fundingKey, { amount });
+      if (!reservation) {
+        return;
+      }
+      const { signal } = run;
+      const assertCurrent = () => {
+        if (!isCurrent() || signal.aborted)
+          throw new EarnSwapError('cancelled');
+      };
+      let confirmationOwnsReservation = false;
+      dispatch({ type: 'prepare' });
+      try {
+        // A fresh quote: the one on screen may be a while old
+        const freshQuote = await fetchEarnSwapQuote({
+          fromToken,
+          toToken,
+          amount,
+          account,
+          toAccount,
+          signal,
+          distinguishQuoteErrors: true,
+          depositQuoteIntl: intl,
+        });
+        assertCurrent();
+        const freshPreview = {
+          scope: quoteScope,
+          amount,
+          quote: freshQuote,
+          expiresAt: getQuoteDeadline(freshQuote),
+          attempt: previewAttempt,
+          isLoading: false,
+        };
+        const quoteExpectedAmount =
+          freshQuote.minToAmount || freshQuote.toAmount || '0';
+        const mayProceed =
+          !beforeSwap ||
+          (await beforeSwap(quoteExpectedAmount, freshQuote.toAmount));
+        assertCurrent();
+        if (!mayProceed) {
+          await reservation.release();
+          dispatch({ type: 'stop' });
           return;
         }
-      }
-      if (!isCurrent() || signal.aborted) {
-        return;
-      }
-      dispatch({ type: 'stop' });
-      // Errors the swap service raised have shown their own toast
-      if ((error as IOneKeyError | undefined)?.autoToast) {
-        return;
-      }
-      if (error instanceof EarnFundingUnavailableError) {
-        // A swap of this deposit is already on its way: the form shows it
-        void refreshEarnFunding(fundingKey).catch(() => undefined);
-        return;
-      }
-      if (
-        error instanceof EarnSwapError &&
-        error.quoteIssue &&
-        quoteScopeGuard.isCurrent()
-      ) {
-        const issue = error.quoteIssue;
-        const issueReason = error.reason;
-        setQuoteState((current) => {
+        const prepared = await prepareEarnSwap({
+          quote: freshQuote,
+          fromToken,
+          toToken,
+          amount,
+          account,
+          toAccount,
+        });
+        assertCurrent();
+        const builtResult = prepared.buildRes?.result;
+        if (beforeSwap && builtResult) {
+          const builtToAmount = builtResult.toAmount || freshQuote.toAmount;
+          const builtExpectedAmount =
+            builtResult.minToAmount || builtToAmount || '0';
           if (
-            current.scope !== quoteScope ||
-            current.amount !== amount ||
-            current.attempt !== previewAttempt
+            builtExpectedAmount !== quoteExpectedAmount ||
+            builtToAmount !== freshQuote.toAmount
           ) {
-            return current;
+            const mayUseBuilt = await beforeSwap(
+              builtExpectedAmount,
+              builtToAmount,
+            );
+            assertCurrent();
+            if (!mayUseBuilt) {
+              await reservation.release();
+              dispatch({ type: 'stop' });
+              return;
+            }
           }
-          return {
-            scope: quoteScope,
-            amount,
-            attempt: previewAttempt,
-            isLoading: false,
-            reason: issueReason,
-            quoteIssue: issue,
-          };
+        }
+        setQuoteState(freshPreview);
+        dispatch({ type: 'confirm' });
+        let activePrepared = prepared;
+        let monitor: Promise<void> | undefined;
+        let resolveConfirmClosed!: () => void;
+        const confirmClosed = new Promise<void>((resolve) => {
+          resolveConfirmClosed = resolve;
         });
-        return;
-      }
-      const reason: IEarnSwapReason =
-        error instanceof EarnSwapError ? error.reason : 'failed';
-      if (reason === 'expired') {
-        // The route lapsed while the wallet held it (a slow hardware
-        // confirm): its quote with it, so the button asks for a fresh one
-        const expiresAt = Date.now();
-        setQuoteState((state) =>
-          state.scope === quoteScope && state.amount === amount
-            ? { ...state, expiresAt }
-            : state,
-        );
-      }
-      const messageId = SWAP_ERROR_MESSAGE[reason];
-      if (messageId) {
-        Toast.error({
-          title: intl.formatMessage({ id: messageId }),
-          message:
-            error instanceof EarnSwapError && error.message !== reason
-              ? error.message
-              : undefined,
+        const swapRecovery = createEarnSwapRecovery({
+          prepared: activePrepared,
+          currencyInfo,
         });
+        confirmationOwnsReservation = true;
+        let sent: Awaited<ReturnType<typeof confirmEarnSwap>>;
+        try {
+          sent = await confirmEarnSwap({
+            prepared: activePrepared,
+            fundingKey,
+            reservation,
+            isCurrent,
+            signal,
+            navigateToConfirm: navigationToTxConfirm,
+            swapRecovery,
+            onPreparedChange: (nextPrepared) => {
+              activePrepared = nextPrepared;
+            },
+            reviewDialog: {
+              intl,
+              currencyInfo,
+              currencyMap,
+              useGasAccountByDefault,
+              rebuildPrepared: async (slippagePercentage) => {
+                const rebuiltPrepared = await prepareEarnSwap({
+                  quote: freshQuote,
+                  fromToken,
+                  toToken,
+                  amount,
+                  account,
+                  toAccount,
+                  slippageOverride: slippagePercentage,
+                });
+                const rebuiltResult = rebuiltPrepared.buildRes.result;
+                const mayUseRebuilt =
+                  !beforeSwap ||
+                  (await beforeSwap(
+                    rebuiltResult.minToAmount ||
+                      rebuiltResult.toAmount ||
+                      freshQuote.toAmount ||
+                      '0',
+                    rebuiltResult.toAmount || freshQuote.toAmount,
+                  ));
+                if (!mayUseRebuilt) {
+                  const blockedError = new EarnSwapError('unsupported');
+                  blockedError.autoToast = false;
+                  throw blockedError;
+                }
+                return {
+                  prepared: rebuiltPrepared,
+                  swapRecovery: createEarnSwapRecovery({
+                    prepared: rebuiltPrepared,
+                    currencyInfo,
+                  }),
+                };
+              },
+            },
+            onAccepted: async (txId, accepted) => {
+              // Persist history even if this view has already been abandoned.
+              await recordSwap(txId, activePrepared, accepted).catch(() => {
+                throw new EarnSwapError('unknown');
+              });
+              if (!accepted || !isCurrent() || signal.aborted) return;
+              dispatch({ type: 'sent' });
+              monitor = (async () => {
+                const { receivedAmount } = await waitForEarnSwap({
+                  txId,
+                  prepared: activePrepared,
+                  toToken,
+                  account,
+                  toAccount,
+                  signal,
+                });
+                if (!receivedAmount) {
+                  // Landed with no amount to carry on with: its tokens are in
+                  // the wallet, for the deposit form to take as any balance
+                  await finishUnquantifiedEarnSwap({
+                    scope: fundingKey,
+                    txId,
+                    account,
+                    receiver: landingAccount,
+                    isCurrent,
+                  });
+                  await confirmClosed;
+                  if (isCurrent()) dispatch({ type: 'stop' });
+                  return;
+                }
+                const balanceAfter = await waitForEarnSwapBalance({
+                  token: toToken,
+                  atLeast: receivedAmount,
+                  account: landingAccount,
+                  signal,
+                });
+                const deposit = getEarnSwapDepositAmount({
+                  receivedAmount,
+                  balanceAfter,
+                  decimals: depositToken.inputDecimals ?? depositToken.decimals,
+                });
+                if (!new BigNumber(deposit).gt(0))
+                  throw new EarnSwapError('unknown');
+                await reservation.markFunded(deposit);
+                const funded = getEarnFunding(fundingKey);
+                if (funded?.status !== 'funded' || funded.txId !== txId) {
+                  throw new EarnSwapError('unknown');
+                }
+                await confirmClosed;
+                if (isCurrent()) {
+                  dispatch({
+                    type: 'landed',
+                    amount: deposit,
+                    balance: balanceAfter,
+                  });
+                  onSwappedRef.current({
+                    amount: deposit,
+                    balance: balanceAfter,
+                    fundingKey,
+                    fundingTxId: txId,
+                    funding: {
+                      kind: isBridge ? 'bridge' : 'swap',
+                      actionLabel,
+                    },
+                  });
+                }
+              })().catch(async (error: unknown) => {
+                let reason =
+                  error instanceof EarnSwapError ? error.reason : 'unknown';
+                if (
+                  error instanceof EarnSwapError &&
+                  error.reason === 'failed'
+                ) {
+                  try {
+                    await releaseEarnFunding(fundingKey, txId);
+                  } catch {
+                    reason = 'unknown';
+                  }
+                }
+                await confirmClosed;
+                if (!isCurrent()) return;
+                dispatch({ type: 'stop' });
+                const messageId = SWAP_ERROR_MESSAGE[reason];
+                if (messageId)
+                  Toast.error({ title: intl.formatMessage({ id: messageId }) });
+              });
+            },
+          });
+        } finally {
+          resolveConfirmClosed();
+        }
+        if (!sent) {
+          if (isCurrent()) dispatch({ type: 'stop' });
+          return;
+        }
+        await monitor;
+      } catch (error: unknown) {
+        if (!confirmationOwnsReservation) {
+          try {
+            await reservation.release();
+          } catch {
+            if (isCurrent()) {
+              dispatch({ type: 'stop' });
+              Toast.error({
+                title: intl.formatMessage({
+                  id: ETranslations.global_an_error_occurred,
+                }),
+              });
+            }
+            return;
+          }
+        }
+        if (!isCurrent() || signal.aborted) {
+          return;
+        }
+        dispatch({ type: 'stop' });
+        // Errors the swap service raised have shown their own toast
+        if ((error as IOneKeyError | undefined)?.autoToast) {
+          return;
+        }
+        if (error instanceof EarnFundingUnavailableError) {
+          // A swap of this deposit is already on its way: the form shows it
+          void refreshEarnFunding(fundingKey).catch(() => undefined);
+          return;
+        }
+        if (
+          error instanceof EarnSwapError &&
+          error.quoteIssue &&
+          quoteScopeGuard.isCurrent()
+        ) {
+          const issue = error.quoteIssue;
+          const issueReason = error.reason;
+          setQuoteState((current) => {
+            if (
+              current.scope !== quoteScope ||
+              current.amount !== amount ||
+              current.attempt !== previewAttempt
+            ) {
+              return current;
+            }
+            return {
+              scope: quoteScope,
+              amount,
+              attempt: previewAttempt,
+              isLoading: false,
+              reason: issueReason,
+              quoteIssue: issue,
+            };
+          });
+          return;
+        }
+        const reason: IEarnSwapReason =
+          error instanceof EarnSwapError ? error.reason : 'failed';
+        if (reason === 'expired') {
+          // The route lapsed while the wallet held it (a slow hardware
+          // confirm): its quote with it, so the button asks for a fresh one
+          const expiresAt = Date.now();
+          setQuoteState((state) =>
+            state.scope === quoteScope && state.amount === amount
+              ? { ...state, expiresAt }
+              : state,
+          );
+        }
+        const messageId = SWAP_ERROR_MESSAGE[reason];
+        if (messageId) {
+          Toast.error({
+            title: intl.formatMessage({ id: messageId }),
+            message:
+              error instanceof EarnSwapError && error.message !== reason
+                ? error.message
+                : undefined,
+          });
+        }
       }
     } finally {
-      if (runRef.current === run) runRef.current = undefined;
+      finishAttempt();
     }
   }, [
     account,
@@ -2041,6 +2060,7 @@ export function EarnRouterSwapDepositForm({
     intl,
     landingAccount,
     recordSwap,
+    releaseStartHold,
     previewAttempt,
     quoteScope,
     quoteScopeGuard,

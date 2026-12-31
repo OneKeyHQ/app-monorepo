@@ -3044,4 +3044,85 @@ describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {
       title: 'swap_max_insufficient_for_network_fees__msg ETH 0.002',
     });
   });
+
+  it('releases onSwapHold when handleStart aborts before prepare because payment intent became stale during refreshEarnFunding (OK-70843)', async () => {
+    mockQuote.mockResolvedValue({ toAmount: '1' } as IFetchQuoteResult);
+    let resolveRefreshFirst: ((value: IRetainedFunding) => void) | undefined;
+    mockRefreshFunding.mockImplementationOnce(
+      () =>
+        new Promise<IRetainedFunding>((resolve) => {
+          resolveRefreshFirst = resolve;
+        }),
+    );
+
+    const onSwapHold = jest.fn();
+    let intentCurrent = true;
+    const stableIntentCheck = () => intentCurrent;
+
+    const view = render(
+      inWindow(
+        <EarnRouterSwapDepositForm
+          {...props}
+          summaryRequest={sendable}
+          onSwapHold={onSwapHold}
+          isPaymentIntentCurrent={stableIntentCheck}
+        />,
+      ),
+    );
+    await flushQuote();
+    expect(onSwapHold).toHaveBeenLastCalledWith(false);
+
+    // Case 1: stable ref-backed isPaymentIntentCurrent flips false while refreshEarnFunding is in flight
+    fireEvent.click(button());
+    expect(onSwapHold).toHaveBeenLastCalledWith(true);
+
+    intentCurrent = false;
+    await act(async () => {
+      resolveRefreshFirst?.(undefined);
+      await Promise.resolve();
+    });
+    expect(mockPrepareSwap).not.toHaveBeenCalled();
+    expect(onSwapHold).toHaveBeenLastCalledWith(false);
+
+    // Case 2: prop-driven isPaymentIntentCurrent flips false while refreshEarnFunding is still pending
+    let resolveRefreshSecond: ((value: IRetainedFunding) => void) | undefined;
+    mockRefreshFunding.mockImplementationOnce(
+      () =>
+        new Promise<IRetainedFunding>((resolve) => {
+          resolveRefreshSecond = resolve;
+        }),
+    );
+    intentCurrent = true;
+    view.rerender(
+      inWindow(
+        <EarnRouterSwapDepositForm
+          {...props}
+          summaryRequest={sendable}
+          onSwapHold={onSwapHold}
+          isPaymentIntentCurrent={() => true}
+        />,
+      ),
+    );
+    fireEvent.click(button());
+    expect(onSwapHold).toHaveBeenLastCalledWith(true);
+
+    view.rerender(
+      inWindow(
+        <EarnRouterSwapDepositForm
+          {...props}
+          summaryRequest={sendable}
+          onSwapHold={onSwapHold}
+          isPaymentIntentCurrent={() => false}
+        />,
+      ),
+    );
+    expect(onSwapHold).toHaveBeenLastCalledWith(false);
+
+    await act(async () => {
+      resolveRefreshSecond?.(undefined);
+      await Promise.resolve();
+    });
+    expect(mockPrepareSwap).not.toHaveBeenCalled();
+    expect(onSwapHold).toHaveBeenLastCalledWith(false);
+  });
 });
