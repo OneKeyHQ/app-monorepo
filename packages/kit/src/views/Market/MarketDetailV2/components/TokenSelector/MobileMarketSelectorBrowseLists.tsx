@@ -638,6 +638,9 @@ export function MobileSelectorWatchlistList({
     isLoading,
     isSpotError,
     isPerpsError,
+    isListingError,
+    isAssetListingError,
+    isStockListingError,
     hasUnresolvedSpotFavorites,
     hasSettledAllSources,
     refetch,
@@ -654,14 +657,15 @@ export function MobileSelectorWatchlistList({
     liveTokenOverride,
   );
   const isError = {
-    all: isSpotError || isPerpsError,
-    spot: isSpotError,
+    all: isSpotError || isPerpsError || Boolean(isListingError),
+    spot: isSpotError || Boolean(isAssetListingError),
     // Unresolved spot favorites may be tokenized stocks: their classification
     // comes from the API and is unknown when a cold request fails.
     stocks:
-      isSpotError &&
-      (hasUnresolvedSpotFavorites ||
-        rows.some((item) => !item.stockId && !item.assetId)),
+      Boolean(isStockListingError) ||
+      (isSpotError &&
+        (hasUnresolvedSpotFavorites ||
+          rows.some((item) => !item.stockId && !item.assetId))),
     perps: isPerpsError,
   }[watchlistFilter];
   // Missing rows need first-load feedback only until requests settle, including

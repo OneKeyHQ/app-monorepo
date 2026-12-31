@@ -1812,12 +1812,13 @@ type IEthenaPendingSwap = {
   unstakeTxid?: string;
   unstakeOwner?: object;
   unstakeOrder?: IEthenaUnstakeOrder;
+  unstakeReported?: boolean;
 };
 
 type IEthenaUnstakeOrderParams = Parameters<
   typeof backgroundApiProxy.serviceStaking.addEarnOrder
 >[0];
-type IEthenaUnstakeOrderState = 'retryable' | 'unknown' | 'synced';
+type IEthenaUnstakeOrderState = 'retryable' | 'unknown' | 'pending' | 'synced';
 type IEthenaUnstakeOrder = {
   order: IEthenaUnstakeOrderParams;
   attemptId: string;
@@ -1868,8 +1869,8 @@ async function recordEthenaUnstakeOrder({
         result.remoteStatus === 'notAttempted'
       )
         return 'retryable';
-      if (result.localStatus === 'saved' && result.remoteStatus === 'synced')
-        return 'synced';
+      if (result.localStatus === 'saved')
+        return result.remoteStatus === 'synced' ? 'synced' : 'pending';
       return 'unknown';
     } catch (error) {
       current.error = error;
@@ -1890,6 +1891,8 @@ export type IUniversalWithdrawResult = {
   // ms; when a queued withdrawal can be claimed, as its build reported it
   // (B7). Passed on as is: no date is derived from the unstaking period
   claimableAt?: number;
+  // False when an Ethena cooldown path resolved to direct ERC-4626 redeem/withdraw (cooldownDuration === 0)
+  isQueued?: boolean;
 };
 
 export function useUniversalWithdraw({
@@ -1986,6 +1989,7 @@ export function useUniversalWithdraw({
     }) => {
       // The last build's claim day, handed to the success path (G1.9)
       let claimableAt: number | undefined;
+      let ethenaDirectWithdraw = false;
       const buildUnstakeTransaction = async (
         params: Parameters<
           typeof backgroundApiProxy.serviceStaking.buildUnstakeTransaction
@@ -1998,11 +2002,16 @@ export function useUniversalWithdraw({
         claimableAt = response.claimableAt;
         return response;
       };
-      // A result only when the server sent one
-      const reportSuccess = (data: ISendTxOnSuccessData[]) =>
-        claimableAt === undefined
+      // A result only when the server sent one or Ethena cooldown resolved to direct withdrawal
+      const reportSuccess = (data: ISendTxOnSuccessData[]) => {
+        const result: IUniversalWithdrawResult = {
+          ...(claimableAt !== undefined ? { claimableAt } : {}),
+          ...(ethenaDirectWithdraw ? { isQueued: false } : {}),
+        };
+        return Object.keys(result).length === 0
           ? onSuccess?.(data)
-          : onSuccess?.(data, { claimableAt });
+          : onSuccess?.(data, result);
+      };
       const stakingInfo =
         originalStakingInfo && withdrawType
           ? { ...originalStakingInfo, withdrawType }
@@ -2074,6 +2083,24 @@ export function useUniversalWithdraw({
         !useEthenaCooldown || storedEthenaSwap?.intent === ethenaIntent
           ? storedEthenaSwap
           : undefined;
+      if (
+        useEthenaCooldown &&
+        !pendingEthenaSwap &&
+        typeof backgroundApiProxy.serviceStaking
+          .hasUnreconciledEthenaUnstake === 'function'
+      ) {
+        const hasUnreconciled = await backgroundApiProxy.serviceStaking
+          .hasUnreconciledEthenaUnstake({
+            accountId,
+            networkId,
+            expectedAccountAddress: ethenaScopeAddress,
+          })
+          .catch(() => true);
+        if (hasUnreconciled) {
+          showUnknownWithdrawal();
+          return false;
+        }
+      }
       if (useEthenaCooldown && pendingEthenaSwap) {
         const recoveryAttempt = resultAttemptRef.current;
         pendingEthenaSwap.checking = true;
@@ -2224,8 +2251,11 @@ export function useUniversalWithdraw({
               }
             }
             if (status === EOnChainHistoryTxStatus.Success) {
+              const alreadyReported = Boolean(
+                pendingEthenaSwap.unstakeReported,
+              );
               unknownEthenaSwapsRef.current.delete(ethenaScope);
-              onEthenaCooldownUnstakeCompleted?.();
+              if (!alreadyReported) onEthenaCooldownUnstakeCompleted?.();
               return false;
             }
             if (status !== EOnChainHistoryTxStatus.Failed) {
@@ -3480,6 +3510,19 @@ export function useUniversalWithdraw({
                 throw new OneKeyLocalError(
                   'Task account changed before withdrawal',
                 );
+              if (stage === 'unstake') {
+                const rawData =
+                  typeof transaction.tx === 'object' &&
+                  transaction.tx !== null &&
+                  'data' in transaction.tx &&
+                  typeof transaction.tx.data === 'string'
+                    ? transaction.tx.data.toLowerCase()
+                    : '';
+                // sUSDe cooldownDuration === 0 encodes ERC-4626 withdraw (0xb460af94) or redeem (0xba087652)
+                ethenaDirectWithdraw =
+                  rawData.startsWith('0xb460af94') ||
+                  rawData.startsWith('0xba087652');
+              }
               ensureEthenaActionCurrent();
               const encoded =
                 await backgroundApiProxy.serviceStaking.buildInternalDappTx({
@@ -3561,6 +3604,7 @@ export function useUniversalWithdraw({
                 if (txid) ethenaAttempt.unstakeTxid ??= txid;
               }
               if (stage === 'unstake' && resultCurrent()) onStepChange?.(3);
+              let unstakeOrderState: IEthenaUnstakeOrderState | undefined;
               try {
                 const transaction = data[data.length - 1];
                 const txid =
@@ -3573,7 +3617,7 @@ export function useUniversalWithdraw({
                   txid &&
                   stakeInfo?.orderId
                 ) {
-                  const state = await recordEthenaUnstakeOrder({
+                  unstakeOrderState = await recordEthenaUnstakeOrder({
                     attempt: ethenaAttempt,
                     order: {
                       orderId: stakeInfo.orderId,
@@ -3583,7 +3627,10 @@ export function useUniversalWithdraw({
                       ...getEarnOrderTrackingInfo(stakeInfo),
                     },
                   });
-                  if (state !== 'synced')
+                  if (
+                    unstakeOrderState !== 'synced' &&
+                    unstakeOrderState !== 'pending'
+                  )
                     throw (
                       ethenaAttempt.unstakeOrder?.error ??
                       new OneKeyLocalError(
@@ -3605,9 +3652,12 @@ export function useUniversalWithdraw({
                 const txid =
                   transaction?.signedTx?.txid?.trim() ||
                   transaction?.decodedTx?.txid?.trim();
-                if (txid) forgetEthenaSwap();
+                if (txid && unstakeOrderState !== 'pending') forgetEthenaSwap();
               }
-              if (stage === 'unstake' && resultCurrent()) reportSuccess(data);
+              if (stage === 'unstake' && resultCurrent()) {
+                if (ethenaAttempt) ethenaAttempt.unstakeReported = true;
+                reportSuccess(data);
+              }
             },
             waitForSwap: async (txid) => {
               const releaseCheckOnError = (error: unknown): never => {
@@ -3705,7 +3755,7 @@ export function useUniversalWithdraw({
                       ...getEarnOrderTrackingInfo(stakeInfo),
                     },
                   });
-                  if (state !== 'synced')
+                  if (state !== 'synced' && state !== 'pending')
                     throw new OneKeyLocalError('Unable to record Earn order');
                 }
               }

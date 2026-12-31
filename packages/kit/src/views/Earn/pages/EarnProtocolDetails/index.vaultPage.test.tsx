@@ -1424,3 +1424,34 @@ describe('Total earned', () => {
     ).toBeTruthy();
   });
 });
+
+describe('matured Pendle vault form (OK-69503)', () => {
+  const pendleRoute = routeWith({
+    symbol: 'apyUSD',
+    provider: 'pendle',
+    vault: '0x3c53fae231ad3c0408a8b6d33138bbff1caec330',
+  });
+
+  it('keeps the wide form deposit-only before maturity and turns it to withdraw-capable once matured', () => {
+    mockDetailInfo = detail({
+      maturity: { isMatured: false } as IStakeEarnDetail['maturity'],
+    });
+    const view = render(<EarnProtocolDetails route={pendleRoute} />);
+    expect(mockForm).toEqual(
+      expect.objectContaining({
+        depositOnly: true,
+      }),
+    );
+
+    mockDetailInfo = detail({
+      maturity: { isMatured: true } as IStakeEarnDetail['maturity'],
+    });
+    mockHolding = holding;
+    view.rerender(<EarnProtocolDetails route={pendleRoute} />);
+    expect(mockForm).toEqual(
+      expect.objectContaining({
+        depositOnly: false,
+      }),
+    );
+  });
+});

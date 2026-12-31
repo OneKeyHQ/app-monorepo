@@ -2298,9 +2298,11 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
   // portfolio's does. A vault that takes nothing in keeps the form it had,
   // which turns itself to its way out
   const isWithdrawOnlyVault = Boolean(
-    detailInfo?.actions?.some(
+    (detailInfo?.actions?.some(
       (action) => action.type === 'withdraw' || action.type === 'withdrawOrder',
-    ) && !detailInfo.actions.some((action) => action.type === 'deposit'),
+    ) &&
+      !detailInfo.actions.some((action) => action.type === 'deposit')) ||
+    (detailRedeemPolicy === 'holding' && isMatured),
   );
   const formDepositOnly = !isWithdrawOnlyVault;
   // Vault details missing or failed: the form keeps its side and its inputs
