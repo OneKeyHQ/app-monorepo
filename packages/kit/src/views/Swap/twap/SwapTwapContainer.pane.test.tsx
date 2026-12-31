@@ -74,6 +74,9 @@ let mockPressPosition: ((token: ISwapToken) => void) | undefined;
 const mockListMounts = jest.fn();
 const mockScrollTo = jest.fn();
 const mockDismissKeyboard = jest.fn<void, []>();
+const mockDismissEdit = jest.fn(() => true);
+let mockBack: (() => boolean) | undefined;
+let mockDrag: (() => void) | undefined;
 let mockQuote: ISwapTwapQuoteResult | undefined;
 let mockTablet = false;
 
@@ -149,9 +152,19 @@ jest.mock('@onekeyhq/components', () => {
       textInverse: { val: '#fff' },
     }),
     EPageType: { modal: 'modal' },
+    useBackHandler: (handler: () => boolean, enabled: boolean) => {
+      mockBack = enabled ? handler : undefined;
+    },
     Keyboard: {
       AwareScrollView: forwardRef(
-        ({ children }: { children?: ReactNode }, ref) => {
+        (
+          {
+            children,
+            onScrollBeginDrag,
+          }: { children?: ReactNode; onScrollBeginDrag?: () => void },
+          ref,
+        ) => {
+          mockDrag = onScrollBeginDrag;
           useImperativeHandle(ref, () => ({ scrollTo: mockScrollTo }));
           return <div>{children}</div>;
         },
@@ -224,7 +237,12 @@ jest.mock('../hooks/useSwapAccount', () => ({
   }),
 }));
 jest.mock('../pages/components/SwapAmountKeypadContext', () => ({
-  useSwapAmountKeypadPane: () => ({}),
+  useSwapAmountKeypadPane: () => ({
+    keypadStore: {
+      lower: mockDismissEdit,
+      handleScrollBeginDrag: mockDismissEdit,
+    },
+  }),
 }));
 jest.mock(
   '../pages/components/SwapHeaderRightActionContainer',
@@ -512,6 +530,23 @@ beforeEach(() => {
   mockSettledDetails = {};
   mockProtectionQuotePending = false;
   mockDisplayQuote = undefined;
+});
+
+it('ends Android edits on scroll and handles Back only on the visible TWAP page', () => {
+  const android = platformEnv.isNativeAndroid;
+  platformEnv.isNativeAndroid = true;
+  try {
+    const view = render(container(undefined));
+    mockDrag?.();
+    expect(mockDismissEdit).toHaveBeenCalledTimes(1);
+    expect(mockBack?.()).toBe(true);
+    view.rerender(
+      container(undefined, '', false, undefined, { visible: false }),
+    );
+    expect(mockBack).toBeUndefined();
+  } finally {
+    platformEnv.isNativeAndroid = android;
+  }
 });
 
 describe('the TWAP orders on a tablet', () => {

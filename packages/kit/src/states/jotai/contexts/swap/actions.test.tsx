@@ -13214,6 +13214,75 @@ describe('Swap tab prefill draft ownership', () => {
     info: { provider: 'approval-provider', providerName: 'Approval Provider' },
   } as const;
 
+  it.each([
+    {
+      fromToken: usdcToken,
+      toToken: usdtToken,
+      fromBalance: '',
+      toBalance: '',
+    },
+    {
+      fromToken: ethToken,
+      toToken: usdtToken,
+      fromBalance: '1',
+      toBalance: '',
+    },
+    {
+      fromToken: usdtToken,
+      toToken: usdcToken,
+      fromBalance: '',
+      toBalance: '2',
+    },
+  ])(
+    'publishes only $fromToken.symbol → $toToken.symbol and keeps live data on unchanged sides',
+    ({ fromToken, toToken, fromBalance, toBalance }) => {
+      const liveEth = { ...ethToken, price: '3200', currency: 'usd' };
+      const liveUsdc = { ...usdcToken, price: '1', networkLogoURI: 'bsc.png' };
+      const { store, Wrapper } = createWrapperWithStore((s) => {
+        s.set(swapSelectFromTokenAtom(), liveEth);
+        s.set(swapSelectToTokenAtom(), liveUsdc);
+        s.set(swapSelectedFromTokenBalanceAtom(), '1');
+        s.set(swapSelectedToTokenBalanceAtom(), '2');
+        s.set(swapQuoteListAtom(), [
+          buildRecipientUnsupportedQuote({
+            fromToken: ethToken,
+            toToken: usdcToken,
+          }),
+        ]);
+      });
+      const { result } = renderHook(() => useSwapActions().current, {
+        wrapper: Wrapper,
+      });
+      const readPair = () => [
+        store.get(swapSelectFromTokenAtom()),
+        store.get(swapSelectToTokenAtom()),
+      ];
+      const changes: ReturnType<typeof readPair>[] = [];
+      const record = () => changes.push(readPair());
+      const stopFrom = store.sub(swapSelectFromTokenAtom(), record);
+      const stopTo = store.sub(swapSelectToTokenAtom(), record);
+      act(() => {
+        result.current.applySwapTabPrefill({
+          fromToken,
+          toToken,
+          tradeAgainFromHistory: true,
+        });
+      });
+      stopFrom();
+      stopTo();
+      expect(changes.length).toBeGreaterThan(0);
+      for (const pair of changes) {
+        expect(pair).toEqual([
+          fromToken === ethToken ? liveEth : fromToken,
+          toToken === usdcToken ? liveUsdc : toToken,
+        ]);
+      }
+      expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe(fromBalance);
+      expect(store.get(swapSelectedToTokenBalanceAtom())).toBe(toBalance);
+      expect(store.get(swapQuoteListAtom())).toEqual([]);
+    },
+  );
+
   it('advances on user input, token selection and a committed prefill', async () => {
     const { store, Wrapper } = createWrapperWithStore();
     const { result } = renderHook(() => useSwapActions().current, {

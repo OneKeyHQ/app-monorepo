@@ -57,6 +57,8 @@ export type IAmountInputFormItemProps = IFormFieldProps<
   string,
   {
     keypad?: IFixedAmountKeypad;
+    // Leave selection to the native field when the form handles Max and blur.
+    useNativeSelection?: boolean;
     inputProps?: Omit<
       IInputProps,
       'value' | 'onChangeText' | 'onChange' | 'ref'
@@ -136,6 +138,7 @@ export type IAmountInputFormItemProps = IFormFieldProps<
 
 export function AmountInput({
   keypad,
+  useNativeSelection,
   inputProps,
   enableMaxAmount,
   maxAmountText,
@@ -173,6 +176,7 @@ export function AmountInput({
   // and types at its end. A caret held for an earlier amount would stay put,
   // at the start while the digits go in after it (OK-69770): it follows the
   // amount to its end instead.
+  const trackSelection = platformEnv.isNativeAndroid && !useNativeSelection;
   const caretAtEnd =
     inputProps?.showSoftInputOnFocus === false &&
     selection.amount !== undefined &&
@@ -249,9 +253,8 @@ export function AmountInput({
         }}
         value={value}
         onChangeText={platformEnv.isNative ? onChange : handleChangeText}
-        // maybe should replace with ref.current.setNativeProps({ selection })
         {...inputProps}
-        {...(platformEnv.isNativeAndroid && {
+        {...(trackSelection && {
           selection: caretAtEnd
             ? { start: value?.length ?? 0, end: value?.length ?? 0 }
             : { start: selection.start, end: selection.end },
@@ -277,6 +280,7 @@ export function AmountInput({
   }, [
     inputProps,
     keypad,
+    trackSelection,
     value,
     onChange,
     handleChangeText,

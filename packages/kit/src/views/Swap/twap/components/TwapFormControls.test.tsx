@@ -27,6 +27,10 @@ import {
   COMPACT_RATE_MIN_FONT_SIZE,
   resolveCompactRateFontSize,
 } from '../../components/LimitRateInput';
+import {
+  SwapAmountKeypadContext,
+  createSwapAmountKeypadStore,
+} from '../../pages/components/SwapAmountKeypadContext';
 import { useTwapProtectionInput } from '../hooks/useTwapProtectionInput';
 import { createTwapVisit } from '../utils/twapAnalytics';
 
@@ -36,6 +40,11 @@ import {
   TwapRateProviderRow,
   TwapScheduleControls,
 } from './TwapFormControls';
+
+jest.mock('react-native', () => ({
+  ...jest.requireActual<typeof import('react-native')>('react-native'),
+  Keyboard: { addListener: () => ({ remove: jest.fn() }) },
+}));
 
 jest.mock('@onekeyhq/components', () => {
   const { forwardRef, useState: useMockState } =
@@ -1398,7 +1407,14 @@ describe('TwapPriceProtectionCard', () => {
       platformEnv.isNative = true;
       platformEnv.isNativeAndroid = true;
       platformEnv.isNativeIOS = false;
-      const view = render(<ControlledProtection />);
+      const store = createSwapAmountKeypadStore();
+      const view = render(<ControlledProtection />, {
+        wrapper: ({ children }) => (
+          <SwapAmountKeypadContext.Provider value={store}>
+            {children}
+          </SwapAmountKeypadContext.Provider>
+        ),
+      });
 
       // Idle blurred state on Android: both rate and percent inputs carry a
       // non-zero Android int32 color (distinct from UndefinedColor === 0) with 0 alpha,
@@ -1414,7 +1430,7 @@ describe('TwapPriceProtectionCard', () => {
       }
 
       // Focusing restores normal editable text color; blurring hides it again.
-      fireEvent.focus(rate());
+      act(() => rate().focus());
       expect(rate().getAttribute('data-color')).toBeNull();
       change(rate(), '1444.5375');
       // While rate is focused and typing, percent is busy (loading) and stays hidden on Android.
@@ -1423,7 +1439,10 @@ describe('TwapPriceProtectionCard', () => {
         0,
       );
 
-      fireEvent.blur(rate());
+      act(() => {
+        expect(store.lower()).toBe(true);
+      });
+      expect(store.lower()).toBe(false);
       expect(toAndroidColorInt(rate().getAttribute('data-color'))).not.toBe(0);
       expect(rate().placeholder).toBe('');
 
