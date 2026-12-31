@@ -339,7 +339,10 @@ function DepositWithdrawContent({
   const [perpsAccountLoading] = usePerpsAccountLoadingInfoAtom();
   const [, setPerpsCustomSettings] = usePerpsCustomSettingsAtom();
   const [mode] = usePerpsAbstractionModeAtom();
-  const withdrawable = computedValue?.availableUsdc ?? '';
+  const withdrawable =
+    computedValue?.availableUsdc ??
+    computedValue?.partialUsdcWithdrawable ??
+    '';
   const [depositInputUnit, setDepositInputUnit] = useState<'token' | 'usd'>(
     'usd',
   );
@@ -1834,7 +1837,8 @@ function DepositWithdrawContent({
     errorMessage: intl.formatMessage({
       id: ETranslations.global_unknown_error_retry_message,
     }),
-    routeFailed: routeFailed || modeFailed,
+    routeFailed,
+    modeFailed,
     retryRoute: async () => {
       if (modeFailed) await refreshMode();
       return retryWithdrawRoute();

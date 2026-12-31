@@ -170,6 +170,8 @@ export type IPerpsActiveAccountSummaryAtom =
       totalRawUsd: string | undefined;
       withdrawable: string | undefined;
       usdcWithdrawable?: string;
+      // Live withdrawal only. Keep partial totals out of the display cache.
+      partialUsdcWithdrawable?: string;
       isDisplayCache?: boolean;
       totalUnrealizedPnl: string | undefined;
     }
@@ -492,6 +494,7 @@ export const {
   hasOutcomeBalances?: boolean;
   withdrawable: string | undefined;
   availableUsdc: string | undefined;
+  partialUsdcWithdrawable?: string;
   isLoading: boolean;
 }>({
   read: (get) => {
@@ -598,6 +601,10 @@ export const {
       hasOutcomeBalances,
       withdrawable: activeSummary?.withdrawable,
       availableUsdc: activeSummary?.usdcWithdrawable,
+      partialUsdcWithdrawable:
+        modeData?.source === 'live' && !activeSummary?.isDisplayCache
+          ? activeSummary?.partialUsdcWithdrawable
+          : undefined,
       isLoading: accountValue === undefined,
     };
   },

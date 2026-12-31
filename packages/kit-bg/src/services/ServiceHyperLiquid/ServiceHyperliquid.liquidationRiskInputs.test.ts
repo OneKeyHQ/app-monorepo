@@ -156,6 +156,92 @@ describe('Perps account selection and liquidation risk snapshots', () => {
     } as unknown as WebSocketEventMap['close']);
   }
 
+  const markets: [string, string][] = [
+    ['', '100'],
+    ['xyz', '20'],
+  ];
+
+  async function receiveMarkets(entries: [string, string][] = markets) {
+    await service.updateActiveAccountSummaryFromClearinghouseState({
+      user: USER,
+      clearinghouseStates: entries.map(([dex, withdrawable]) => [
+        dex,
+        { withdrawable, marginSummary: { accountValue: withdrawable } },
+      ]),
+    } as IWsAllDexsClearinghouseState);
+    return perpsComputedAccountValueAtom.get();
+  }
+
+  it('keeps known USDC available for withdrawal while another DEX is unidentified', async () => {
+    await perpsAbstractionModeAtom.set({
+      accountAddress: USER,
+      mode: EHyperLiquidAbstractionMode.DISABLED,
+      source: 'live',
+    });
+    await expect(receiveMarkets()).resolves.toMatchObject({
+      withdrawable: '120',
+      availableUsdc: undefined,
+      partialUsdcWithdrawable: '100',
+    });
+    const metadata = (
+      service as unknown as { collateralTokensByDex: Map<string, number> }
+    ).collateralTokensByDex;
+    metadata.set('xyz', 1);
+    expect((await receiveMarkets()).availableUsdc).toBe('100');
+    metadata.set('xyz', 0);
+    expect((await receiveMarkets()).availableUsdc).toBe('120');
+    const partial = await receiveMarkets([
+      ...markets,
+      ['xyz', '20'],
+      ['other', '35'],
+    ]);
+    expect(partial.partialUsdcWithdrawable).toBe('120');
+    await perpsAbstractionModeAtom.set({
+      accountAddress: USER,
+      mode: EHyperLiquidAbstractionMode.DISABLED,
+      source: 'cache',
+    });
+    expect(
+      (await perpsComputedAccountValueAtom.get()).partialUsdcWithdrawable,
+    ).toBeUndefined();
+    await perpsAbstractionModeAtom.set({
+      accountAddress: USER,
+      mode: EHyperLiquidAbstractionMode.DEX_ABSTRACTION,
+      source: 'live',
+    });
+    expect(
+      (await perpsComputedAccountValueAtom.get()).partialUsdcWithdrawable,
+    ).toBe('120');
+    const missingMain = await receiveMarkets([
+      ['xyz', '20'],
+      ['other', '35'],
+    ]);
+    expect(missingMain.partialUsdcWithdrawable).toBeUndefined();
+    expect(missingMain.availableUsdc).toBeUndefined();
+  });
+
+  it.each([UNIFIED, PORTFOLIO])(
+    'uses only spot USDC in %s with an unidentified DEX',
+    async (mode) => {
+      await perpsAbstractionModeAtom.set({
+        accountAddress: USER,
+        mode,
+        source: 'live',
+      });
+      await service.updateSpotBalances({
+        user: USER,
+        spotState: {
+          balances: [
+            { coin: 'USDC', token: 0, total: '7', hold: '1', entryNtl: '0' },
+          ],
+        },
+      });
+      const value = await receiveMarkets();
+      expect(value.availableUsdc).toBe('6');
+      expect(value.partialUsdcWithdrawable).toBeUndefined();
+    },
+  );
+
   it('drops pre-disconnect collateral and does not recover it from a clearinghouse-only frame', async () => {
     closeSocket();
     expect(await perpsLiquidationRiskInputsAtom.get()).toBeUndefined();
