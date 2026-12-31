@@ -120,7 +120,7 @@ const mockService = (methods: object = {}) =>
 
 const mockAccount = mockStore(ACCOUNT_1);
 const mockWithdraw = jest.fn();
-const mockWithdrawRoute = mockStore<'bridge' | 'cctp'>('bridge');
+const mockWithdrawRoute = mockStore<'bridge' | 'cctp' | undefined>('bridge');
 const mockWithdrawDestination = mockStore('arbitrum');
 const mockRetryRoute = jest.fn(async () => true);
 let mockWithdrawReady = false;
@@ -430,8 +430,10 @@ jest.mock('../inputs/TradingFormInput', () => ({}));
 jest.mock('./DepositTokenSelectionContent', () => ({}));
 jest.mock('./useUsdcWithdrawRouting', () => ({
   useUsdcWithdrawRouting: () => ({
-    withdrawRoute: mockWithdrawRoute.use()[0],
-    isWithdrawRouteReady: mockRouteParams.actionType === 'withdraw',
+    withdrawRoute: mockWithdrawRoute.use()[0] ?? 'cctp',
+    isWithdrawRouteReady:
+      mockRouteParams.actionType === 'withdraw' &&
+      Boolean(mockWithdrawRoute.get()),
     withdrawDestinationId: mockWithdrawDestination.use()[0],
     withdrawDestinations: [],
     refreshWithdrawRoute: () => undefined,
@@ -657,6 +659,35 @@ it.each(['page', 'dialog'] as const)(
     expect(mockWithdraw).toHaveBeenCalledWith(
       expect.objectContaining({ amount: '10' }),
     );
+  },
+);
+
+it.each([true, false])(
+  'waits for mode retry when the initial bridge route arrives first (success: %s)',
+  async (success) => {
+    mockRouteParams = { actionType: 'withdraw' };
+    mockWithdrawRoute.set(undefined);
+    const form = await openForm();
+    const pending = createDeferred<string | undefined>();
+    mockFetchMode.mockReturnValueOnce(pending.promise);
+    await form.press();
+    expect(mockFetchMode).toHaveBeenCalledTimes(2);
+
+    act(() => mockWithdrawRoute.set('bridge'));
+    await settle();
+    expect(mockRetryRoute).not.toHaveBeenCalled();
+    expect(form.text()).toBe(ETranslations.global_retry);
+    expect(Toast.error).not.toHaveBeenCalled();
+
+    mockWithdrawReady = success;
+    pending.resolve(success ? 'disabled' : undefined);
+    await settle();
+    expect(mockRetryRoute).toHaveBeenCalledTimes(1);
+    expect(Toast.error).toHaveBeenCalledTimes(success ? 0 : 1);
+    expect(form.text()).toBe(
+      success ? ETranslations.perp_trade_withdraw : ETranslations.global_retry,
+    );
+    expect(mockWithdraw).not.toHaveBeenCalled();
   },
 );
 

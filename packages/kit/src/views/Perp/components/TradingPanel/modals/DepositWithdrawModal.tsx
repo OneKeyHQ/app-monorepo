@@ -546,7 +546,11 @@ function DepositWithdrawContent({
         selectedAccount.accountAddress?.toLowerCase())
       ? selectedAccount.accountAddress
       : undefined;
-  const { result: failedModeAddress, run: refreshMode } = usePromiseResult(
+  const {
+    result: failedModeAddress,
+    run: refreshMode,
+    isLoading: modeLoading,
+  } = usePromiseResult(
     async () => {
       if (!modeAddress) return undefined;
       const confirmed = await backgroundApiProxy.serviceHyperliquid
@@ -561,7 +565,10 @@ function DepositWithdrawContent({
       return confirmed ? undefined : modeAddress;
     },
     [modeAddress],
-    { revalidateOnReconnect: Boolean(modeAddress) },
+    {
+      revalidateOnReconnect: Boolean(modeAddress),
+      watchLoading: Boolean(modeAddress),
+    },
   );
   const modeFailed = Boolean(modeAddress && failedModeAddress === modeAddress);
   const isWithdrawDestinationReady =
@@ -1836,6 +1843,7 @@ function DepositWithdrawContent({
     }),
     routeFailed,
     modeFailed,
+    modeLoading,
     retryRoute: async () => {
       if (modeFailed) await refreshMode();
       return retryWithdrawRoute();

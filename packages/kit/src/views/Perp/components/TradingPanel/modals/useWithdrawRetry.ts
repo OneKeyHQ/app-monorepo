@@ -9,6 +9,7 @@ export function useWithdrawRetry({
   routeReady,
   routeFailed,
   modeFailed = false,
+  modeLoading = false,
   enabled,
   ready,
   errorMessage,
@@ -21,6 +22,7 @@ export function useWithdrawRetry({
   routeReady: boolean;
   routeFailed?: boolean;
   modeFailed?: boolean;
+  modeLoading?: boolean;
   enabled: boolean;
   ready: boolean;
   errorMessage: string;
@@ -56,7 +58,7 @@ export function useWithdrawRetry({
 
   useEffect(() => {
     // A background refresh can temporarily clear a failure while still pending.
-    // A mode lookup alone stays silent until the user explicitly retries.
+    // A route switch can clear isRetrying before the mode lookup settles.
     if (ready) {
       notification.current = 'initial';
     } else if (
@@ -64,7 +66,8 @@ export function useWithdrawRetry({
       focused &&
       !isRetrying &&
       notification.current !== 'shown' &&
-      (routeOrFeeFailed || (modeFailed && notification.current === 'retry'))
+      (routeOrFeeFailed ||
+        (modeFailed && !modeLoading && notification.current === 'retry'))
     ) {
       notification.current = 'shown';
       Toast.error({ title: errorMessage });
@@ -76,6 +79,7 @@ export function useWithdrawRetry({
     focused,
     routeOrFeeFailed,
     modeFailed,
+    modeLoading,
     isRetrying,
     errorMessage,
   ]);
