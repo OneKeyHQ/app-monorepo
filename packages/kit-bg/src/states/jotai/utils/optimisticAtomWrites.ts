@@ -302,13 +302,33 @@ export function resolveBgEchoForOptimisticWrite(
     isEqual(entry.sentValue, payload),
   );
   if (exactIndex !== -1) {
-    const { seq } = state.unobserved[exactIndex];
+    const exact = state.unobserved[exactIndex];
+    const { seq, keys } = exact;
     state.unobserved.splice(0, exactIndex + 1);
     for (const entry of state.unobserved) {
       entry.maybeCoalescedWith = undefined;
     }
     for (const write of state.pending) {
       if (write.seq <= seq) write.updater = identity;
+    }
+    // A new save plus an account reset can match an older coalesced echo.
+    // Replay only the keys owned by the later edits so the reset survives.
+    if (
+      exact.maybeCoalescedWith &&
+      !matchesKeys(prevBg, payload, keys) &&
+      state.unobserved.some(
+        (later) =>
+          keys.every((key) => later.keys.includes(key)) &&
+          matchesKeys(payload, later.sentValue, keys) &&
+          isStaleAfterCoalesce(exact, later.sentValue),
+      )
+    ) {
+      return applyBaseAndReplay(
+        name,
+        state,
+        applyAcceptedWrites(state, payload),
+        payload,
+      );
     }
     // A later accepted write already replaced the full atom on bg; rebase on
     // its sent snapshot rather than ignoring this echo and keeping a stale
@@ -381,25 +401,35 @@ export function resolveBgEchoForOptimisticWrite(
     }
   }
   const supersededSeqByKey = new Map<string, number>();
+  // While a later snapshot is outstanding, a reset only supersedes the
+  // fields it changed. The later snapshot still carries the other edits.
+  const latest = original[original.length - 1];
   for (const entry of original) {
     if (entry.seq <= consistentSeq && superseded.has(entry)) {
-      for (const key of entry.keys) supersededSeqByKey.set(key, entry.seq);
+      for (const key of entry.keys) {
+        if (entry === latest || !matchesKey(prevBg, payload, key)) {
+          supersededSeqByKey.set(key, entry.seq);
+        }
+      }
     }
   }
-  const isConfirmed = (seq: number, keys: ReadonlyArray<string>) =>
-    seq <= witnessSeq ||
-    keys.every((key) => (supersededSeqByKey.get(key) ?? -1) >= seq) ||
-    (!original.length && !matchesKeys(prevBg, payload, keys));
+  const isKeyConfirmed = (seq: number, key: string) =>
+    seq <= witnessSeq || (supersededSeqByKey.get(key) ?? -1) >= seq;
 
-  state.unobserved = original.filter(
-    (entry) => !isConfirmed(entry.seq, entry.keys),
-  );
+  state.unobserved = original.filter((entry) => {
+    entry.keys = entry.keys.filter((key) => !isKeyConfirmed(entry.seq, key));
+    return entry.keys.length > 0;
+  });
   for (const entry of state.unobserved) {
     if (entry.seq <= consistentSeq) entry.maybeCoalescedWith = payload;
     else if (witnessSeq !== -1) entry.maybeCoalescedWith = undefined;
   }
   for (const write of state.pending) {
-    if (write.keys && isConfirmed(write.seq, write.keys)) {
+    if (
+      write.keys &&
+      (write.keys.every((key) => isKeyConfirmed(write.seq, key)) ||
+        (!original.length && !matchesKeys(prevBg, payload, write.keys)))
+    ) {
       write.updater = identity;
     }
   }

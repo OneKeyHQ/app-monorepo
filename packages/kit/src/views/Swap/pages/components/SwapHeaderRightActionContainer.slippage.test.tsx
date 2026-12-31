@@ -835,3 +835,49 @@ it.each([false, true])(
     expect(settings()).toEqual(sent());
   },
 );
+
+it.each([
+  { preset: 1, early: true },
+  { preset: 1, early: false },
+  { preset: 0.5, early: true },
+])(
+  'keeps Recipient off across an account reset and a 0.5% tap (initial=$preset, early replies=$early)',
+  async ({ preset, early }) => {
+    const initial = await openCustomDialog({
+      swapSlippagePercentageCustomValue: preset,
+      swapEnableRecipientAddress: true,
+      swapIncognitoMode: true,
+      swapToAnotherAccountSwitchOn: true,
+    });
+    const replies = early ? [] : [delayWrite(), delayWrite()];
+    await press('Recipient', '0.5%');
+    const expected = {
+      ...initial,
+      swapEnableRecipientAddress: false,
+      swapToAnotherAccountSwitchOn: false,
+      swapSlippagePercentageCustomValue: 0.5,
+    };
+    await receive({ ...initial, swapToAnotherAccountSwitchOn: false });
+    expect(settings()).toEqual(expected);
+    for (const settle of replies) await settle(true);
+    await press('Auto');
+    expect(sent()).toEqual({ ...expected, swapSlippagePercentageMode: 'Auto' });
+  },
+);
+
+it.each([true, false])(
+  'keeps an account reset that matches the first Auto snapshot (early reply=%s)',
+  async (accepted) => {
+    await openCustomDialog({ swapEnableRecipientAddress: true });
+    await press('Auto');
+    await press('Custom');
+    await receive({ ...sent(), swapToAnotherAccountSwitchOn: true });
+    const settle = accepted ? undefined : delayWrite();
+    await press('Auto');
+    expect(sent().swapToAnotherAccountSwitchOn).toBe(true);
+    await receive(sent(0));
+    expect(settings()).toEqual(sent(0));
+    await settle?.(true);
+    expect(settings()).toEqual(sent(0));
+  },
+);
