@@ -7,7 +7,6 @@ import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 
 import {
   EarnDesktopHoldCard,
-  EarnDesktopHoldCardSkeleton,
   OfferRate,
 } from '../desktopHome/EarnDesktopHoldCard';
 import { findGuideEntryRowKey } from '../desktopHome/earnGuide.utils';
@@ -125,9 +124,7 @@ export function EarnPhoneHoldingSection({
         </YStack>
       );
     }
-    return isHoldLoading ? (
-      <EarnDesktopHoldCardSkeleton variant="phone" />
-    ) : (
+    return isHoldLoading ? null : (
       // The phone design draws no page of all holdings (PHONE-BUILD-PLAN
       // Phase 4), so the title opens nothing; the held tokens are in the
       // Earn tab too

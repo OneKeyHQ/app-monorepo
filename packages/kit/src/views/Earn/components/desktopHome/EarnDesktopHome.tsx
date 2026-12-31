@@ -549,7 +549,7 @@ export function EarnDesktopHome({
       earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
         hasPositions: false,
         shares: null,
-        holdRows: [],
+        ...(isHoldDisplayReady ? { holdRows: hold.rows } : {}),
       });
       return;
     }
@@ -562,18 +562,21 @@ export function EarnDesktopHome({
   }, [
     desktopSnapshotScope,
     hasPositions,
+    hold.rows,
     isCompleteHeroValuation,
     isEmptyPortfolio,
+    isHoldDisplayReady,
     shares,
   ]);
 
   useEffect(() => {
-    if (!desktopSnapshotScope || isEmptyPortfolio || !isHoldDisplayReady) {
+    if (!desktopSnapshotScope || !isHoldDisplayReady) {
       return;
     }
-    if (hasPositions) {
+    if (hasPositions || isEmptyPortfolio) {
       earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
-        hasPositions: true,
+        hasPositions,
+        ...(isEmptyPortfolio ? { shares: null } : {}),
         holdRows: hold.rows,
       });
     }
@@ -604,26 +607,22 @@ export function EarnDesktopHome({
   );
 
   let desktopHoldRows = hold.rows;
-  let desktopTilesLoading = false;
-  if (isConfirmedOrCachedEmpty) {
+  if (hasNoWallet) {
     desktopHoldRows = [];
-    desktopTilesLoading = false;
-  } else if (!effectiveDesktopHasPositions && !arePositionsSettled) {
-    desktopHoldRows = [];
-    desktopTilesLoading = true;
   } else if (isHoldDisplayReady) {
     desktopHoldRows = hold.rows;
-    desktopTilesLoading = false;
   } else if (cachedReadOnlyHoldRows !== undefined) {
     desktopHoldRows = cachedReadOnlyHoldRows;
-    desktopTilesLoading = false;
-  } else if (hold.isDisplayUnavailable) {
-    desktopHoldRows = [];
-    desktopTilesLoading = false;
   } else {
     desktopHoldRows = [];
-    desktopTilesLoading = true;
   }
+  // Never block first-screen browsing with the 5-row Hold-to-Earn skeleton
+  // while balance/recommendation reads are in flight (OK-69908). Suppress the
+  // empty-account offer tiles only until portfolio positions settle.
+  const desktopTilesLoading = false;
+  const suppressesDesktopOfferTiles =
+    effectiveDesktopHasPositions ||
+    (!isConfirmedOrCachedEmpty && !arePositionsSettled);
 
   const hasHoldError =
     !(isWideDesktop && isConfirmedOrCachedEmpty) &&
@@ -889,7 +888,7 @@ export function EarnDesktopHome({
               refreshGeneration={model.refreshGeneration}
               catalogRows={catalogRows}
               holdRows={desktopHoldRows}
-              hasPositions={effectiveDesktopHasPositions}
+              hasPositions={suppressesDesktopOfferTiles}
               isLoading={desktopTilesLoading}
               trendingAssets={trendingAssets}
               fixedRateAssets={fixedRateAssets}
