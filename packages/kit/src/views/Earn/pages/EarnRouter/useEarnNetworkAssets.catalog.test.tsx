@@ -621,4 +621,44 @@ it('binds Arbitrum USDC wallet holdings to the USDC catalog token when Arbitrum 
     balance: '15',
     fiatValue: 15,
   });
+
+  // P2-R5-04: When Arbitrum also offers a lower-rate plain USDC vault (4.2%), all-network, single-network, and contract address rates stay unified at 11.4%
+  const usdcArbitrumAndEth = makeCatalogRow('USDC', '4.2', {
+    offers: [
+      {
+        kind: 'protocol',
+        offerId: 'usdc-arb-plain',
+        networkId: 'evm--42161',
+        symbol: 'USDC',
+        provider: 'Morpho',
+        token: { address: ArbitrumUSDC, decimals: 6 },
+        vault: '0x1111111111111111111111111111111111111111',
+        logoURI: 'USDC',
+        withdrawal: [],
+        rate: { kind: 'apy', value: '4.2' },
+        tvlFiatValue: null,
+        actionType: 'deposit',
+        actions: ['deposit'],
+      },
+    ],
+  });
+  mockCatalogRows = appendCatalogStrategies([
+    usdcArbitrumAndEth,
+    usdAiArbitrum,
+  ]);
+  const { result: coexistingResult } = renderHook(() =>
+    useEarnNetworkAssets({}),
+  );
+  const coexistingUsdc = coexistingResult.current.tokens.find(
+    (token) => token.symbol === 'USDC',
+  );
+  expect(coexistingUsdc?.rate).toBe(11.4);
+  expect(
+    coexistingUsdc?.networks.find((network) => network.id === 'evm--42161')
+      ?.rate,
+  ).toBe(11.4);
+  expect(
+    coexistingUsdc?.addresses.find((entry) => entry.networkId === 'evm--42161')
+      ?.rate,
+  ).toBe(11.4);
 });

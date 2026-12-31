@@ -143,7 +143,22 @@ export function USDaiUsdcDepositForm({
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
   const { handleSwap } = useHandleSwap();
 
-  const [typedAmount, setTypedAmount] = useState(initialAmount ?? '');
+  const sanitizedInitialAmount =
+    initialAmount && validateAmountInputForStaking(initialAmount, 6)
+      ? initialAmount
+      : '';
+  const [typedAmount, setTypedAmount] = useState(sanitizedInitialAmount);
+  const clearedIncompatibleInitialRef = useRef(false);
+  useEffect(() => {
+    if (
+      !clearedIncompatibleInitialRef.current &&
+      initialAmount &&
+      !sanitizedInitialAmount
+    ) {
+      clearedIncompatibleInitialRef.current = true;
+      onAmountChange?.('');
+    }
+  }, [initialAmount, onAmountChange, sanitizedInitialAmount]);
   const [preferredRoute, setPreferredRoute] =
     useState<TUSDaiRoutePreference>('auto');
   const [detailsExpanded, setDetailsExpanded] = useState(true);

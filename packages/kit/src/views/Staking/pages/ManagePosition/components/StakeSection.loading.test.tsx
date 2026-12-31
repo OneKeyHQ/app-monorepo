@@ -5186,7 +5186,7 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
       ? { status: 'submitted', txId: '0xpending-weth-deposit' }
       : undefined,
   );
-  render(
+  const coldEthView = render(
     <StakeSection
       accountId="account-1"
       networkId="evm--1"
@@ -5220,6 +5220,7 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
       isDisabled: true,
     }),
   );
+  coldEthView.unmount();
 
   // P1-03b: Re-entering via WETH entry while paying with ETH (or ETH entry when /v1/asset-list omits WETH) STILL recovers WETH record
   mockReconcileDestination.mockClear();
@@ -5227,7 +5228,7 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
   mockGetEarnAssetsList.mockResolvedValue({
     assets: [item(nativeEth)],
   });
-  render(
+  const coldWethView = render(
     <StakeSection
       accountId="account-1"
       networkId="evm--1"
@@ -5261,4 +5262,120 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
       isDisabled: true,
     }),
   );
+  coldWethView.unmount();
+
+  // P2-R5-01: Completed sUSDe -> WETH swap handoff survives transient 3s stake-assets refresh failure and recovers on 10s refresh
+  mockUseEarnFunding.mockReturnValue(undefined);
+  mockReconcileDestination.mockClear();
+  mockStakeRender.mockClear();
+  mockSwapRender.mockClear();
+  mockStakeApproval.mockReturnValue({
+    approve: {
+      approveType: EApproveType.Legacy,
+      approveTarget: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+    },
+    error: false,
+    retry: jest.fn(),
+  });
+  mockPayToken = sUsde;
+  mockPayHeldTokens = [sUsde];
+  mockAvailablePayTokens = [sUsde];
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [item(nativeEth), item(canonicalWeth)],
+  });
+  const handoffRecoveryView = render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: nativeEth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  await waitFor(() =>
+    expect(mockSwapRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        depositToken: expect.objectContaining({ symbol: 'WETH' }),
+      }),
+    ),
+  );
+  const swapFormProps =
+    mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+  await act(async () => {
+    swapFormProps?.onSwapped({
+      amount: '0.0123',
+      balance: '0.0123',
+      fundingKey: 'swap-weth-1',
+      fundingTxId: '0xswap-weth-1',
+      funding: { kind: 'swap', actionLabel: 'Swap' },
+    });
+  });
+  await waitFor(() =>
+    expect(mockStakeRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'WETH',
+        isDisabled: false,
+        initialAmount: '0.0123',
+        autoSubmitKey: 1,
+        completedFunding: { kind: 'swap', actionLabel: 'Swap' },
+      }),
+    ),
+  );
+
+  // Emit LocalPendingTxConfirmed: 3s refresh fails transiently, 10s refresh succeeds
+  jest.useFakeTimers();
+  try {
+    mockGetEarnAssetsList
+      .mockRejectedValueOnce(new OneKeyLocalError('transient 3s error'))
+      .mockResolvedValueOnce({
+        assets: [item(nativeEth), item(canonicalWeth)],
+      });
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalPendingTxConfirmed, {
+        accountId: 'account-1',
+        networkId: 'evm--1',
+        txid: '0xswap-weth-1',
+        status: EDecodedTxStatus.Confirmed,
+      });
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(3000);
+    });
+    expect(mockStakeRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'WETH',
+        isDisabled: true,
+        initialAmount: '0.0123',
+        autoSubmitKey: 1,
+        completedFunding: { kind: 'swap', actionLabel: 'Swap' },
+      }),
+    );
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(7000);
+    });
+    expect(mockStakeRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'WETH',
+        isDisabled: false,
+        initialAmount: '0.0123',
+        autoSubmitKey: 1,
+        completedFunding: { kind: 'swap', actionLabel: 'Swap' },
+      }),
+    );
+  } finally {
+    handoffRecoveryView.unmount();
+    jest.useRealTimers();
+  }
 });

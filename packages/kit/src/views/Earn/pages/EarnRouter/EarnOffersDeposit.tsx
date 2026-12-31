@@ -32,6 +32,7 @@ import {
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useEarnPortfolioInvestmentsAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
+import { validateAmountInputForStaking } from '@onekeyhq/kit/src/utils/validateAmountInput';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
   ArbitrumUSDC,
@@ -1769,9 +1770,11 @@ function EarnOffersDepositContent({
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const payKeyRef = useRef(effectivePayKey);
+  const payTokenRef = useRef(payToken);
   useLayoutEffect(() => {
     payKeyRef.current = effectivePayKey;
-  }, [effectivePayKey]);
+    payTokenRef.current = payToken;
+  }, [effectivePayKey, payToken]);
   const handleRoutePick = useCallback(
     (offer: IEarnDesktopHoldOffer) => {
       if (
@@ -1781,22 +1784,46 @@ function EarnOffersDepositContent({
       ) {
         return;
       }
+      let forcedStrategyUsdcPayKey = false;
       if (offer.strategyKind === 'usdai-usdc') {
         if (!isStrategyUsdcKey(payKeyRef.current)) {
           handlePayKeyChange(USD_AI_USDC_PAY_KEY);
+          forcedStrategyUsdcPayKey = true;
         }
       } else if (payKeyRef.current === USD_AI_USDC_PAY_KEY) {
         handlePayKeyChange(undefined);
       }
       easeModalHeightChanges();
-      setStartAmount(typedAmountRef.current || undefined);
+      let carriedAmount = typedAmountRef.current || undefined;
+      if (forcedStrategyUsdcPayKey && carriedAmount) {
+        const wasNonUsdcPayToken = Boolean(
+          payTokenRef.current &&
+          payTokenRef.current.symbol.toUpperCase() !== 'USDC',
+        );
+        if (
+          wasNonUsdcPayToken ||
+          !validateAmountInputForStaking(carriedAmount, 6)
+        ) {
+          carriedAmount = undefined;
+          typedAmountRef.current = '';
+          outcomeCarry.current = undefined;
+          onAmountChange?.('');
+        }
+      }
+      setStartAmount(carriedAmount);
       setPick({
         key: offer.key,
         route: getCatalogDepositRoute(offer),
         assetScope,
       });
     },
-    [assetScope, handlePayKeyChange, isStrategyUsdcKey],
+    [
+      assetScope,
+      handlePayKeyChange,
+      isStrategyUsdcKey,
+      onAmountChange,
+      outcomeCarry,
+    ],
   );
   const warmOfferForm = useWarmOfferForm({
     networkId,

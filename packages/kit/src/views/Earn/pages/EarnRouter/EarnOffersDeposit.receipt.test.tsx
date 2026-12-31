@@ -2800,6 +2800,79 @@ describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK
     expect(mockCurrentForm.payWith?.selectedKey).toBe('usdai-usdc');
   });
 
+  it('clears incompatible ETH high-precision amount when switching onto USD.AI strategy while preserving valid USDC amounts (P2-R5-02)', () => {
+    mockVisibleOffers = [
+      {
+        kind: 'protocol',
+        key: 'eth-morpho-usdc',
+        apr: 6,
+        isFixedRate: false,
+        item: {
+          symbol: 'USDC',
+          network: { networkId: 'evm--1' },
+          provider: { name: 'Morpho', vaultName: 'Morpho USDC', vault: '0xm' },
+        },
+      },
+      {
+        kind: 'protocol',
+        key: 'arb-usdai-strategy',
+        apr: 11.4,
+        isFixedRate: false,
+        strategyKind: 'usdai-usdc',
+        item: {
+          symbol: 'USDai',
+          network: { networkId: 'evm--42161' },
+          provider: {
+            name: 'USDai',
+            vaultName: 'Staked USDai',
+            vault: '0x0B2b2B2076d95dda7817e785989fE353fe955ef9',
+          },
+        },
+      },
+    ] as unknown as typeof mockOffers;
+    const onAmountChange = jest.fn();
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        onAmountChange={onAmountChange}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onSelectedKeyChange?.('evm--1|native-eth');
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'ETH',
+        networkId: 'evm--1',
+        isNative: true,
+        isPicked: true,
+      });
+      mockCurrentForm.onAmountChange?.('0.12345678');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'arb-usdai-strategy' }));
+    expect(mockCurrentForm.payWith?.selectedKey).toBe('usdai-usdc');
+    expect(mockCurrentForm.initialAmount).toBeUndefined();
+    expect(onAmountChange).toHaveBeenLastCalledWith('');
+
+    // Switching back to Ethereum Morpho USDC and paying in Ethereum USDC with valid 6-decimal amount carries cleanly
+    fireEvent.click(screen.getByRole('button', { name: 'eth-morpho-usdc' }));
+    act(() => {
+      mockCurrentForm.payWith?.onSelectedKeyChange?.(
+        'evm--1|0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+      );
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'USDC',
+        networkId: 'evm--1',
+        address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+        isNative: false,
+        isPicked: true,
+      });
+      mockCurrentForm.onAmountChange?.('12.345678');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'arb-usdai-strategy' }));
+    expect(mockCurrentForm.payWith?.selectedKey).toBe('usdai-usdc');
+    expect(mockCurrentForm.initialAmount).toBe('12.345678');
+  });
+
   it('omits swap badge when paying an Ethereum ether.fi ETH offer directly with WETH', () => {
     mockVisibleOffers = [
       {

@@ -552,12 +552,12 @@ export function useEarnNetworkAssets({
         collected.push(...onNetwork);
         const named = getOfferNetwork(onNetwork[0]);
         const heldHere = inWallet?.get(id);
-        const nativeNetworkRate =
-          onNetwork.find((offer) => !offer.strategyKind)?.apr ??
-          onNetwork[0].apr;
+        const bestNetworkRate = Math.max(
+          ...onNetwork.map((offer) => offer.apr),
+        );
         networks.push({
           ...named,
-          rate: nativeNetworkRate,
+          rate: bestNetworkRate,
           balance: heldHere?.amount.gt(0)
             ? heldHere.amount.toFixed()
             : undefined,

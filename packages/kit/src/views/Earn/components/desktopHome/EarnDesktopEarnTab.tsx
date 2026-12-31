@@ -1816,8 +1816,14 @@ function BasicEarnDesktopEarnTab({
     networkIds: selectedNetworkIds,
   });
   const buildCatalogRows = useCallback(
-    (entries: IDesktopCatalogRow[]): IEarnTableRow[] => {
-      const normalizedEntries = appendCatalogStrategies(entries);
+    (
+      entries: IDesktopCatalogRow[],
+      fallbackEntries?: IDesktopCatalogRow[],
+    ): IEarnTableRow[] => {
+      const normalizedEntries = appendCatalogStrategies(
+        entries,
+        fallbackEntries,
+      );
       const result = normalizedEntries.map((catalog) => {
         const { item, asset } = catalog;
         const isFixedRate = item.productType === 'fixed';
@@ -2058,7 +2064,7 @@ function BasicEarnDesktopEarnTab({
   // With networks picked, a row in view speaks for its offers there alone:
   // their rates, their networks and, opened, the offers themselves
   const filteredRows = useMemo(() => {
-    if (filtering) return buildCatalogRows(filteredCatalog.rows);
+    if (filtering) return buildCatalogRows(filteredCatalog.rows, catalogRows);
     if (!selectedNetworkIds.length) {
       return allRows;
     }
@@ -2095,6 +2101,7 @@ function BasicEarnDesktopEarnTab({
   }, [
     filtering,
     filteredCatalog.rows,
+    catalogRows,
     buildCatalogRows,
     allRows,
     deposits,
@@ -2356,7 +2363,9 @@ function BasicEarnDesktopEarnTab({
     catalogState === 'ready' &&
     !isWholeCatalogLoading &&
     !missingClassification &&
-    (!rows.length || (filtering && !filteredCatalog.rows.length));
+    (!listedKeys.length ||
+      !rows.length ||
+      (filtering && !filteredCatalog.rows.length));
   const isSearchEmpty = Boolean(
     isEmpty &&
     searchText.trim() &&

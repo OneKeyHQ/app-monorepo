@@ -348,31 +348,35 @@ const isArbitrumUSDaiOffer = (offer: IEarnDesktopHoldOffer) =>
 
 export function appendCatalogStrategies(
   rows: IDesktopCatalogRow[],
+  fallbackRows?: IDesktopCatalogRow[],
 ): IDesktopCatalogRow[] {
-  const strategyCandidates = rows
-    .filter(
-      (row) =>
-        row.item.productType === 'flexible' &&
-        row.item.symbol.toUpperCase() === 'USDAI',
-    )
-    .flatMap((row) =>
-      row.offers.filter(
-        (offer) =>
-          isArbitrumUSDaiOffer(offer) &&
-          offer.catalogOffer &&
-          isCatalogEntryAvailable(offer.catalogOffer),
-      ),
-    );
+  const strategySourceRows = rows.filter(
+    (row) =>
+      row.item.productType === 'flexible' &&
+      row.item.symbol.toUpperCase() === 'USDAI',
+  );
+  const strategyCandidates = strategySourceRows.flatMap((row) =>
+    row.offers.filter(
+      (offer) =>
+        isArbitrumUSDaiOffer(offer) &&
+        offer.catalogOffer &&
+        isCatalogEntryAvailable(offer.catalogOffer),
+    ),
+  );
   if (!strategyCandidates.length) return rows;
-  return rows.map((row) => {
-    if (
-      row.item.productType !== 'flexible' ||
-      row.item.symbol.toUpperCase() !== 'USDC' ||
-      row.offers.some(isArbitrumUSDaiOffer)
-    ) {
-      return row;
-    }
-    const projected = strategyCandidates.map(
+  const strategyProtocols = strategyCandidates.map((offer) => ({
+    networkId:
+      offer.kind === 'protocol'
+        ? offer.item.network.networkId
+        : offer.offer.market.networkId,
+    provider:
+      offer.kind === 'protocol'
+        ? offer.item.provider.name
+        : offer.offer.market.provider,
+    vault: offer.kind === 'protocol' ? offer.item.provider.vault : undefined,
+  }));
+  const projectOntoUsdc = (row: IDesktopCatalogRow) =>
+    strategyCandidates.map(
       (offer): IEarnDesktopHoldOffer => ({
         ...offer,
         key: buildUSDaiStrategyOfferKey(offer.key),
@@ -383,6 +387,19 @@ export function appendCatalogStrategies(
         },
       }),
     );
+  let hasFlexibleUsdcRow = false;
+  const mapped = rows.map((row) => {
+    if (
+      row.item.productType !== 'flexible' ||
+      row.item.symbol.toUpperCase() !== 'USDC'
+    ) {
+      return row;
+    }
+    hasFlexibleUsdcRow = true;
+    if (row.offers.some(isArbitrumUSDaiOffer)) {
+      return row;
+    }
+    const projected = projectOntoUsdc(row);
     const hasArbitrumProtocol = row.asset.protocols.some(
       (item) => item.networkId === getNetworkIdsMap().arbitrum,
     );
@@ -392,27 +409,38 @@ export function appendCatalogStrategies(
         ? row.asset
         : {
             ...row.asset,
-            protocols: [
-              ...row.asset.protocols,
-              ...strategyCandidates.map((offer) => ({
-                networkId:
-                  offer.kind === 'protocol'
-                    ? offer.item.network.networkId
-                    : offer.offer.market.networkId,
-                provider:
-                  offer.kind === 'protocol'
-                    ? offer.item.provider.name
-                    : offer.offer.market.provider,
-                vault:
-                  offer.kind === 'protocol'
-                    ? offer.item.provider.vault
-                    : undefined,
-              })),
-            ],
+            protocols: [...row.asset.protocols, ...strategyProtocols],
           },
       offers: [...row.offers, ...projected],
     };
   });
+  if (!hasFlexibleUsdcRow && fallbackRows?.length) {
+    const templateUsdcRow = fallbackRows.find(
+      (row) =>
+        row.item.productType === 'flexible' &&
+        row.item.symbol.toUpperCase() === 'USDC',
+    );
+    const sourceRow = strategySourceRows[0];
+    if (templateUsdcRow && sourceRow) {
+      const synthesizedItem: IEarnCatalogItem = {
+        ...templateUsdcRow.item,
+        offers: [],
+        rateRange: sourceRow.item.rateRange,
+        aprInfo: sourceRow.item.aprInfo,
+        tvlFiatValue: sourceRow.item.tvlFiatValue,
+      };
+      mapped.push({
+        currency: sourceRow.currency,
+        item: synthesizedItem,
+        asset: {
+          ...getCatalogAsset(synthesizedItem),
+          protocols: strategyProtocols,
+        },
+        offers: projectOntoUsdc(templateUsdcRow),
+      });
+    }
+  }
+  return mapped;
 }
 // A holding's recommendation moved to an offer it can pay for: that offer's
 // rate, and what the balance earns a year at it. Points or a rate not known

@@ -175,6 +175,11 @@ jest.mock('../NetworkFilterControl', () => ({
 }));
 jest.mock('../EarnListEmptyState', () => ({
   EarnListEmptyState: () => null,
+  EarnEmptyFrame: ({
+    action,
+  }: {
+    action?: { testID?: string; onPress?: () => void };
+  }) => <div data-testid={action?.testID ?? 'earn-empty-frame'} />,
 }));
 jest.mock('./EarnAccountMarketsError', () => ({
   EarnAccountMarketsError: () => null,
@@ -1075,5 +1080,59 @@ describe('the list past its first twenty tokens', () => {
     });
     expect(isOpen(screen.getByTestId('earn-desktop-row-earn:T30'))).toBe(true);
     expect(shown()).toEqual(names(1, 45));
+  });
+
+  it('projects Arbitrum USD.AI strategy onto USDC when filtering by Arbitrum and renders search empty state on true misses (P2-R5-03)', () => {
+    const usdcEthOnly = catalog(1, 'USDC', {
+      assetId: 'usdc',
+      symbol: 'USDC',
+      name: 'USD Coin',
+      offers: [
+        {
+          ...catalogProtocol,
+          actionType: 'deposit',
+          networkId: 'evm--1',
+          symbol: 'USDC',
+        },
+      ],
+    })[0];
+    const usdAiArbitrum = catalog(1, 'USDai', {
+      assetId: 'usdai-arb',
+      symbol: 'USDai',
+      name: 'USDai',
+      offers: [
+        {
+          ...catalogProtocol,
+          actionType: 'deposit',
+          offerId: 'usdai-arb-1',
+          networkId: 'evm--42161',
+          symbol: 'USDai',
+          provider: 'USDai',
+        },
+      ],
+    })[0];
+    mockNetworkCatalog.rows = [usdAiArbitrum];
+    renderList({ catalogRows: [usdcEthOnly, usdAiArbitrum] });
+    pickNetworks(['evm--42161']);
+    search('USDC');
+    expect(shown()).toEqual(['usdc']);
+
+    // If filtered network catalog genuinely omits USDai, searching USDC renders the search empty state instead of a blank void
+    mockNetworkCatalog.rows = [
+      catalog(1, 'ARB', {
+        assetId: 'arb',
+        symbol: 'ARB',
+        name: 'Arbitrum',
+        offers: [
+          { ...catalogProtocol, networkId: 'evm--42161', symbol: 'ARB' },
+        ],
+      })[0],
+    ];
+    cleanup();
+    renderList({ catalogRows: [usdcEthOnly, usdAiArbitrum] });
+    pickNetworks(['evm--42161']);
+    search('USDC');
+    expect(shown()).toEqual([]);
+    expect(screen.getByTestId('earn-desktop-earn-clear-search')).toBeTruthy();
   });
 });

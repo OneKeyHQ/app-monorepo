@@ -928,4 +928,19 @@ describe('the keypad under the amount', () => {
     expect(screen.queryByText('$0.00')).toBeNull();
     expect(screen.getAllByText('–').length).toBeGreaterThan(0);
   });
+
+  it('drops an incompatible >6-decimal initialAmount at mount so editing remains normal (P2-R5-02)', () => {
+    const onAmountChange = jest.fn();
+    render(
+      <USDaiUsdcDepositForm
+        {...props}
+        initialAmount="0.12345678"
+        onAmountChange={onAmountChange}
+      />,
+    );
+    expect(amount().value).toBe('');
+    expect(onAmountChange).toHaveBeenCalledWith('');
+    fireEvent.change(amount(), { target: { value: '1.25' } });
+    expect(amount().value).toBe('1.25');
+  });
 });

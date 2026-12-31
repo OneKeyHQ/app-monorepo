@@ -862,12 +862,24 @@ const StakeSectionContent = ({
     selectableStakeAssets,
     stakeAssetPolicy.selection,
   ]);
+  const hasValidStoredWrappedStakeToken = Boolean(
+    storedHandoff?.stakeToken &&
+    isValidWrappedStakeToken({
+      providerName,
+      networkId,
+      token: storedHandoff.stakeToken,
+    }),
+  );
   const usesWrappedSwapFunding =
-    Boolean(wrappedSwapToken) &&
-    (Boolean(storedHandoff?.stakeToken) ||
-      (!storedHandoff && rawPayMode === 'swapThenDeposit'));
+    hasValidStoredWrappedStakeToken ||
+    (Boolean(wrappedSwapToken) &&
+      !storedHandoff &&
+      rawPayMode === 'swapThenDeposit');
+  const resolvedWrappedSwapToken = hasValidStoredWrappedStakeToken
+    ? storedHandoff?.stakeToken
+    : wrappedSwapToken;
   const fundingDepositToken = usesWrappedSwapFunding
-    ? wrappedSwapToken
+    ? resolvedWrappedSwapToken
     : (zapSelectedStakeAsset?.info ?? tokenInfo?.token);
   const buildHandoffTargetForToken = useCallback(
     (targetToken?: Pick<IToken, 'address' | 'isNative'>) =>
@@ -1557,16 +1569,16 @@ const StakeSectionContent = ({
         }) === selectedPayAddress,
     );
   }
-  if (
+  const hasValidHandoffWrappedStakeToken = Boolean(
     !retainedTask &&
     handoff?.stakeToken &&
-    confirmedWrappedStakeAsset &&
     isValidWrappedStakeToken({
       providerName,
       networkId,
       token: handoff.stakeToken,
-    })
-  ) {
+    }),
+  );
+  if (hasValidHandoffWrappedStakeToken && confirmedWrappedStakeAsset) {
     activeStakeAsset = confirmedWrappedStakeAsset;
   }
   if (retainedTask) {
@@ -1578,19 +1590,38 @@ const StakeSectionContent = ({
   }
 
   const effectiveStakeTokenInfo = useMemo(() => {
-    if (!tokenInfo || !activeStakeAsset) {
+    if (!tokenInfo) {
       return tokenInfo;
     }
-    return {
-      ...tokenInfo,
-      balanceParsed: activeStakeAsset.balanceParsed || '0',
-      price: activeStakeAsset.price || '0',
-      token: {
-        ...tokenInfo.token,
-        ...activeStakeAsset.info,
-      } as IEarnTokenInfo['token'],
-    };
-  }, [activeStakeAsset, tokenInfo]);
+    if (activeStakeAsset) {
+      return {
+        ...tokenInfo,
+        balanceParsed: activeStakeAsset.balanceParsed || '0',
+        price: activeStakeAsset.price || '0',
+        token: {
+          ...tokenInfo.token,
+          ...activeStakeAsset.info,
+        } as IEarnTokenInfo['token'],
+      };
+    }
+    if (hasValidHandoffWrappedStakeToken && handoff?.stakeToken) {
+      return {
+        ...tokenInfo,
+        balanceParsed: handoff.balance || '0',
+        token: {
+          ...tokenInfo.token,
+          ...handoff.stakeToken,
+        },
+      };
+    }
+    return tokenInfo;
+  }, [
+    activeStakeAsset,
+    handoff?.balance,
+    handoff?.stakeToken,
+    hasValidHandoffWrappedStakeToken,
+    tokenInfo,
+  ]);
 
   const selectedStakeTokenAddress = useMemo(
     () =>
@@ -1662,18 +1693,20 @@ const StakeSectionContent = ({
   const missingWrappedStakeAsset = Boolean(
     stakeAssetPolicy.selection === 'wrapped' &&
     !borrowApiCtx.isBorrow &&
-    stakeType === 'wrap' &&
+    (stakeType === 'wrap' || hasValidHandoffWrappedStakeToken) &&
     isStakeAssetsLoading !== true &&
     !isWrappedTokenLoading &&
     stakeAssetsList?.scopeKey === stakeAssetsScopeKey &&
     stakeAssetsList.isCurrentScope() &&
     stakeAssetsList.status === 'success' &&
-    !wrappedStakeAsset,
+    (hasValidHandoffWrappedStakeToken
+      ? !confirmedWrappedStakeAsset
+      : !wrappedStakeAsset),
   );
   const wrappedStakeAssetsError = Boolean(
     stakeAssetPolicy.assetError === 'selected-wrap' &&
     !borrowApiCtx.isBorrow &&
-    stakeType === 'wrap' &&
+    (stakeType === 'wrap' || hasValidHandoffWrappedStakeToken) &&
     isStakeAssetsLoading !== true &&
     stakeAssetsList?.scopeKey === stakeAssetsScopeKey &&
     stakeAssetsList.isCurrentScope() &&
