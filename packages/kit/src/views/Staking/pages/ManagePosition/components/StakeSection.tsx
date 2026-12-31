@@ -159,6 +159,7 @@ import {
 import { isVerifiedEarnBalance } from '../hooks/verifiedBalance';
 
 import {
+  canFundEtherFiVault,
   canFundSparkVault,
   canFundUnitasUsdtVault,
   getLastSignedTxid,
@@ -465,6 +466,26 @@ const StakeSectionContent = ({
   const protocolExecutesStake = earnUtils.isProtocolExecutedStake({
     providerName,
   });
+  const confirmedWrappedStakeAsset = useMemo(
+    () =>
+      hasCurrentStakeAssets &&
+      stakeAssetsList?.status === 'success' &&
+      stakeAssetPolicy.selection === 'wrapped'
+        ? resolveWrappedStakeAsset({
+            assets: selectableStakeAssets,
+            networkId,
+            providerName,
+          })
+        : undefined,
+    [
+      hasCurrentStakeAssets,
+      networkId,
+      providerName,
+      selectableStakeAssets,
+      stakeAssetPolicy.selection,
+      stakeAssetsList?.status,
+    ],
+  );
   const wrappedStakeAsset = useMemo(() => {
     if (stakeAssetPolicy.selection !== 'wrapped') {
       return undefined;
@@ -491,65 +512,36 @@ const StakeSectionContent = ({
     [isBorrowStake, networkId, providerName, tokenInfo?.token.isNative],
   );
   const wrappedSwapToken = useMemo<IEarnTokenInfo['token'] | undefined>(() => {
-    if (!wrappedSwapSpec || !tokenInfo?.token) return undefined;
-    const validWrappedInfo =
-      wrappedStakeAsset?.info &&
-      isValidWrappedStakeToken({
-        providerName,
-        networkId,
-        token: wrappedStakeAsset.info,
-      })
-        ? wrappedStakeAsset.info
-        : undefined;
+    if (
+      !wrappedSwapSpec ||
+      !tokenInfo?.token ||
+      !confirmedWrappedStakeAsset?.info
+    ) {
+      return undefined;
+    }
     return {
       ...tokenInfo.token,
-      ...(validWrappedInfo ?? { name: 'Wrapped Ether' }),
+      ...confirmedWrappedStakeAsset.info,
       address: wrappedSwapSpec.address,
       symbol: wrappedSwapSpec.symbol,
       decimals: wrappedSwapSpec.decimals,
       isNative: false,
     };
-  }, [
-    networkId,
-    providerName,
-    tokenInfo?.token,
-    wrappedStakeAsset?.info,
-    wrappedSwapSpec,
-  ]);
+  }, [confirmedWrappedStakeAsset?.info, tokenInfo?.token, wrappedSwapSpec]);
   // The tokens Pendle and wrapped-ETH staking take in themselves, as the form's
   // pay mode reads them
   const takesSelectableAssets =
     isPendleProvider || stakeAssetPolicy.selection === 'wrapped';
-  const payZapInputs = useMemo(() => {
-    if (!takesSelectableAssets) return undefined;
-    const inputs = selectableStakeAssets.map((asset) => ({
-      address: asset.info.address,
-      isNative: asset.info.isNative,
-    }));
-    if (
-      wrappedSwapSpec &&
-      !inputs.some(
-        (item) =>
-          !item.isNative &&
-          item.address?.toLowerCase() === wrappedSwapSpec.address.toLowerCase(),
-      )
-    ) {
-      inputs.push({ address: wrappedSwapSpec.address, isNative: false });
-    }
-    if (
-      tokenInfo?.token.isNative &&
-      !inputs.some((item) => Boolean(item.isNative))
-    ) {
-      inputs.push({ address: tokenInfo.token.address, isNative: true });
-    }
-    return inputs;
-  }, [
-    selectableStakeAssets,
-    takesSelectableAssets,
-    tokenInfo?.token.address,
-    tokenInfo?.token.isNative,
-    wrappedSwapSpec,
-  ]);
+  const payZapInputs = useMemo(
+    () =>
+      takesSelectableAssets
+        ? selectableStakeAssets.map((asset) => ({
+            address: asset.info.address,
+            isNative: asset.info.isNative,
+          }))
+        : undefined,
+    [selectableStakeAssets, takesSelectableAssets],
+  );
   const pay = usePayTokens({
     accountId,
     indexedAccountId: tokenInfo?.indexedAccountId,
@@ -822,27 +814,71 @@ const StakeSectionContent = ({
     zapInputs: payZapInputs,
     depositNetworkId: isPayAcrossNetworks ? networkId : undefined,
   });
+  const zapSelectedStakeAsset = useMemo(() => {
+    if (
+      rawPayMode !== 'zap' ||
+      !payToken ||
+      (payToken.networkId || networkId) !== networkId ||
+      stakeAssetPolicy.selection === 'fixed'
+    ) {
+      return undefined;
+    }
+    const selectedPayAddress = normalizeEarnPayTokenAddress({
+      networkId,
+      address: payToken.token.address,
+      isNative: payToken.token.isNative,
+    });
+    return selectableStakeAssets.find(
+      (asset) =>
+        Boolean(asset.info.isNative) === Boolean(payToken.token.isNative) &&
+        (Boolean(payToken.token.isNative) || Boolean(selectedPayAddress)) &&
+        normalizeEarnPayTokenAddress({
+          networkId,
+          address: asset.info.address,
+          isNative: asset.info.isNative,
+        }) === selectedPayAddress,
+    );
+  }, [
+    networkId,
+    payToken,
+    rawPayMode,
+    selectableStakeAssets,
+    stakeAssetPolicy.selection,
+  ]);
   const usesWrappedSwapFunding =
     Boolean(wrappedSwapToken) &&
     (Boolean(storedHandoff?.stakeToken) ||
       (!storedHandoff && rawPayMode === 'swapThenDeposit'));
   const fundingDepositToken = usesWrappedSwapFunding
     ? wrappedSwapToken
-    : tokenInfo?.token;
-  const handoffTarget = JSON.stringify([
-    accountId,
-    networkId,
-    normalizeTaskAccountAddress(
+    : (zapSelectedStakeAsset?.info ?? tokenInfo?.token);
+  const buildHandoffTargetForToken = useCallback(
+    (targetToken?: Pick<IToken, 'address' | 'isNative'>) =>
+      JSON.stringify([
+        accountId,
+        networkId,
+        normalizeTaskAccountAddress(
+          networkId,
+          protocolInfo?.earnAccount?.accountAddress,
+        ),
+        providerName.toLowerCase(),
+        normalizeTaskAccountAddress(networkId, protocolInfo?.vault),
+        normalizeTaskAccountAddress(networkId, borrowMarketAddress),
+        normalizeTaskAccountAddress(networkId, borrowReserveAddress),
+        normalizeTaskAccountAddress(networkId, targetToken?.address),
+        Boolean(targetToken?.isNative),
+      ]),
+    [
+      accountId,
+      borrowMarketAddress,
+      borrowReserveAddress,
       networkId,
       protocolInfo?.earnAccount?.accountAddress,
-    ),
-    providerName.toLowerCase(),
-    normalizeTaskAccountAddress(networkId, protocolInfo?.vault),
-    normalizeTaskAccountAddress(networkId, borrowMarketAddress),
-    normalizeTaskAccountAddress(networkId, borrowReserveAddress),
-    normalizeTaskAccountAddress(networkId, fundingDepositToken?.address),
-    Boolean(fundingDepositToken?.isNative),
-  ]);
+      protocolInfo?.vault,
+      providerName,
+    ],
+  );
+  const handoffTarget = buildHandoffTargetForToken(fundingDepositToken);
   const handoffOwnerScope = pay.isExternalOwner ? pay.owner?.token : 'legacy';
   const handoffOwnerRevision = pay.isExternalOwner
     ? pay.owner?.revision
@@ -855,11 +891,29 @@ const StakeSectionContent = ({
     earnAccount?.accountId === accountId && earnAccount.networkId === networkId
       ? earnAccount.accountAddress
       : undefined;
-  const destinationKey =
+  const primaryDestinationKey =
     canPayWith && destinationAccountAddress && fundingDepositToken
       ? JSON.stringify(['earn-deposit', handoffTarget])
       : undefined;
-  const destination = useEarnFunding(destinationKey);
+  const wrappedRecoveryDestinationKey =
+    canPayWith &&
+    destinationAccountAddress &&
+    wrappedSwapToken &&
+    fundingDepositToken?.isNative
+      ? JSON.stringify([
+          'earn-deposit',
+          buildHandoffTargetForToken(wrappedSwapToken),
+        ])
+      : undefined;
+  const primaryDestination = useEarnFunding(primaryDestinationKey);
+  const wrappedRecoveryDestination = useEarnFunding(
+    wrappedRecoveryDestinationKey,
+  );
+  const destinationKey =
+    !primaryDestination && wrappedRecoveryDestination
+      ? wrappedRecoveryDestinationKey
+      : primaryDestinationKey;
+  const destination = primaryDestination ?? wrappedRecoveryDestination;
   const [consumedHandoffs, setConsumedHandoffs] = useState<
     Set<NonNullable<typeof storedHandoff>>
   >(() => new Set());
@@ -1454,26 +1508,14 @@ const StakeSectionContent = ({
   if (
     !retainedTask &&
     handoff?.stakeToken &&
+    confirmedWrappedStakeAsset &&
     isValidWrappedStakeToken({
       providerName,
       networkId,
       token: handoff.stakeToken,
     })
   ) {
-    activeStakeAsset = selectableStakeAssets.find((asset) =>
-      isValidWrappedStakeToken({
-        providerName,
-        networkId,
-        token: asset.info,
-      }),
-    ) ?? {
-      info: handoff.stakeToken,
-      balance: '0',
-      balanceParsed: handoff.balance ?? '0',
-      fiatValue: '0',
-      price: String(tokenInfo?.price ?? '0'),
-      price24h: '0',
-    };
+    activeStakeAsset = confirmedWrappedStakeAsset;
   }
   if (retainedTask) {
     activeStakeAsset = findRetainedDepositAsset({
@@ -2644,6 +2686,55 @@ const StakeSectionContent = ({
               failure = intl.formatMessage({
                 id: ETranslations.defi_action_unavailable__msg,
               });
+            } else if (isEtherFiFunding) {
+              const etherFiCheckToken =
+                preFundingWrappedToken ?? payWithDepositToken;
+              const isEligibleStakeAsset = Boolean(
+                hasCurrentStakeAssets &&
+                stakeAssetsList?.status === 'success' &&
+                etherFiCheckToken &&
+                selectableStakeAssets.some(
+                  (asset) =>
+                    Boolean(asset.info.isNative) ===
+                      Boolean(etherFiCheckToken.isNative) &&
+                    normalizeEarnPayTokenAddress({
+                      networkId,
+                      address: asset.info.address,
+                      isNative: asset.info.isNative,
+                    }) ===
+                      normalizeEarnPayTokenAddress({
+                        networkId,
+                        address: etherFiCheckToken.address,
+                        isNative: etherFiCheckToken.isNative,
+                      }),
+                ),
+              );
+              if (!isEligibleStakeAsset) {
+                failure = intl.formatMessage({
+                  id: ETranslations.defi_action_unavailable__msg,
+                });
+              } else {
+                const etherFiCheck = await canFundEtherFiVault({
+                  readRpc: createEarnRpcReader(networkId),
+                  networkId,
+                  vault: protocolInfo?.vault,
+                  token: etherFiCheckToken,
+                  amount,
+                });
+                if (etherFiCheck.status === 'belowMinimum') {
+                  failure = intl.formatMessage(
+                    { id: ETranslations.swap_page_alert_minimum_amount },
+                    {
+                      number: etherFiCheck.minimumDeposit,
+                      symbol: etherFiCheck.symbol,
+                    },
+                  );
+                } else if (etherFiCheck.status !== 'ok') {
+                  failure = intl.formatMessage({
+                    id: ETranslations.defi_action_unavailable__msg,
+                  });
+                }
+              }
             }
           }
         }
@@ -2661,6 +2752,7 @@ const StakeSectionContent = ({
       borrowApiCtx.borrowApiParams,
       depositSymbol,
       destinationAccountAddress,
+      hasCurrentStakeAssets,
       intl,
       isBorrowStake,
       isPendleProvider,
@@ -2673,6 +2765,8 @@ const StakeSectionContent = ({
       protocolInfo?.vault,
       providerName,
       receiveInputConfig?.tokenAddress,
+      selectableStakeAssets,
+      stakeAssetsList?.status,
       stakeAssetsSymbol,
       stakeRequestSymbol,
       tokenInfo?.token,

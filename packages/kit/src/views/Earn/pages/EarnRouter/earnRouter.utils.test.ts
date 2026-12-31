@@ -1589,6 +1589,32 @@ describe('isUsableEarnSwapQuote', () => {
     });
     expect(
       readEarnSwapQuoteLimit({
+        amount: '1.000000',
+        limit: { min: '1.000000', max: '1.005000' },
+        decimals: 6,
+        allowEqualMin: true,
+      }),
+    ).toMatchObject({
+      kind: 'limit',
+      side: 'min',
+      raw: '1.000001',
+      value: '1.000001',
+    });
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '1.0',
+        limit: { min: '1.0', max: '1.05' },
+        decimals: 6,
+        allowEqualMin: true,
+      }),
+    ).toMatchObject({
+      kind: 'limit',
+      side: 'min',
+      raw: '1.000001',
+      value: '1.000001',
+    });
+    expect(
+      readEarnSwapQuoteLimit({
         amount: '3',
         limit: { min: '10', max: '5' },
         decimals: 6,

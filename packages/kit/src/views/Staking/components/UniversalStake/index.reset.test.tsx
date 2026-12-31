@@ -2159,6 +2159,57 @@ describe('EtherFi USDT approval reset', () => {
     }
   });
 
+  it('discards a late pre-approval Pendle quote after allowance updates so stale approval state cannot overwrite a newer quote or error', async () => {
+    mockAllowanceState.value = '0';
+    const quotePreApproval = deferred<unknown>();
+    const quotePostApproval = deferred<unknown>();
+    const onQuoteReset = jest.fn();
+    mockConfirmation
+      .mockReturnValueOnce(quotePreApproval.promise)
+      .mockReturnValueOnce(quotePostApproval.promise);
+
+    const screen = render(
+      <StakeTaskHarness
+        {...props}
+        providerName="pendle"
+        preparationPolicy={undefined}
+        currentAllowance="0"
+        onQuoteReset={onQuoteReset}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('amount'), {
+      target: { value: '2' },
+    });
+    await waitFor(() => expect(mockConfirmation).toHaveBeenCalledTimes(1));
+
+    // Allowance advances so shouldApprove flips from true -> false
+    mockAllowanceState.value = '10';
+    screen.rerender(
+      <StakeTaskHarness
+        {...props}
+        providerName="pendle"
+        preparationPolicy={undefined}
+        currentAllowance="10"
+        onQuoteReset={onQuoteReset}
+      />,
+    );
+    await waitFor(() => expect(mockConfirmation).toHaveBeenCalledTimes(2));
+
+    // Post-approval quote rejects; late pre-approval quote resolving afterwards must NOT overwrite the failed state
+    await act(async () => {
+      quotePostApproval.reject(new Error('post-approval quote failed'));
+    });
+    await act(async () => {
+      quotePreApproval.resolve({
+        rewards: [
+          { title: { text: '1 STALE_PT' }, description: { text: '($1.00)' } },
+        ],
+      });
+    });
+    expect(onQuoteReset).not.toHaveBeenCalled();
+    expect(screen.queryByText('1 STALE_PT')).toBeNull();
+  });
+
   it('rejects an unsent deposit when late decimals make its amount unrepresentable', async () => {
     mockAllowanceState.value = '5';
     mockAllowance.mockResolvedValue({ allowanceParsed: '5' });

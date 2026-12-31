@@ -33,6 +33,7 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useEarnPortfolioInvestmentsAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import { ArbitrumUSDC } from '@onekeyhq/shared/src/consts/addresses';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   EModalStakingRoutes,
@@ -92,7 +93,7 @@ import {
 } from '../../hooks/useEarnLayout';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 import { useVerifiedExternalWalletOwner } from '../../hooks/useVerifiedExternalWalletOwner';
-import { takesEarnPayWith } from '../../protocols';
+import { getEarnProtocol, takesEarnPayWith } from '../../protocols';
 import {
   earnPortfolioAccountScope,
   earnPortfolioDataScope,
@@ -1186,11 +1187,24 @@ function EarnOffersDepositContent({
           ? 'swap'
           : undefined;
       }
-      if (place.networkId !== getOfferNetworkId(offer)) {
+      const offerNetworkId = getOfferNetworkId(offer);
+      if (place.networkId !== offerNetworkId) {
         return 'bridge';
       }
       const offerSymbol = getOfferSymbol(offer, tokenSymbol).toLowerCase();
-      return place.symbol.toLowerCase() === offerSymbol ? undefined : 'swap';
+      const placeSymbol = place.symbol.toLowerCase();
+      if (
+        offer.kind === 'protocol' &&
+        offerNetworkId === getNetworkIdsMap().eth &&
+        offerSymbol === 'eth' &&
+        placeSymbol === 'weth' &&
+        getEarnProtocol(
+          offer.item.provider.name,
+        ).supportsCanonicalWrappedStakeToken()
+      ) {
+        return undefined;
+      }
+      return placeSymbol === offerSymbol ? undefined : 'swap';
     },
     [payPlaceOf, tokenSymbol],
   );
@@ -1390,9 +1404,30 @@ function EarnOffersDepositContent({
     isLoaded && !needsFirstChoice && !(isRunning && switchingSource)
       ? (match ?? heldOffer ?? firstEnabled)
       : heldOffer;
-  const effectivePayKey =
-    payKey ??
-    (selected?.strategyKind === 'usdai-usdc' ? USD_AI_USDC_PAY_KEY : undefined);
+  const isStrategyUsdcKey = (key: string | undefined) => {
+    if (!key) return false;
+    if (key === USD_AI_USDC_PAY_KEY) return true;
+    const normalizedArbUsdc = normalizeTokenContractAddress({
+      networkId: getNetworkIdsMap().arbitrum,
+      contractAddress: ArbitrumUSDC,
+    })?.toLowerCase();
+    return Boolean(
+      normalizedArbUsdc &&
+      key.startsWith(`${getNetworkIdsMap().arbitrum}|`) &&
+      key.toLowerCase().includes(normalizedArbUsdc),
+    );
+  };
+  let effectivePayKey = payKey;
+  if (selected?.strategyKind === 'usdai-usdc') {
+    effectivePayKey = isStrategyUsdcKey(payKey) ? payKey : USD_AI_USDC_PAY_KEY;
+  } else if (selected && payKey === USD_AI_USDC_PAY_KEY) {
+    effectivePayKey = undefined;
+  }
+  useEffect(() => {
+    if (selected && !selected.strategyKind && payKey === USD_AI_USDC_PAY_KEY) {
+      handlePayKeyChange(undefined);
+    }
+  }, [handlePayKeyChange, payKey, selected]);
   const payWithWithStrategy = useMemo<IManagePositionPayWith>(
     () =>
       effectivePayKey === payWith.selectedKey
@@ -1655,7 +1690,11 @@ function EarnOffersDepositContent({
       ) {
         return;
       }
-      if (payKeyRef.current === USD_AI_USDC_PAY_KEY && !offer.strategyKind) {
+      if (offer.strategyKind === 'usdai-usdc') {
+        if (!isStrategyUsdcKey(payKeyRef.current)) {
+          handlePayKeyChange(USD_AI_USDC_PAY_KEY);
+        }
+      } else if (payKeyRef.current === USD_AI_USDC_PAY_KEY) {
         handlePayKeyChange(undefined);
       }
       easeModalHeightChanges();

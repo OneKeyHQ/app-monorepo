@@ -2558,3 +2558,158 @@ describe("the phone design's panel (P410, P412, P490, P491)", () => {
     expect(mockPopStack).not.toHaveBeenCalled();
   });
 });
+
+describe('USD.AI strategy payKey isolation and Ethereum WETH direct payRoute (OK-70861, OK-70843)', () => {
+  it('forces Arbitrum USDC payKey on USD.AI strategy rows and strips synthetic payKey when leaving the strategy or switching header asset', () => {
+    mockVisibleOffers = [
+      {
+        kind: 'protocol',
+        key: 'arb-morpho-usdc',
+        apr: 6,
+        isFixedRate: false,
+        item: {
+          symbol: 'USDC',
+          network: { networkId: 'evm--42161' },
+          provider: { name: 'Morpho', vaultName: 'Morpho USDC', vault: '0xm' },
+        },
+      },
+      {
+        kind: 'protocol',
+        key: 'arb-usdai-strategy',
+        apr: 11.4,
+        isFixedRate: false,
+        strategyKind: 'usdai-usdc',
+        item: {
+          symbol: 'USDai',
+          network: { networkId: 'evm--42161' },
+          provider: {
+            name: 'USD.AI',
+            vaultName: 'Staked USDai',
+            vault: '0x0B2b2B2076d95dda7817e785989fE353fe955ef9',
+          },
+        },
+      },
+    ] as unknown as typeof mockOffers;
+
+    const view = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--42161"
+        startPayKey="evm--42161|0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9"
+      />,
+    );
+    expect(mockCurrentForm.payWith?.selectedKey).toBe(
+      'evm--42161|0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9',
+    );
+
+    // Selecting USD.AI strategy overrides incompatible USDT payKey to synthetic Arbitrum USDC key
+    fireEvent.click(screen.getByRole('button', { name: 'arb-usdai-strategy' }));
+    expect(mockCurrentForm.payWith?.selectedKey).toBe('usdai-usdc');
+
+    // Simulating the form storing synthetic USD_AI_USDC_PAY_KEY, then switching header asset to plain USDai strips it
+    act(() => {
+      mockCurrentForm.payWith?.onSelectedKeyChange?.('usdai-usdc');
+    });
+    mockVisibleOffers = [
+      {
+        kind: 'protocol',
+        key: 'arb-usdai-plain',
+        apr: 11.4,
+        isFixedRate: false,
+        item: {
+          symbol: 'USDai',
+          network: { networkId: 'evm--42161' },
+          provider: {
+            name: 'USD.AI',
+            vaultName: 'Staked USDai',
+            vault: '0x0B2b2B2076d95dda7817e785989fE353fe955ef9',
+          },
+        },
+      },
+    ] as unknown as typeof mockOffers;
+    view.rerender(<EarnOffersDeposit symbol="USDai" networkId="evm--42161" />);
+    expect(mockCurrentForm.payWith?.selectedKey).toBeUndefined();
+  });
+
+  it('omits swap badge when paying an Ethereum ether.fi ETH offer directly with WETH', () => {
+    mockVisibleOffers = [
+      {
+        kind: 'protocol',
+        key: 'eth-etherfi',
+        apr: 3.5,
+        isFixedRate: false,
+        item: {
+          symbol: 'ETH',
+          network: { networkId: 'evm--1' },
+          provider: {
+            name: 'EtherFi',
+            vaultName: 'Liquid ETH',
+            vault: '0xf0bb20865277abd641a307ece5ee04e79073416c',
+          },
+        },
+      },
+      {
+        kind: 'protocol',
+        key: 'eth-morpho',
+        apr: 2.9,
+        isFixedRate: false,
+        item: {
+          symbol: 'ETH',
+          network: { networkId: 'evm--1' },
+          provider: {
+            name: 'Morpho',
+            vaultName: 'Morpho ETH',
+            vault: '0x1111111111111111111111111111111111111111',
+          },
+        },
+      },
+    ] as unknown as typeof mockOffers;
+
+    render(
+      <EarnOffersDeposit
+        symbol="ETH"
+        networkId="evm--1"
+        offerKey="eth-etherfi"
+        networkAssets={{
+          tokens: [],
+          offersBySymbol: new Map(),
+          heldNetworkIdsBySymbol: new Map(),
+          networks: [],
+          networkById: new Map(),
+          stableSymbols: new Set(),
+          isLoaded: false,
+        }}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'WETH',
+        networkId: 'evm--1',
+        isPicked: true,
+      });
+    });
+    expect(
+      screen
+        .getByTestId('offer-card-eth-etherfi')
+        .getAttribute('data-pay-route'),
+    ).toBeNull();
+    expect(
+      screen
+        .getByTestId('offer-card-eth-morpho')
+        .getAttribute('data-pay-route'),
+    ).toBe('swap');
+
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol: 'USDC',
+        networkId: 'evm--1',
+        isPicked: true,
+      });
+    });
+    expect(
+      screen
+        .getByTestId('offer-card-eth-etherfi')
+        .getAttribute('data-pay-route'),
+    ).toBe('swap');
+  });
+});

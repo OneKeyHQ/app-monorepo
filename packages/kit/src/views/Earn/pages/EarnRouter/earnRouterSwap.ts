@@ -405,17 +405,28 @@ export function fetchEarnSwapQuote({
               return;
             }
             const toAmount = new BigNumber(quote.toAmount ?? '');
-            const hasQuoteRejection =
-              Boolean(quote.errorMessage) ||
-              !toAmount.isFinite() ||
-              !toAmount.gt(0);
+            if (depositQuoteIntl && quote.errorMessage) {
+              const minimum = readEarnProviderMinimum({
+                intl: depositQuoteIntl,
+                message: quote.errorMessage,
+                fromToken,
+                amount,
+              });
+              if (minimum) {
+                evictSupersededRoute();
+                quoteIssues.set(routeKey, minimum);
+                return;
+              }
+            }
+            const isLimitOnlyRejection =
+              !quote.errorMessage && (!toAmount.isFinite() || !toAmount.gt(0));
             let limit: ReturnType<typeof readEarnSwapQuoteLimit>;
             if (typeof fromToken.decimals === 'number') {
               limit = readEarnSwapQuoteLimit({
                 limit: quote.limit,
                 amount,
                 decimals: fromToken.decimals,
-                allowEqualMin: hasQuoteRejection,
+                allowEqualMin: isLimitOnlyRejection,
               });
             } else if (quote.limit !== undefined) {
               limit = 'invalid';
@@ -439,20 +450,8 @@ export function fetchEarnSwapQuote({
               return;
             }
             quoteIssues.delete(routeKey);
-            if (quote.errorMessage) {
-              const minimum = readEarnProviderMinimum({
-                intl: depositQuoteIntl,
-                message: quote.errorMessage,
-                fromToken,
-                amount,
-              });
-              if (minimum) {
-                evictSupersededRoute();
-                quoteIssues.set(routeKey, minimum);
-              }
-              return;
-            }
             if (
+              quote.errorMessage ||
               !matchesEarnQuoteRequest(request) ||
               !toAmount.isFinite() ||
               !toAmount.gt(0)

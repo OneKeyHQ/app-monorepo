@@ -178,7 +178,11 @@ jest.mock('../components/StakeProgress', () => ({
     />
   ),
 }));
+const mockAmountBoxCarry = jest.fn<void, unknown[]>();
 jest.mock('../components/StakingAmountInput', () => ({
+  useEarnAmountBoxCarry: (...args: unknown[]) => {
+    mockAmountBoxCarry(...args);
+  },
   useOnBlurAmountValue: () => () => undefined,
   StakingAmountInput: ({
     value,
@@ -305,6 +309,7 @@ describe('the keypad under the amount', () => {
     mockQuoteOverrides = {};
     mockResumeApprovals = undefined;
     mockCapturedExecutionSuccess = undefined;
+    mockAmountBoxCarry.mockClear();
   });
 
   it('hides swap details for a carried amount beyond USDC precision', () => {
@@ -884,5 +889,43 @@ describe('the keypad under the amount', () => {
     expect(amount().dataset.inAppKeypad).toBeUndefined();
     fireEvent.focus(amount());
     expect(keypad()).toBeNull();
+  });
+
+  it('publishes amount box carry, keeps Route A fold open while rewards load, and shows dash when non-compact projection is unavailable', () => {
+    mockQuoteOverrides = {
+      activeRoute: 'route_a_direct_susdai',
+      activeSwapQuote: { toAmount: '10' },
+      isQuoting: false,
+      isRewardsQuoting: true,
+      confirmation: undefined,
+    };
+    const view = render(
+      <EarnFormCompactContext.Provider value={false}>
+        <USDaiUsdcDepositForm {...props} initialAmount="10" />
+      </EarnFormCompactContext.Provider>,
+    );
+    expect(mockAmountBoxCarry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'USDC',
+        balance: '10',
+      }),
+    );
+    expect(screen.queryAllByTestId('skeleton').length).toBeGreaterThan(0);
+
+    mockQuoteOverrides = {
+      activeRoute: 'route_a_direct_susdai',
+      activeSwapQuote: undefined,
+      isQuoting: false,
+      isRewardsQuoting: false,
+      hasNoRoute: true,
+      confirmation: undefined,
+    };
+    view.rerender(
+      <EarnFormCompactContext.Provider value={false}>
+        <USDaiUsdcDepositForm {...props} initialAmount="10" />
+      </EarnFormCompactContext.Provider>,
+    );
+    expect(screen.queryByText('$0.00')).toBeNull();
+    expect(screen.getAllByText('–').length).toBeGreaterThan(0);
   });
 });

@@ -1344,17 +1344,30 @@ export function readEarnSwapQuoteLimit({
     };
   }
   if (allowEqualMin && min && lower && input.lte(lower)) {
-    const stepDecimals = Math.min(
-      decimals,
-      Math.max(
-        lower.decimalPlaces() ?? 0,
-        input.decimalPlaces() ?? 0,
-        Math.min(decimals, 2),
-      ),
-    );
-    const bumped = BigNumber.max(input, lower)
+    const rawMinText =
+      typeof rawMin === 'string' ? rawMin.trim() : min.toFixed();
+    const declaredMinDecimals = rawMinText.includes('.')
+      ? (rawMinText.split('.')[1]?.length ?? 0)
+      : 0;
+    const inputDecimals = input.decimalPlaces() ?? 0;
+    const baseStepDecimals =
+      declaredMinDecimals === 0 && inputDecimals === 0
+        ? Math.min(decimals, 2)
+        : Math.max(
+            declaredMinDecimals,
+            lower.decimalPlaces() ?? 0,
+            inputDecimals,
+          );
+    const stepDecimals = Math.min(decimals, baseStepDecimals);
+    const base = BigNumber.max(input, lower);
+    let bumped = base
       .plus(new BigNumber(1).shiftedBy(-stepDecimals))
       .decimalPlaces(decimals, BigNumber.ROUND_CEIL);
+    if (upper && bumped.gt(upper) && stepDecimals < decimals) {
+      bumped = base
+        .plus(new BigNumber(1).shiftedBy(-decimals))
+        .decimalPlaces(decimals, BigNumber.ROUND_CEIL);
+    }
     if (upper && bumped.gt(upper)) {
       return 'invalid';
     }

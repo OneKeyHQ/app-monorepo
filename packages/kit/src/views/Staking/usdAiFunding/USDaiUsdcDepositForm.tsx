@@ -55,6 +55,7 @@ import {
 import { EarnSwapRoute } from '../components/ProtocolDetails/EarnSwapRoute';
 import {
   StakingAmountInput,
+  useEarnAmountBoxCarry,
   useOnBlurAmountValue,
 } from '../components/StakingAmountInput';
 import StakingFormWrapper from '../components/StakingFormWrapper';
@@ -581,11 +582,23 @@ export function USDaiUsdcDepositForm({
   }, [clearExecutionError, initialAmount]);
 
   const isCompact = useContext(EarnFormCompactContext);
+  const isRewardsPending =
+    hasAmount && (quote.isQuoting || Boolean(quote.isRewardsQuoting));
   const rewardValues = useMemo(
     () =>
       buildUSDaiRewardDisplayValues(quote.confirmation?.rewards, !hasAmount),
     [hasAmount, quote.confirmation?.rewards],
   );
+  useEarnAmountBoxCarry({
+    title: intl.formatMessage({ id: ETranslations.send_amount }),
+    balance: payToken.amount,
+    tokenSymbol: payToken.token.symbol || 'USDC',
+    tokenImageUri: tokenMeta.logos.usdc,
+    networkImageUri: network?.logoURI,
+    hasTokenPicker: Boolean(payWithTrigger && !payWithTrigger.disabled),
+    fiatValue: payFiat,
+    currency: currencyInfo.symbol,
+  });
   const rewardLabel = useMemo(() => {
     const serverLabel = quote.confirmation?.title?.text?.trim();
     if (serverLabel && !/annual rewards/i.test(serverLabel)) {
@@ -855,17 +868,16 @@ export function USDaiUsdcDepositForm({
         {isCompact ? (
           <YStack mb="$-4">
             <EarnFormFold
-              shows={hasAmount && (rewardValues.length > 0 || quote.isQuoting)}
+              shows={hasAmount && (rewardValues.length > 0 || isRewardsPending)}
             >
               <YStack px="$3.5" pb="$4">
                 <EarnOutcomeHero
                   testID="usdai-annual-rewards"
                   outcome={rewardOutcome}
-                  isPending={
-                    hasAmount && quote.isQuoting && rewardValues.length === 0
-                  }
-                  isDimmed={
-                    hasAmount && quote.isQuoting && rewardValues.length > 0
+                  isPending={isRewardsPending && rewardValues.length === 0}
+                  isDimmed={isRewardsPending && rewardValues.length > 0}
+                  isUnavailable={
+                    hasAmount && !isRewardsPending && rewardValues.length === 0
                   }
                 />
               </YStack>
@@ -876,10 +888,11 @@ export function USDaiUsdcDepositForm({
             <EarnOutcomeHero
               testID="usdai-annual-rewards"
               outcome={rewardOutcome}
-              isPending={
-                hasAmount && quote.isQuoting && rewardValues.length === 0
+              isPending={isRewardsPending && rewardValues.length === 0}
+              isDimmed={isRewardsPending && rewardValues.length > 0}
+              isUnavailable={
+                hasAmount && !isRewardsPending && rewardValues.length === 0
               }
-              isDimmed={hasAmount && quote.isQuoting && rewardValues.length > 0}
             />
           </YStack>
         )}

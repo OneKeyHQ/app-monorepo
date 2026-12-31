@@ -1202,10 +1202,12 @@ export function UniversalStake({
     ],
   );
 
+  const transactionConfirmationRequestIdRef = useRef(0);
   const transactionConfirmationScopeRef = useRef({
     fetchConfirmation: fetchTransactionConfirmation,
     isPreparationQuoteDeferred,
     isAmountPrecisionInvalid,
+    shouldApprove,
     amount: amountValue,
     generation: 0,
   });
@@ -1218,12 +1220,15 @@ export function UniversalStake({
         isPreparationQuoteDeferred ||
       transactionConfirmationScopeRef.current.isAmountPrecisionInvalid !==
         isAmountPrecisionInvalid ||
+      transactionConfirmationScopeRef.current.shouldApprove !== shouldApprove ||
       transactionConfirmationScopeRef.current.amount !== amountValue
     ) {
+      transactionConfirmationRequestIdRef.current += 1;
       transactionConfirmationScopeRef.current = {
         fetchConfirmation: fetchTransactionConfirmation,
         isPreparationQuoteDeferred,
         isAmountPrecisionInvalid,
+        shouldApprove,
         amount: amountValue,
         generation: transactionConfirmationScopeRef.current.generation + 1,
       };
@@ -1233,15 +1238,21 @@ export function UniversalStake({
     fetchTransactionConfirmation,
     isAmountPrecisionInvalid,
     isPreparationQuoteDeferred,
+    shouldApprove,
   ]);
   useLayoutEffect(
     () => () => {
+      transactionConfirmationRequestIdRef.current += 1;
       transactionConfirmationScopeRef.current.generation += 1;
     },
     [],
   );
   const transactionConfirmationDataScopeRef = useRef<
-    | { fetchConfirmation: typeof fetchTransactionConfirmation; amount: string }
+    | {
+        fetchConfirmation: typeof fetchTransactionConfirmation;
+        amount: string;
+        shouldApprove: boolean;
+      }
     | undefined
   >(undefined);
   const [displayQuote, setDisplayQuote] = useState<{
@@ -1253,10 +1264,12 @@ export function UniversalStake({
     (
       response: IStakeTransactionConfirmation | undefined,
       amount = amountValue,
+      approvedScope = transactionConfirmationScopeRef.current.shouldApprove,
     ) => {
       transactionConfirmationDataScopeRef.current = {
         fetchConfirmation: fetchTransactionConfirmation,
         amount,
+        shouldApprove: approvedScope,
       };
       setTransactionConfirmation(response);
       setDisplayQuote({
@@ -1296,9 +1309,14 @@ export function UniversalStake({
         transactionConfirmationScopeRef.current.isPreparationQuoteDeferred
       )
         return;
+      transactionConfirmationRequestIdRef.current += 1;
+      const requestId = transactionConfirmationRequestIdRef.current;
       const fetchConfirmation = fetchTransactionConfirmation;
       const generation = transactionConfirmationScopeRef.current.generation;
+      const approvedScope =
+        transactionConfirmationScopeRef.current.shouldApprove;
       const isCurrentRequest = () =>
+        transactionConfirmationRequestIdRef.current === requestId &&
         transactionConfirmationAmountRef.current === amount &&
         transactionConfirmationScopeRef.current.generation === generation;
       setTransactionConfirmationLoading(true);
@@ -1307,7 +1325,7 @@ export function UniversalStake({
         if (!isCurrentRequest()) {
           return;
         }
-        updateTransactionConfirmation(resp, amount);
+        updateTransactionConfirmation(resp, amount, approvedScope);
         setFailedQuote(undefined);
         if (
           resp &&
@@ -1319,6 +1337,8 @@ export function UniversalStake({
         }
       } catch {
         if (isCurrentRequest()) {
+          transactionConfirmationDataScopeRef.current = undefined;
+          setTransactionConfirmation(undefined);
           setFailedQuote({ fetchConfirmation, amount: amount || '' });
         }
       } finally {
@@ -1695,9 +1715,12 @@ export function UniversalStake({
       const scope = transactionConfirmationScopeRef.current;
       if (scope.isAmountPrecisionInvalid)
         throw new OneKeyLocalError('Earn amount precision changed');
+      transactionConfirmationRequestIdRef.current += 1;
+      const requestId = transactionConfirmationRequestIdRef.current;
       const generation = scope.generation;
       const result = await fetchTransactionConfirmation(amount);
       if (
+        transactionConfirmationRequestIdRef.current !== requestId ||
         transactionConfirmationScopeRef.current.generation !== generation ||
         transactionConfirmationScopeRef.current.isAmountPrecisionInvalid
       )
@@ -3121,7 +3144,14 @@ export function UniversalStake({
               transactionConfirmationDataScopeRef.current?.fetchConfirmation ===
                 fetchTransactionConfirmation &&
               transactionConfirmationDataScopeRef.current?.amount ===
-                amountValue,
+                amountValue &&
+              transactionConfirmationDataScopeRef.current?.shouldApprove ===
+                shouldApprove &&
+              !(
+                failedQuote?.fetchConfirmation ===
+                  fetchTransactionConfirmation &&
+                failedQuote.amount === amountValue
+              ),
             fetchConfirmation: async () => {
               const fresh = await fetchTransactionConfirmation(amountValue);
               fetchedSubmissionQuote = true;

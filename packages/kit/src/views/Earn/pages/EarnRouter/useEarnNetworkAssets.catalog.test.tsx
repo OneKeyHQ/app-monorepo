@@ -1,15 +1,24 @@
 /** @jest-environment jsdom */
 import { renderHook } from '@testing-library/react';
 
+import {
+  ArbitrumSUSDai,
+  ArbitrumUSDC,
+  ArbitrumUSDai,
+} from '@onekeyhq/shared/src/consts/addresses';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnCatalogItem } from '@onekeyhq/shared/types/earn/desktopCatalog';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
 import { projectCatalog } from '../../components/desktopHome/desktopCatalog';
+import { USD_AI_STRATEGY_KIND } from '../../utils/usdAiOtherStrategy';
 
 import { getCatalogClassHint, holdingMenuTokens } from './earnCatalogAssets';
-import { getProtocolTokenKey } from './readEarnProtocolTokenAddresses';
+import {
+  getProtocolTokenKey,
+  matchEarnProtocolContracts,
+} from './readEarnProtocolTokenAddresses';
 import { resolveEarnAssetContracts } from './resolveEarnAssetContracts';
 import {
   matchesOfferAssetPick,
@@ -460,4 +469,77 @@ it('includes paused holding networks only for this asset and supported account',
   expect(holdingMenuTokens([withSolana], [offer], supported)[0]).toBe(
     withSolana,
   );
+});
+
+it('matches pasted Arbitrum USDC contract onto non-catalog USD.AI USDC-to-sUSDai strategy rows (OK-70861)', () => {
+  const usdAiItem: IStakeProtocolListItem = {
+    symbol: 'USDai',
+    isEarning: false,
+    provider: {
+      name: 'USD.AI',
+      vault: ArbitrumSUSDai,
+      group: EStakeProtocolGroupEnum.Available,
+      logoURI: '',
+      website: '',
+      rewardUnit: 'APY',
+      poolFee: '0',
+      totalStaked: '0',
+      totalStakedFiatValue: '0',
+      totalFiatValue: '0',
+      minStakeAmount: '0',
+      maxStakeAmount: '0',
+      buttonStake: true,
+      buttonUnstake: true,
+      alerts: [],
+    },
+    network: { networkId: 'evm--42161', name: 'Arbitrum', logoURI: '' },
+  };
+  const offersBySymbol = new Map<string, IEarnDesktopHoldOffer[]>([
+    [
+      'usdc',
+      [
+        {
+          kind: 'protocol',
+          key: `evm--42161-usd.ai-${ArbitrumSUSDai.toLowerCase()}:${USD_AI_STRATEGY_KIND}`,
+          apr: 11.4,
+          isFixedRate: false,
+          strategyKind: USD_AI_STRATEGY_KIND,
+          item: usdAiItem,
+        },
+      ],
+    ],
+    [
+      'USDai'.toLowerCase(),
+      [
+        {
+          kind: 'protocol',
+          key: `evm--42161-usd.ai-${ArbitrumSUSDai.toLowerCase()}`,
+          apr: 11.4,
+          isFixedRate: false,
+          item: usdAiItem,
+        },
+      ],
+    ],
+  ]);
+  const tokenAddresses = new Map<string, string>([
+    [getProtocolTokenKey(usdAiItem), ArbitrumUSDai],
+  ]);
+
+  expect(
+    matchEarnProtocolContracts({
+      address: ArbitrumUSDC.toLowerCase(),
+      offersBySymbol,
+      tokenAddresses,
+    }),
+  ).toEqual([
+    {
+      symbol: 'usdc',
+      networkId: 'evm--42161',
+      address: ArbitrumUSDC.toLowerCase(),
+      protocolOfferKeys: [
+        `evm--42161-usd.ai-${ArbitrumSUSDai.toLowerCase()}:${USD_AI_STRATEGY_KIND}`,
+      ],
+      rate: 11.4,
+    },
+  ]);
 });

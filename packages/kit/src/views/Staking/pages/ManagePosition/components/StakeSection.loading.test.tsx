@@ -4751,7 +4751,128 @@ it.each([
   },
 );
 
-it('defers 70006 balance failure during cross-chain pre-funding for ether.fi Liquid BTC while blocking real errors (OK-70842)', async () => {
+async function installEtherFiVaultRpcMock(options?: {
+  tellerPaused?: boolean;
+  allowDeposits?: boolean;
+  rate?: string;
+  decimals?: number;
+}) {
+  const { Interface } = await import('@ethersproject/abi');
+  const tellerIface = new Interface([
+    'function isPaused() view returns (bool)',
+    'function shareLockPeriod() view returns (uint256)',
+    'function assetData(address asset) view returns (bool allowDeposits, bool allowWithdraws, uint16 sharePremium)',
+  ]);
+  const referIface = new Interface([
+    'function paused() view returns (bool)',
+    'function tellerWhiteList(address teller) view returns (bool)',
+  ]);
+  const legacyAccountantIface = new Interface([
+    'function getRateInQuoteSafe(address quote) view returns (uint256)',
+    'function accountantState() view returns (address payoutAddress, uint128 feesOwedInBase, uint128 totalSharesLastUpdate, uint96 exchangeRate, uint16 allowedExchangeRateChangeUpper, uint16 allowedExchangeRateChangeLower, uint64 lastUpdateTimestamp, bool isPaused, uint32 minimumUpdateDelayInSeconds, uint16 managementFee)',
+  ]);
+  const perfAccountantIface = new Interface([
+    'function getRateInQuoteSafe(address quote) view returns (uint256)',
+    'function accountantState() view returns (address payoutAddress, uint96 highwaterMark, uint128 feesOwedInBase, uint128 totalSharesLastUpdate, uint96 exchangeRate, uint16 allowedExchangeRateChangeUpper, uint16 allowedExchangeRateChangeLower, uint64 lastUpdateTimestamp, bool isPaused, uint24 minimumUpdateDelayInSeconds, uint16 platformFee, uint16 performanceFee)',
+  ]);
+  const erc20Iface = new Interface([
+    'function decimals() view returns (uint8)',
+  ]);
+  const zeroAddr = '0x0000000000000000000000000000000000000001';
+
+  mockProxyRpc.mockImplementation(async (rawParams: unknown) => {
+    const req = (
+      rawParams as {
+        request?: { params?: Array<{ to?: string; data?: string }> };
+      }
+    )?.request?.params?.[0];
+    const to = (req?.to ?? '').toLowerCase();
+    const selector = (req?.data ?? '').slice(0, 10);
+    if (selector === tellerIface.getSighash('isPaused')) {
+      return [
+        tellerIface.encodeFunctionResult('isPaused', [
+          Boolean(options?.tellerPaused),
+        ]),
+      ];
+    }
+    if (selector === tellerIface.getSighash('shareLockPeriod')) {
+      return [tellerIface.encodeFunctionResult('shareLockPeriod', [0])];
+    }
+    if (selector === tellerIface.getSighash('assetData')) {
+      return [
+        tellerIface.encodeFunctionResult('assetData', [
+          options?.allowDeposits ?? true,
+          true,
+          0,
+        ]),
+      ];
+    }
+    if (selector === referIface.getSighash('paused')) {
+      return [referIface.encodeFunctionResult('paused', [false])];
+    }
+    if (selector === referIface.getSighash('tellerWhiteList')) {
+      return [referIface.encodeFunctionResult('tellerWhiteList', [true])];
+    }
+    if (selector === legacyAccountantIface.getSighash('getRateInQuoteSafe')) {
+      const defaultRate =
+        to === '0xea23ac6d7d11f6b181d6b98174d334478adae6b0'
+          ? '100000000'
+          : '1000000000000000000';
+      return [
+        legacyAccountantIface.encodeFunctionResult('getRateInQuoteSafe', [
+          options?.rate ?? defaultRate,
+        ]),
+      ];
+    }
+    if (selector === legacyAccountantIface.getSighash('accountantState')) {
+      if (to === '0xea23ac6d7d11f6b181d6b98174d334478adae6b0') {
+        return [
+          perfAccountantIface.encodeFunctionResult('accountantState', [
+            zeroAddr,
+            0,
+            0,
+            0,
+            '100000000',
+            10_000,
+            9000,
+            1,
+            false,
+            0,
+            0,
+            0,
+          ]),
+        ];
+      }
+      return [
+        legacyAccountantIface.encodeFunctionResult('accountantState', [
+          zeroAddr,
+          0,
+          0,
+          '1000000000000000000',
+          10_000,
+          9000,
+          1,
+          false,
+          0,
+          0,
+        ]),
+      ];
+    }
+    if (selector === erc20Iface.getSighash('decimals')) {
+      const defaultDecimals =
+        to === '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf' ? 8 : 18;
+      return [
+        erc20Iface.encodeFunctionResult('decimals', [
+          options?.decimals ?? defaultDecimals,
+        ]),
+      ];
+    }
+    return ['0x'];
+  });
+}
+
+it('defers 70006 balance failure during cross-chain pre-funding for ether.fi Liquid BTC only when on-chain BoringVault checks pass (OK-70842)', async () => {
+  await installEtherFiVaultRpcMock();
   const cbBtc = {
     ...tokenInfo.token,
     symbol: 'cbBTC',
@@ -4791,7 +4912,7 @@ it('defers 70006 balance failure during cross-chain pre-funding for ether.fi Liq
         ...nativeProtocol,
         networkId: 'evm--1',
         provider: 'etherfi',
-        vault: '0x2d07958b9ffdb57c9e9e35d23f35b3277a0d2f0e',
+        vault: '0x5f46d540b6ed704c3c8789105f30e075aa900726',
         symbol: 'cbBTC',
       }}
       payWith={{ acrossNetworks: true }}
@@ -4809,6 +4930,31 @@ it('defers 70006 balance failure during cross-chain pre-funding for ether.fi Liq
   ).resolves.toBe(true);
   expect(mockToastError).not.toHaveBeenCalled();
 
+  await installEtherFiVaultRpcMock({ tellerPaused: true });
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 70_006,
+    message: '认购余额不足',
+  });
+  await expect(
+    swapProps?.beforeTransfer?.('0.00105', '0.001066'),
+  ).resolves.toBe(false);
+  expect(mockToastError).toHaveBeenLastCalledWith({
+    title: 'defi_action_unavailable__msg',
+  });
+
+  await installEtherFiVaultRpcMock({ rate: '200000000' });
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 70_006,
+    message: '认购余额不足',
+  });
+  await expect(
+    swapProps?.beforeTransfer?.('0.00000001', '0.00000001'),
+  ).resolves.toBe(false);
+  expect(mockToastError).toHaveBeenLastCalledWith({
+    title: 'swap_page.alert.minimum_amount',
+  });
+
+  await installEtherFiVaultRpcMock();
   mockCheckAmount.mockResolvedValueOnce({
     code: 70_099,
     message: 'vault paused',
@@ -4819,7 +4965,8 @@ it('defers 70006 balance failure during cross-chain pre-funding for ether.fi Liq
   expect(mockToastError).toHaveBeenLastCalledWith({ title: 'vault paused' });
 });
 
-it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WETH (OK-70843)', async () => {
+it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WETH only when asset-list permits WETH and recovers WETH funding records (OK-70843)', async () => {
+  await installEtherFiVaultRpcMock();
   const nativeEth = {
     ...tokenInfo.token,
     symbol: 'ETH',
@@ -4859,7 +5006,7 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
     assets: [item(nativeEth), item(canonicalWeth)],
   });
 
-  render(
+  const view = render(
     <StakeSection
       accountId="account-1"
       networkId="evm--1"
@@ -4910,6 +5057,104 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
       provider: 'etherfi',
       symbol: 'WETH',
       inputTokenAddress: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+    }),
+  );
+  view.unmount();
+
+  // P1-02: When /v1/asset-list omits WETH, do NOT fabricate WETH routing
+  mockSwapRender.mockReset();
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [item(nativeEth)],
+  });
+  const withoutWeth = render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: nativeEth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  await waitFor(() => expect(mockGetEarnAssetsList).toHaveBeenCalled());
+  for (const [renderedProps] of mockSwapRender.mock.calls) {
+    expect(renderedProps.depositToken?.symbol).not.toBe('WETH');
+  }
+  withoutWeth.unmount();
+
+  // P1-03: Cold-start reopen on native ETH detects unresolved WETH funding record and blocks duplicate deposit
+  const ethPay = {
+    key: 'evm--1|eth',
+    networkId: 'evm--1',
+    accountId: 'account-1',
+    amount: '1.5',
+    fiatValueUsd: '3600',
+    priceUsd: '2400',
+    isDepositToken: true,
+    token: {
+      $key: 'eth',
+      networkId: 'evm--1',
+      address: '',
+      symbol: 'ETH',
+      name: 'Ether',
+      decimals: 18,
+      isNative: true,
+    },
+  };
+  mockPayToken = ethPay;
+  mockPayHeldTokens = [ethPay];
+  mockAvailablePayTokens = [ethPay];
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [item(nativeEth), item(canonicalWeth)],
+  });
+  mockUseEarnFunding.mockImplementation((scope: unknown) =>
+    typeof scope === 'string' &&
+    scope.toLowerCase().includes('0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2')
+      ? { status: 'submitted', txId: '0xpending-weth-deposit' }
+      : undefined,
+  );
+  render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: nativeEth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  await waitFor(() =>
+    expect(mockReconcileDestination).toHaveBeenCalledWith(
+      expect.objectContaining({
+        depositKey: expect.stringMatching(
+          /c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2/i,
+        ),
+      }),
+    ),
+  );
+  expect(mockStakeRender).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      isDisabled: true,
     }),
   );
 });

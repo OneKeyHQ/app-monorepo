@@ -786,12 +786,14 @@ export function EarnOutcomeHero({
   outcome,
   isPending,
   isDimmed,
+  isUnavailable,
   fadesIn,
   testID,
 }: {
   outcome: IEarnOutcome;
   isPending?: boolean;
   isDimmed?: boolean;
+  isUnavailable?: boolean;
   fadesIn?: boolean;
   testID?: string;
 }) {
@@ -800,6 +802,9 @@ export function EarnOutcomeHero({
   const hasValues = values.length > 0;
   const total = hasValues ? sumOutcomeFiat(values) : undefined;
   let figure = outcome.isEarning ? `${currencyInfo.symbol}0.00` : '0';
+  if (isUnavailable && !hasValues) {
+    figure = '–';
+  }
   let parts = '';
   if (total) {
     figure = total;

@@ -1641,7 +1641,6 @@ describe('Earn deposit provider diagnostics', () => {
     send([
       row('okx', {
         limit: { min: '5.004679' },
-        errorMessage: 'below minimum',
       }),
     ]);
     finish();
@@ -1653,6 +1652,37 @@ describe('Earn deposit provider diagnostics', () => {
         raw: '5.00468',
         value: '5.00468',
         source: 'structured',
+      },
+    });
+
+    const { request: nonLimitAtMin } = await setup('5.004679', 'en-US');
+    send([
+      row('okx', {
+        limit: { min: '5.004679' },
+        errorMessage: 'provider unavailable',
+      }),
+    ]);
+    finish();
+    await expect(nonLimitAtMin).rejects.toMatchObject({
+      reason: 'unknown',
+    });
+
+    const { request: updatedProviderText } = await setup('5', 'en-US');
+    send([
+      row('cow', {
+        limit: { min: '5' },
+        errorMessage: 'Min amount requires 6.2 USDT',
+      }),
+    ]);
+    finish();
+    await expect(updatedProviderText).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        raw: '6.2',
+        value: '6.2',
+        source: 'providerText',
       },
     });
   });
