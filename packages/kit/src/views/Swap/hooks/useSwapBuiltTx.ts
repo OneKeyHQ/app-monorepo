@@ -362,6 +362,54 @@ function getReviewFee({ gasInfo, txSize }: ISwapGasFeeInfo) {
   });
 }
 
+// A small move in the suggested price need not change either signature.
+// Keep the reviewed price only inside the new quote's supported range.
+function keepReviewedGasPrice(
+  reviewed: ISwapGasFeeInfo | undefined,
+  fresh: ISwapGasFeeInfo,
+  low?: IGasLegacy,
+) {
+  const previous = reviewed?.gasInfo;
+  const next = fresh.gasInfo;
+  if (
+    !reviewed ||
+    !previous?.gas ||
+    !next.gas ||
+    !low ||
+    previous.gasEIP1559 ||
+    next.gasEIP1559 ||
+    previous.payer !== 'user' ||
+    next.payer !== 'user' ||
+    isSwapGasCoveredBySponsor(previous) ||
+    isSwapGasCoveredBySponsor(next) ||
+    !previous.common ||
+    !next.common ||
+    previous.common.feeDecimals !== next.common.feeDecimals ||
+    previous.common.nativeDecimals !== next.common.nativeDecimals ||
+    previous.common.feeSymbol !== next.common.feeSymbol ||
+    previous.common.nativeSymbol !== next.common.nativeSymbol ||
+    previous.gas.gasLimit !== next.gas.gasLimit ||
+    !isEqual(reviewed.encodeTx, fresh.encodeTx)
+  )
+    return fresh;
+  const price = new BigNumber(previous.gas.gasPrice);
+  const suggested = new BigNumber(next.gas.gasPrice);
+  const floor = new BigNumber(low.gasPrice);
+  if (
+    !price.gt(0) ||
+    !floor.gt(0) ||
+    !price.gte(floor) ||
+    !suggested.gt(price) ||
+    !suggested.isFinite() ||
+    !suggested.lte(price.times('1.01'))
+  )
+    return fresh;
+  return {
+    ...fresh,
+    gasInfo: { ...next, gas: { ...next.gas, gasPrice: previous.gas.gasPrice } },
+  };
+}
+
 function isBatchWithinReviewedFees(
   reviewed: ISwapGasFeeInfo[] | undefined,
   fresh: ISwapGasFeeInfo[],
@@ -1627,6 +1675,10 @@ export function useSwapBuildTx({
                   : Math.min(sequenceDeadline, reviewDeadline ?? Infinity),
             });
           } catch (error) {
+            if (isSwapReviewSigningFailureBeforeBroadcast(error)) {
+              onSignAndSendProgress?.({ stage: 'notSubmitted', isApprove });
+              throw error;
+            }
             if (isSwapReviewQuoteExpiredWithoutSubmission(error)) {
               onSignAndSendProgress?.({ stage: 'notSubmitted', isApprove });
               if (
@@ -2175,6 +2227,7 @@ export function useSwapBuildTx({
       requestSponsor,
       swapInfo,
       reviewPreparation,
+      reviewedFees,
       refreshNonce = false,
     }: {
       networkId: string;
@@ -2184,6 +2237,7 @@ export function useSwapBuildTx({
       requestSponsor: boolean;
       swapInfo?: ISwapTxInfo;
       reviewPreparation?: ISwapReviewPreparation;
+      reviewedFees?: ISwapGasFeeInfo[];
       refreshNonce?: boolean;
     }) => {
       const refreshNonces = async () => {
@@ -2290,11 +2344,18 @@ export function useSwapBuildTx({
           );
           return {
             txs,
-            gasInfos: txs.map((tx, i) => ({
-              encodeTx: tx.encodedTx,
-              gasInfo: fees[i],
-              txSize: tx.txSize,
-            })),
+            gasInfos: txs.map((tx, i) => {
+              const leg = {
+                encodeTx: tx.encodedTx,
+                gasInfo: fees[i],
+                txSize: tx.txSize,
+              };
+              return keepReviewedGasPrice(
+                reviewedFees?.[i],
+                leg,
+                response.txFees[i].gas?.[0],
+              );
+            }),
           };
         },
       );
@@ -2403,6 +2464,12 @@ export function useSwapBuildTx({
             requestSponsor,
             refreshNonce,
             swapInfo,
+            reviewedFees:
+              batchFeePayer !== 'gasAccount' &&
+              (batchFeePayer === 'user' || allowGasAccountApproveSequence) &&
+              transactions.length === 2
+                ? stepGasInfos
+                : undefined,
           });
         const batch =
           cachedFees.length === unsignedTxArr.length
@@ -2457,12 +2524,20 @@ export function useSwapBuildTx({
             !isSufficient ||
             !isBatchWithinReviewedFees(stepGasInfos, batch.gasInfos)
           ) {
-            if (lostSponsor && isSufficient && reviewGuard?.isCurrent()) {
-              Toast.error({
-                title: intl.formatMessage({
-                  id: ETranslations.wallet_gas_sponsor_unavailable_switched_to_network_fee__msg,
-                }),
-              });
+            if (isSufficient && reviewGuard?.isCurrent()) {
+              if (lostSponsor) {
+                Toast.error({
+                  title: intl.formatMessage({
+                    id: ETranslations.wallet_gas_sponsor_unavailable_switched_to_network_fee__msg,
+                  }),
+                });
+              } else {
+                Toast.message({
+                  title: intl.formatMessage({
+                    id: ETranslations.network_fee_check_unavailable__desc,
+                  }),
+                });
+              }
             }
             returnToReview(batch.gasInfos, isSufficient);
             return;
@@ -5406,6 +5481,9 @@ export function useSwapBuildTx({
                 preSwapData: {
                   ...prev.preSwapData,
                   ...freshReview?.preSwapData,
+                  reviewRequiresConfirmation: freshReview
+                    ? freshReview.preSwapData.reviewRequiresConfirmation
+                    : prev.preSwapData.reviewRequiresConfirmation,
                   fromTokenAmount: rebuiltQuoteResult.fromAmount,
                   toTokenAmount: rebuiltQuoteResult.toAmount,
                   rateDifference:
@@ -5639,7 +5717,11 @@ export function useSwapBuildTx({
                 prev.quoteResult === data && reviewGuard.isCurrent()
                   ? {
                       ...prev,
-                      steps: separateSteps,
+                      // A fee change can revisit a batch that was already
+                      // split after submitting an approval. Keep its progress.
+                      steps: prev.steps.some((step) => step.txHash)
+                        ? prev.steps
+                        : separateSteps,
                       preSwapData: {
                         ...prev.preSwapData,
                         shouldFallback: true,
@@ -5979,6 +6061,10 @@ export function useSwapBuildTx({
                   partialStep: {
                     status: ESwapStepStatus.LOADING,
                     errorMessage: undefined,
+                    ...(canRetry &&
+                      type !== ESwapStepType.APPROVE_TX && {
+                        canRetry: false,
+                      }),
                   },
                 }),
               );
@@ -6407,6 +6493,7 @@ export function useSwapBuildTx({
               }
               const shouldFallback =
                 !isXmrSource &&
+                !isSwapReviewSigningFailureBeforeBroadcast(error) &&
                 !(
                   step.type === ESwapStepType.BATCH_APPROVE_SWAP &&
                   reviewGuard.execution.batchFeePayer
@@ -6477,7 +6564,7 @@ export function useSwapBuildTx({
                 }),
               });
               if (
-                isXmrSource &&
+                signAndSendProgress.succeededCount === 0 &&
                 isSwapReviewSigningFailureBeforeBroadcast(error)
               ) {
                 failedStepPatch.canRetry = true;

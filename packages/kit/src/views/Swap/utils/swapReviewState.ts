@@ -76,6 +76,32 @@ export function canRefreshSwapReviewSteps(steps: ISwapStep[]) {
   return hasReadyStep;
 }
 
+// A refresh replaces the step list. Keep completed approvals scoped to this
+// review so a later quote cannot reintroduce them, even after another refresh.
+export function createSwapReviewApprovalGuard() {
+  let completed: 'reset' | 'approve' | undefined;
+  return (
+    steps: ISwapStep[],
+    nextAllowance: IFetchQuoteResult['allowanceResult'],
+  ) => {
+    for (const step of steps) {
+      if (
+        step.type === ESwapStepType.APPROVE_TX &&
+        step.status === ESwapStepStatus.SUCCESS &&
+        step.txHash
+      ) {
+        completed = step.isResetApprove ? 'reset' : 'approve';
+      }
+    }
+    // Reject the quote instead of discarding its allowance requirement.
+    return (
+      !nextAllowance ||
+      !completed ||
+      (completed === 'reset' && !nextAllowance.shouldResetApprove)
+    );
+  };
+}
+
 export type ISwapStepSignAndSendProgress = {
   hasUncertainSend: boolean;
   succeededCount: number;

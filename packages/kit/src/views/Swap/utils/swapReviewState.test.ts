@@ -17,6 +17,7 @@ import {
   buildRebuiltSwapReviewQuoteResult,
   buildSwapStepFailurePatch,
   calculateMinToAmountBySlippage,
+  createSwapReviewApprovalGuard,
   hasInFlightSwapReviewWork,
   hasSwapStepSubmitResultUnknown,
   invalidateSwapReviewForSlippageChange,
@@ -29,6 +30,36 @@ import {
   shouldShowSwapReviewToAmountSkeleton,
   updateSwapReviewStep,
 } from './swapReviewState';
+
+describe('createSwapReviewApprovalGuard', () => {
+  const approval = {
+    type: ESwapStepType.APPROVE_TX,
+    status: ESwapStepStatus.SUCCESS,
+    txHash: 'approval-tx',
+  };
+  const swap = { type: ESwapStepType.SEND_TX, status: ESwapStepStatus.READY };
+  const allowance = { allowanceTarget: 'spender', amount: '1' };
+
+  it('allows the remaining swap but refuses a quote requiring another approval', () => {
+    const accepts = createSwapReviewApprovalGuard();
+    expect(accepts([approval, swap], allowance)).toBe(false);
+    expect(accepts([approval, swap], undefined)).toBe(true);
+    expect(accepts([swap], allowance)).toBe(false);
+    expect(createSwapReviewApprovalGuard()([swap], allowance)).toBe(true);
+  });
+
+  it('allows approval after a reset without repeating the reset', () => {
+    const reset = { ...approval, isResetApprove: true };
+    const accepts = createSwapReviewApprovalGuard();
+    expect(accepts([reset, swap], allowance)).toBe(true);
+    expect(
+      accepts([reset, swap], {
+        ...allowance,
+        shouldResetApprove: true,
+      }),
+    ).toBe(false);
+  });
+});
 
 describe('shouldFallbackSwapStep', () => {
   const noSignAndSendProgress = {

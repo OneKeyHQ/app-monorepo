@@ -236,6 +236,7 @@ import {
 } from '../../utils/swapReviewAnalytics';
 import {
   canRefreshSwapReviewSteps,
+  createSwapReviewApprovalGuard,
   hasInFlightSwapReviewWork,
   hasSubmittedSwapReviewOrder,
   shouldCloseSwapReviewOnFocusLoss,
@@ -1894,6 +1895,7 @@ const SwapMainLoad = ({
         isConfirmingNetworkFee: false,
       };
       activeReviewRef.current = review;
+      const acceptsApproval = createSwapReviewApprovalGuard();
       const refreshReviewQuote = async () => {
         const oldQuote = quoteResultRef.current;
         const oldData = preSwapDataRef.current;
@@ -1979,7 +1981,10 @@ const SwapMainLoad = ({
           if (controller.signal.aborted) {
             throw new OneKeyLocalError({ autoToast: false });
           }
-          if (!isCurrent()) {
+          if (
+            !isCurrent() ||
+            !acceptsApproval(swapStepsRef.current, freshQuote.allowanceResult)
+          ) {
             throw new OneKeyLocalError(
               intl.formatMessage({
                 id: ETranslations.global_unknown_error_retry_message,

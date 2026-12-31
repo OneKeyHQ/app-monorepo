@@ -273,6 +273,11 @@ function makeService() {
   (vaultFactory.getVault as unknown as jest.Mock).mockResolvedValue(vault);
 
   const backgroundApi = {
+    servicePrivacyChain: {
+      reviewLocalWalletTransaction: async ({
+        encodedTx,
+      }: Pick<IUnsignedTxPro, 'encodedTx'>) => ({ encodedTx }),
+    },
     serviceCustomRpc: {
       getCustomRpcForNetwork: jest.fn().mockResolvedValue(undefined),
     },
@@ -430,9 +435,17 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
     jest.restoreAllMocks();
   });
 
-  test.each(['signing', 'earlier ambiguous attempt', 'broadcast'] as const)(
-    'reports definite non-submission for local XMR signing failures only (%s)',
-    async (stage) => {
+  test.each([
+    ['xmr--0', accountId, 'signing'],
+    ['xmr--0', accountId, 'earlier ambiguous attempt'],
+    ['xmr--0', accountId, 'broadcast'],
+    ['evm--1', 'hw-repro--0', 'signing'],
+    ['evm--1', 'hw-repro--0', 'earlier ambiguous attempt'],
+    ['evm--1', 'hw-repro--0', 'broadcast'],
+    ['evm--1', 'external--60--injected--wallet', 'external signing'],
+  ] as const)(
+    'reports only definite pre-broadcast Swap failures (%s, %s, %s)',
+    async (sourceNetwork, sourceAccount, stage) => {
       const { service, vault } = makeService();
       const xmr = {
         networkId: 'xmr--0',
@@ -448,17 +461,18 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
         decimals: 18,
       };
       const error = new OneKeyLocalError('Local send failed');
-      const sign = jest.spyOn(service, 'signTransaction');
+      const [fromToken, toToken] =
+        sourceNetwork === xmr.networkId ? [xmr, eth] : [eth, xmr];
       if (stage === 'broadcast') {
-        sign.mockResolvedValue(signedTx);
+        vault.signTransaction.mockResolvedValue(signedTx);
         vault.checkShouldRetryBroadcastTx.mockResolvedValue(false);
         vault.broadcastTransaction.mockRejectedValue(error);
       } else {
-        sign.mockRejectedValue(error);
+        vault.signTransaction.mockRejectedValue(error);
       }
       const send = service.signAndSendTransaction({
-        accountId,
-        networkId: xmr.networkId,
+        accountId: sourceAccount,
+        networkId: sourceNetwork,
         signOnly: false,
         hasEarlierAmbiguousAttempt: stage === 'earlier ambiguous attempt',
         unsignedTx: {
@@ -466,21 +480,24 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
           swapInfo: {
             protocol: EProtocolOfExchange.SWAP,
             sender: {
-              token: xmr,
+              token: fromToken,
               amount: '1',
-              accountInfo: { accountId, networkId: xmr.networkId },
+              accountInfo: {
+                accountId: sourceAccount,
+                networkId: sourceNetwork,
+              },
             },
             receiver: {
-              token: eth,
+              token: toToken,
               amount: '2',
-              accountInfo: { accountId, networkId: eth.networkId },
+              accountInfo: { accountId, networkId: toToken.networkId },
             },
             accountAddress: 'xmr-sender',
             receivingAddress: 'eth-receiver',
             swapBuildResData: {
               result: {
-                fromTokenInfo: xmr,
-                toTokenInfo: eth,
+                fromTokenInfo: fromToken,
+                toTokenInfo: toToken,
                 info: { provider: 'SwapChangelly', providerName: 'Changelly' },
               },
             },

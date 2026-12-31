@@ -2572,9 +2572,14 @@ class ServiceSend extends ServiceBase {
         ) {
           await submission.recordTwapCancel('');
         }
+        // A hardware vault only signs here. An external wallet can already
+        // have submitted, and an earlier attempt may still land.
+        const hardwareSwap =
+          accountUtils.isHwAccount({ accountId }) &&
+          (unsignedTx.swapInfo || unsignedTx.approveInfo?.swapApproveRes);
         if (
-          isXmrSwapNetwork(networkId) &&
-          unsignedTx.swapInfo &&
+          (hardwareSwap ||
+            (isXmrSwapNetwork(networkId) && unsignedTx.swapInfo)) &&
           !isExternalAccount &&
           !hasEarlierAmbiguousAttempt
         ) {

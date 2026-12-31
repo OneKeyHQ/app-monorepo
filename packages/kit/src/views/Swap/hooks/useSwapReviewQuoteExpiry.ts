@@ -80,9 +80,13 @@ export function useSwapReviewQuoteExpiry({
   const confirmQuote = useCallback(() => {
     if (checkExpired()) return undefined;
     const expiry = expiryRef.current;
-    if (!expiry || expiry.confirmed) return () => {};
-    expiry.confirmed = true;
-    setRevision((value) => value + 1);
+    if (!expiry) return () => {};
+    // A second tap while the parent checks the region must still return a
+    // working resume callback for this same deadline.
+    if (!expiry.confirmed) {
+      expiry.confirmed = true;
+      setRevision((value) => value + 1);
+    }
     return () => {
       if (expiryRef.current !== expiry || !expiry.confirmed) return;
       expiry.confirmed = false;

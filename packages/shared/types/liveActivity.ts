@@ -91,7 +91,7 @@ export type ILiveActivityStartRequest = ILiveActivitySnapshot & {
 
 export type ILiveActivityPushFailureFallback = {
   activityId: string;
-  reason: 'jpushFailed' | 'subscriptionRejected';
+  reason: 'jpushFailed' | 'subscriptionRejected' | 'swapTerminal';
 };
 
 export type ILiveActivityUpdateRequest = ILiveActivitySnapshot & {
@@ -105,6 +105,7 @@ export type ILiveActivityInstance = Omit<ILiveActivitySnapshot, 'content'> & {
   activityId: string;
   activityState: string;
   pushRegistration: 'notRequested' | 'pending' | 'registered' | 'failed';
+  supportsSwapTerminal?: boolean;
   needsIconUrls?: boolean;
   ownershipStatus?: 'needsConfirmation';
 };

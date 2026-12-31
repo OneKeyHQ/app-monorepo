@@ -31,6 +31,7 @@ function useTestSwapStepsAtom() {
   return useContext(ReviewStateContext);
 }
 const mockSetAtom = jest.fn();
+const mockIsHwWallet = jest.fn(() => false);
 const mockAtoms = {
   useSwapStepsAtom: useTestSwapStepsAtom,
   useSwapStepNetFeeLevelAtom: () => [
@@ -62,7 +63,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
-  default: {},
+  default: { serviceHardware: { preInitializeDeviceForSign: jest.fn() } },
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsAtom: () => [{}, mockSetAtom],
@@ -88,7 +89,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
   __esModule: true,
-  default: { isHwWallet: () => false, isExternalWallet: () => false },
+  default: { isHwWallet: mockIsHwWallet, isExternalWallet: () => false },
 }));
 jest.mock('@onekeyhq/shared/src/errors/utils/errorToastUtils', () => ({
   __esModule: true,
@@ -289,6 +290,114 @@ function createSession() {
 }
 
 describe('PreSwapDialogContent approval failure result', () => {
+  it.each([
+    ESwapStepType.SEND_TX,
+    ESwapStepType.WRAP_TX,
+    ESwapStepType.BATCH_APPROVE_SWAP,
+  ])('retries a hardware signing failure on the same review (%s)', (type) => {
+    mockIsHwWallet.mockReturnValueOnce(true);
+    const initial = makeState();
+    initial.preSwapData.supportPreBuild = false;
+    initial.steps = [
+      {
+        type,
+        status: ESwapStepStatus.FAILED,
+        errorMessage: 'Reconnect',
+        canRetry: true,
+      },
+    ];
+    const onConfirm = jest.fn();
+    const onDone = jest.fn();
+    render(
+      <StateProvider initialState={initial}>
+        <PreSwapDialogContent
+          onConfirm={onConfirm}
+          onDone={onDone}
+          preSwapBeforeStepActions={jest.fn()}
+          preSwapStepsStart={jest.fn()}
+        />
+      </StateProvider>,
+    );
+    fireEvent.click(screen.getByText('result-action'));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('does not replay a time-limited hardware order in a review without a refresh handler', () => {
+    mockIsHwWallet.mockReturnValueOnce(true);
+    const initial = makeState();
+    initial.preSwapData.supportPreBuild = false;
+    if (initial.quoteResult) initial.quoteResult.expiredTime = 10;
+    initial.steps = [
+      {
+        type: ESwapStepType.SEND_TX,
+        status: ESwapStepStatus.FAILED,
+        canRetry: true,
+      },
+    ];
+    const onConfirm = jest.fn();
+    const onDone = jest.fn();
+    render(
+      <StateProvider initialState={initial}>
+        <PreSwapDialogContent
+          onConfirm={onConfirm}
+          onDone={onDone}
+          preSwapBeforeStepActions={jest.fn()}
+          preSwapStepsStart={jest.fn()}
+        />
+      </StateProvider>,
+    );
+    fireEvent.click(screen.getByText('result-action'));
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires a fresh quote when the original deadline passes during hardware signing', async () => {
+    jest.useFakeTimers();
+    mockIsHwWallet.mockReturnValue(true);
+    try {
+      const initial = makeState();
+      initial.preSwapData.supportPreBuild = false;
+      if (initial.quoteResult) initial.quoteResult.expiredTime = 10;
+      const onConfirm = jest.fn();
+      const refresh = jest.fn(async () => {});
+      render(
+        <StateProvider initialState={initial}>
+          <PreSwapDialogContent
+            onConfirm={onConfirm}
+            refreshReviewQuote={refresh}
+            onDone={jest.fn()}
+            preSwapBeforeStepActions={jest.fn()}
+            preSwapStepsStart={jest.fn()}
+          />
+        </StateProvider>,
+      );
+      fireEvent.click(screen.getByTestId('swap-btn'));
+      act(() => {
+        jest.advanceTimersByTime(12_644);
+        mockSetReviewState((prev) => ({
+          ...prev,
+          steps: [
+            {
+              type: ESwapStepType.SEND_TX,
+              status: ESwapStepStatus.FAILED,
+              canRetry: true,
+            },
+          ],
+        }));
+      });
+      expect(screen.queryByText('result-action')).toBeNull();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('swap-btn'));
+      });
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+    } finally {
+      mockIsHwWallet.mockReturnValue(false);
+      jest.useRealTimers();
+    }
+  });
+
   it('shows the failed approval and retries it without closing the review', () => {
     const initial = makeState();
     initial.preSwapData.supportPreBuild = false;
@@ -376,6 +485,94 @@ describe('PreSwapDialogContent approval failure result', () => {
 });
 
 describe('PreSwapDialogContent analytics integration', () => {
+  it.each([
+    { delay: 1000, expired: false, repeat: false },
+    { delay: 2500, expired: true, repeat: false },
+    { delay: 2500, expired: true, repeat: true },
+    { delay: 2500, expired: true, repeat: false, reverted: true },
+  ])(
+    'checks the original deadline after a partial batch approval settles %#',
+    async ({ delay, expired, repeat, reverted }) => {
+      jest.useFakeTimers();
+      try {
+        const initial = makeState();
+        initial.preSwapData.supportPreBuild = false;
+        initial.steps[0].type = ESwapStepType.BATCH_APPROVE_SWAP;
+        if (initial.quoteResult) initial.quoteResult.expiredTime = 10;
+        const onConfirm = jest.fn();
+        const refresh = jest.fn(async () => {});
+        const start = jest.fn();
+        render(
+          <StateProvider initialState={initial}>
+            <PreSwapDialogContent
+              onConfirm={onConfirm}
+              refreshReviewQuote={refresh}
+              onDone={jest.fn()}
+              preSwapBeforeStepActions={jest.fn()}
+              preSwapStepsStart={start}
+            />
+          </StateProvider>,
+        );
+
+        act(() => {
+          jest.advanceTimersByTime(8000);
+        });
+        fireEvent.click(screen.getByTestId('swap-btn'));
+        expect(onConfirm).toHaveBeenCalledTimes(1);
+        // Another tap can arrive while the parent awaits its region check.
+        if (repeat) fireEvent.click(screen.getByTestId('swap-btn'));
+        onConfirm.mockClear();
+        // The approval was submitted, but the swap stopped before broadcast.
+        act(() => {
+          mockSetReviewState((prev) => ({
+            ...prev,
+            preSwapData: {
+              ...prev.preSwapData,
+              reviewRequiresConfirmation: !reverted,
+            },
+            steps: [
+              {
+                type: ESwapStepType.APPROVE_TX,
+                status: ESwapStepStatus.PENDING,
+                txHash: 'approval-tx',
+              },
+              { type: ESwapStepType.SEND_TX, status: ESwapStepStatus.READY },
+            ],
+          }));
+        });
+        act(() => {
+          jest.advanceTimersByTime(delay);
+        });
+        expect(screen.queryByTestId('swap-btn')).toBeNull();
+        act(() => {
+          mockSetReviewState((prev) => ({
+            ...prev,
+            steps: [
+              {
+                ...prev.steps[0],
+                status: reverted
+                  ? ESwapStepStatus.FAILED
+                  : ESwapStepStatus.SUCCESS,
+                canRetry: Boolean(reverted),
+                approvalConfirmedFailed: Boolean(reverted),
+              },
+              prev.steps[1],
+            ],
+          }));
+        });
+        expect(start).not.toHaveBeenCalled();
+        expect(onConfirm).not.toHaveBeenCalled();
+        await act(async () => {
+          fireEvent.click(screen.getByTestId('swap-btn'));
+        });
+        expect(refresh).toHaveBeenCalledTimes(expired ? 1 : 0);
+        expect(onConfirm).toHaveBeenCalledTimes(expired ? 0 : 1);
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
   it('ignores another Confirm until the network fee warning finishes closing', () => {
     const initial = makeState();
     initial.preSwapData.supportPreBuild = false;

@@ -22,6 +22,7 @@ import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 import {
   EProtocolOfExchange,
   ESwapCrossChainStatus,
+  ESwapExtraStatus,
   ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
 
@@ -231,7 +232,7 @@ describe('Live Activity subscription lifecycle', () => {
     },
   );
 
-  it('avoids periodic bridge reads and local status writes for a subscribed activity', async () => {
+  it('avoids periodic bridge reads and writes for a pending order with a subscription', async () => {
     const service = new ServiceLiveActivity({ backgroundApi: {} });
     const history = createHistory();
     await service.onSwapBroadcast(history);
@@ -239,13 +240,176 @@ describe('Live Activity subscription lifecycle', () => {
     jest.mocked(liveActivity.getStatus).mockClear();
     await service.onSwapStatus({
       history,
-      status: { state: ESwapTxHistoryStatus.SUCCESS },
+      status: { state: ESwapTxHistoryStatus.PENDING },
     });
     await jest.advanceTimersByTimeAsync(59_999);
     expect(liveActivity.update).not.toHaveBeenCalled();
     expect(liveActivity.getStatus).not.toHaveBeenCalled();
     await jest.advanceTimersByTimeAsync(1);
     expect(liveActivity.getStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['registered', 'pending'] as const)(
+    'finishes a matching %s card when Swap reports success without a push',
+    async (registration) => {
+      const service = new ServiceLiveActivity({ backgroundApi: {} });
+      const history = createHistory('to-btc');
+      const start = jest.mocked(liveActivity.start).getMockImplementation();
+      if (!start) throw new OneKeyLocalError('Missing mock');
+      jest.mocked(liveActivity.start).mockImplementation(async (request) => {
+        const native = await start(request);
+        native.activities[0].pushRegistration = registration;
+        native.activities[0].supportsSwapTerminal = true;
+        return native;
+      });
+      await service.onSwapBroadcast(history);
+      const success = { state: ESwapTxHistoryStatus.SUCCESS };
+      await service.onSwapStatus({
+        history: { ...history, txInfo: { ...history.txInfo, txId: 'other' } },
+        status: success,
+      });
+      expect(liveActivity.update).not.toHaveBeenCalled();
+      await service.onSwapStatus({ history, status: success });
+      expect(liveActivity.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          content: expect.objectContaining({ status: 'done' }),
+          terminalFallback: {
+            activityId: 'synthetic-activity',
+            reason: 'swapTerminal',
+          },
+        }),
+      );
+    },
+  );
+
+  it.each([
+    ESwapTxHistoryStatus.PENDING,
+    ESwapTxHistoryStatus.PARTIALLY_FILLED,
+  ])(
+    'keeps a %s order subscribed when only the destination leg succeeded',
+    async (state) => {
+      const history = createHistory('to-btc');
+      const service = new ServiceLiveActivity({
+        backgroundApi: {
+          simpleDb: {
+            swapHistory: { getSwapHistoryList: async () => [history] },
+          },
+        },
+      });
+      await service.onSwapBroadcast(history);
+      status.activities[0].supportsSwapTerminal = true;
+      const crossChainStatus = ESwapCrossChainStatus.TO_SUCCESS;
+      await service.onSwapStatus({
+        history,
+        status: { state, crossChainStatus },
+      });
+      history.status = state;
+      history.crossChainStatus = crossChainStatus;
+      await service.resumeRemoteSubscriptions();
+      expect(liveActivity.update).not.toHaveBeenCalled();
+      expect(serverTransport.unsubscribe).not.toHaveBeenCalled();
+    },
+  );
+
+  it('never ends a card on destination success alone when push registration fails', async () => {
+    const history = createHistory('to-btc');
+    const snapshot = buildSwapLiveActivitySnapshot(history);
+    if (!snapshot) throw new OneKeyLocalError('Missing snapshot');
+    status.activities = [
+      {
+        ...snapshot,
+        activityId: 'one',
+        activityState: 'active',
+        pushRegistration: 'failed',
+      },
+    ];
+    history.crossChainStatus = ESwapCrossChainStatus.TO_SUCCESS;
+    const service = new ServiceLiveActivity({
+      backgroundApi: {
+        simpleDb: {
+          swapHistory: { getSwapHistoryList: async () => [history] },
+        },
+      },
+    });
+    await service.resumeRemoteSubscriptions();
+    await service.onSwapStatus({
+      history,
+      status: {
+        state: ESwapTxHistoryStatus.PARTIALLY_FILLED,
+        crossChainStatus: ESwapCrossChainStatus.TO_SUCCESS,
+      },
+    });
+    expect(liveActivity.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      state: ESwapTxHistoryStatus.FAILED,
+      crossChainStatus: ESwapCrossChainStatus.REFUNDED,
+    },
+    {
+      state: ESwapTxHistoryStatus.SUCCESS,
+      extraStatus: ESwapExtraStatus.REFUNDED,
+    },
+  ])(
+    'ends a subscribed card when a $state response confirms a refund',
+    async (response) => {
+      const service = new ServiceLiveActivity({ backgroundApi: {} });
+      const history = createHistory('to-btc');
+      await service.onSwapBroadcast(history);
+      const card = status.activities[0];
+      card.supportsSwapTerminal = true;
+      await service.onSwapStatus({ history, status: response });
+      expect(card.content.status).toBe('refunded');
+      expect(liveActivity.update).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('recovers a confirmed refund from history but does not infer it from an incomplete response', async () => {
+    const history = createHistory('to-btc');
+    const service = new ServiceLiveActivity({
+      backgroundApi: {
+        simpleDb: {
+          swapHistory: { getSwapHistoryList: async () => [history] },
+        },
+      },
+    });
+    await service.onSwapBroadcast(history);
+    const card = status.activities[0];
+    card.supportsSwapTerminal = true;
+    history.status = ESwapTxHistoryStatus.FAILED;
+    history.crossChainStatus = ESwapCrossChainStatus.REFUNDING;
+    await service.resumeRemoteSubscriptions();
+    history.crossChainStatus = ESwapCrossChainStatus.REFUNDED;
+    await service.onSwapStatus({
+      history,
+      status: { state: ESwapTxHistoryStatus.FAILED },
+    });
+    expect(liveActivity.update).not.toHaveBeenCalled();
+    await service.resumeRemoteSubscriptions();
+    expect(card.content.status).toBe('refunded');
+    expect(liveActivity.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers a settled order on resume without overwriting a remote refund', async () => {
+    const history = createHistory('to-btc');
+    const service = new ServiceLiveActivity({
+      backgroundApi: {
+        simpleDb: {
+          swapHistory: { getSwapHistoryList: async () => [history] },
+        },
+      },
+    });
+    await service.onSwapBroadcast(history);
+    const card = status.activities[0];
+    card.supportsSwapTerminal = true;
+    history.status = ESwapTxHistoryStatus.SUCCESS;
+    card.content.status = 'refunding';
+    await service.resumeRemoteSubscriptions();
+    expect(liveActivity.update).not.toHaveBeenCalled();
+    card.content.status = 'receiving';
+    await service.resumeRemoteSubscriptions();
+    expect(card.content.status).toBe('done');
   });
 
   it('subscribes before lock when JPush acknowledges at 31 seconds', async () => {

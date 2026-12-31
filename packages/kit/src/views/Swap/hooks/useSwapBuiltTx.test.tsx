@@ -226,7 +226,7 @@ jest.mock('@onekeyhq/components', () => ({
   ),
   useIsOverlayPage: () => true,
   rootNavigationRef: { current: null },
-  Toast: { error: jest.fn() },
+  Toast: { error: jest.fn(), message: jest.fn() },
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   ...jest.requireActual<
@@ -476,6 +476,33 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
     mockGenerateSwapHistory.mockClear();
     mockNavigateTxConfirm.mockReset();
   });
+
+  it.each([true, false])(
+    'handles a hardware timeout according to the send stage (before broadcast: %s)',
+    async (beforeBroadcast) => {
+      mockFromAccountId = 'hw-repro--0';
+      const { result, store } = renderExecutionReview();
+      const error = Object.assign(new OneKeyLocalError('Device timed out'), {
+        code: 809,
+        $isHardwareError: true,
+      });
+      mockSignAndSendTransaction.mockRejectedValueOnce(
+        beforeBroadcast ? createSwapReviewSigningFailure(error) : error,
+      );
+      await act(async () => {
+        await result.current.preSwapStepsStart();
+      });
+      const step = store.get(swapStepsAtom()).steps[0];
+      expect(step.status).toBe(ESwapStepStatus.FAILED);
+      expect(Boolean(step.submitResultUnknown)).toBe(!beforeBroadcast);
+      expect(mockNavigateTxConfirm).not.toHaveBeenCalled();
+      expect(mockGenerateSwapHistory).not.toHaveBeenCalled();
+      if (beforeBroadcast) {
+        expect(step.errorMessage).toBe(error.message);
+        expect(step.canRetry).toBe(true);
+      }
+    },
+  );
 
   describe('TWAP review input', () => {
     const recipient = {
@@ -2587,6 +2614,94 @@ describe('useSwapBuildTx review rebuild', () => {
       });
     });
 
+    it('preserves a confirmed approval when fee estimation falls back to separate steps', async () => {
+      mockGasAccountEnabled = false;
+      mockBatchEstimateFee.mockRejectedValueOnce(
+        new Error('batch estimate failed'),
+      );
+      const { result, store } = renderExecutionReview({
+        reviewQuote: approvalQuote,
+        steps: [
+          {
+            type: ESwapStepType.APPROVE_TX,
+            status: ESwapStepStatus.SUCCESS,
+            txHash: 'approval-tx',
+          },
+          { type: ESwapStepType.SEND_TX, status: ESwapStepStatus.READY },
+        ],
+        preSwapData: {
+          fromToken: token,
+          supportNetworkFeeLevel: true,
+          reviewRequiresConfirmation: true,
+        },
+      });
+      const submitted = store.get(swapStepsAtom()).steps;
+      await act(async () => {
+        await result.current.preSwapBeforeStepActions(
+          approvalQuote,
+          token,
+          toToken,
+        );
+      });
+      const state = store.get(swapStepsAtom());
+      expect(state.preSwapData.shouldFallback).toBe(true);
+      expect(state.steps).toEqual(submitted);
+      expect(mockSignAndSendTransaction).not.toHaveBeenCalled();
+    });
+
+    it('does not carry a previous fee confirmation into a refreshed approval batch', async () => {
+      const { result, store } = renderExecutionReview({
+        reviewQuote: approvalQuote,
+        steps: [
+          {
+            type: ESwapStepType.APPROVE_TX,
+            status: ESwapStepStatus.SUCCESS,
+            isResetApprove: true,
+            txHash: 'reset-tx',
+          },
+          { type: ESwapStepType.APPROVE_TX, status: ESwapStepStatus.READY },
+          { type: ESwapStepType.SEND_TX, status: ESwapStepStatus.READY },
+        ],
+        preSwapData: { fromToken: token, reviewRequiresConfirmation: true },
+      });
+      await act(async () => {
+        await result.current.rebuildSwapWithSlippage({
+          slippagePercentage: 1,
+          preserveSlippageMode: true,
+          freshQuote: { ...approvalQuote, quoteId: 'fresh' },
+          buildFreshReviewState: (quoteResult) =>
+            buildSwapReviewState({
+              accountId: 'hd-repro--0',
+              networkId: token.networkId,
+              batchApproveAndSwapEnabled: true,
+              fromToken: token,
+              toToken,
+              fromTokenAmount: quoteResult.fromAmount,
+              toTokenAmount: quoteResult.toAmount,
+              quoteResult,
+              swapType: ESwapTabSwitchType.SWAP,
+              supportPreBuild: true,
+              slippage: 1,
+              texts: {
+                wrap: 'Wrap',
+                approveAndSwap: 'Approve and swap',
+                approveAndSign: 'Approve and sign',
+                revokeApprove: 'Revoke approval',
+                approveToken: 'Approve',
+                approveTokenWithTarget: 'Approve token',
+                signAndSubmit: 'Sign and submit',
+                sign: 'Sign',
+                confirmSwap: 'Confirm swap',
+                swap: 'Swap',
+              },
+            }),
+        });
+      });
+      const refreshed = store.get(swapStepsAtom());
+      expect(refreshed.steps[0].type).toBe(ESwapStepType.BATCH_APPROVE_SWAP);
+      expect(refreshed.preSwapData.reviewRequiresConfirmation).toBeFalsy();
+    });
+
     async function reviewApprovalSwap({
       customFee = false,
       separate = false,
@@ -2768,6 +2883,47 @@ describe('useSwapBuildTx review rebuild', () => {
         expect(state().preSwapData.netWorkFee?.gasFeeFiatValue).toBe(total);
         await confirm();
         expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it.each([
+      ['0.801', '0.7', true],
+      ['0.808', '0.8', true],
+      ['0.808000001', '0.7', false],
+      ['0.801', '0.8001', false],
+      ['0.801', '0', false],
+    ] as const)(
+      'checks the reviewed rate against the new suggestion %s and low tier %s',
+      async (suggested, low, reuse) => {
+        const fees = (gasPrice: string, floor = '0.7') => ({
+          common: gasCommon,
+          txFees: ['50000', '230000'].map((gasLimit) => ({
+            payer: 'user',
+            gas: [
+              { gasLimit, gasPrice: floor },
+              { gasLimit, gasPrice },
+            ],
+          })),
+        });
+        mockBatchEstimateFee
+          .mockResolvedValueOnce(fees('0.8'))
+          .mockResolvedValue(fees(suggested, low));
+        const { confirm, state } = await reviewApprovalSwap();
+        await confirm();
+        if (!reuse) {
+          expect(mockSignAndSendTransaction).not.toHaveBeenCalled();
+          expect(state().preSwapData.reviewRequiresConfirmation).toBe(true);
+          return;
+        }
+        expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(2);
+        for (const [index, fee] of fees('0.8').txFees.entries()) {
+          expect(mockUpdateUnsignedTx).toHaveBeenNthCalledWith(
+            index + 1,
+            expect.objectContaining({
+              feeInfo: expect.objectContaining({ gas: fee.gas[1] }),
+            }),
+          );
+        }
       },
     );
 

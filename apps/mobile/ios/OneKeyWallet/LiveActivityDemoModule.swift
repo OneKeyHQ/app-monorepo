@@ -191,9 +191,18 @@ private final class SwapLiveActivityManager {
         guard let fallback = request.terminalFallback, fallback.activityId == activity.id,
               order.depositTxId == request.order.depositTxId, order.networkId == request.order.networkId,
               order.expiresAt > Date(), !OneKeyIsTravelModeMaskingData(),
-              !previous.isTerminal, previous.remoteProgress == nil,
+              !previous.isTerminal,
               fallback.reason != .jpushFailed || self.pushRegistration(activity) == "failed"
         else { return }
+        if fallback.reason == .swapTerminal {
+          // Recheck after waiting for other writes. APNs may have advanced
+          // to a refund or ended the activity since JS read the snapshot.
+          guard !order.isMock, let id = order.serviceOrderId, !id.isEmpty,
+                id == request.order.serviceOrderId, order.provider == request.order.provider,
+                next.status.isTerminal, previous.status.canAdvance(to: next.status) else { return }
+        } else if previous.remoteProgress != nil {
+          return
+        }
         if next.isTerminal {
           self.stopPushBinding(activity.id)
           await activity.end(
@@ -496,6 +505,7 @@ private final class SwapLiveActivityManager {
         "order": order,
         "content": state,
         "pushRegistration": pushRegistration(activity),
+        "supportsSwapTerminal": true,
         "needsIconUrls": needsIconUrls(activity),
       ]
     }
