@@ -12,6 +12,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 
 import {
@@ -330,8 +331,9 @@ export function useHistoryFilteredList(
       ListFooterComponent = <HistoryFilterLoading compact />;
     }
 
-    // A new key remounts the list. The search narrows it on every keystroke,
-    // so it stays out.
+    // On iOS 26+ the pager attaches the shared header to the scroll host.
+    // Replacing it mid-scroll can leave the header blank (OK-70873). Keep
+    // the owner key there. Other platforms still reset on non-search filters.
     const sig = [
       conditions.category,
       conditions.tokenKey ?? '',
@@ -340,7 +342,9 @@ export function useHistoryFilteredList(
     ].join(',');
     return {
       data: filtered,
-      identityKey: `${identityKey}|filter:${sig}`,
+      identityKey: platformEnv.isNativeIOS26Plus
+        ? identityKey
+        : `${identityKey}|filter:${sig}`,
       ListEmptyComponent,
       ListFooterComponent,
       paginationPaused: active,
