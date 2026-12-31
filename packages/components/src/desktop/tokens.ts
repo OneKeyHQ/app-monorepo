@@ -140,6 +140,7 @@ export const LAYER = {
 //   disc      behind a dialog's ×
 //   off       a dialog's button that can't be pressed yet; off-text what is on it
 //   raised    what stands up from where it sits; on a dark page a shadow is lost, so it is lighter there instead
+//   behind    what stands a step behind what is chosen from; inner-line, what only parts two sides of one thing
 //   solid-text  the app's text color lets what is under it through; as a background (shadcn's tooltip) it has to be solid
 // Selected and pressed are the app's 6%. Hover is halfway between --neutral2 and that (4.2%): --neutral2 alone (2.4%)
 // is hard to see on the glass.
@@ -179,6 +180,11 @@ export const FILL: Record<string, IThemed> = {
     light: 'linear-gradient(var(--neutral3), var(--neutral3)), var(--bg)',
     dark: 'var(--neutral7)',
   },
+  behind: {
+    light: 'color-mix(in srgb, var(--neutral2), var(--neutral3))',
+    dark: 'color-mix(in srgb, var(--bgApp) 60%, transparent)',
+  },
+  'inner-line': 'var(--neutral3)',
   'solid-text': { light: '#202020', dark: '#eee' },
 };
 // The layer over the sidebar's glass in dark: r, g, b.
