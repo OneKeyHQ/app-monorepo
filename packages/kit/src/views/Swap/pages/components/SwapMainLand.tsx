@@ -170,7 +170,7 @@ import {
 import { useMarketPresetSettings } from '../../../Market/MarketDetailV2/components/SwapPanel/hooks/useMarketPresetSettings';
 import { ESwapDirection } from '../../../Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
 import { resolveMarketStockId } from '../../../Market/MarketDetailV2/utils/resolveIsStockToken';
-import TransactionLossNetworkFeeExceedDialog from '../../components/TransactionLossNetworkFeeExceedDialog';
+import { showNetworkFeeExceedDialog } from '../../components/TransactionLossNetworkFeeExceedDialog';
 import { registerMarketSwapApprovalFlow } from '../../hooks/swapNavigationUtils';
 import { useMarketPresetSwapOverridesEffect } from '../../hooks/useMarketPresetSwapOverridesEffect';
 import {
@@ -400,7 +400,12 @@ const SwapMainLoad = ({
   // Retained Market routes must invalidate delayed review and close callbacks.
   const reviewGenerationRef = useRef(0);
   const activeReviewRef = useRef<
-    { isPrivate: boolean; isCheckingPrivacy: boolean } | undefined
+    | {
+        isPrivate: boolean;
+        isCheckingPrivacy: boolean;
+        isConfirmingNetworkFee: boolean;
+      }
+    | undefined
   >(undefined);
   const reviewQuoteAbortRef = useRef<AbortController | undefined>(undefined);
   const xmrPaymentCheckRef = useRef<
@@ -1669,20 +1674,20 @@ const SwapMainLoad = ({
     [dialogClose, intl, startCheckedReview],
   );
 
-  const onActionHandlerBefore = useCallback(
+  const handleConfirm = useCallback(
     (
       isQuoteValid?: ISwapReviewQuoteValidity,
       onCancelConfirmation?: () => void,
     ) => {
-      if (isQuoteValid && !isQuoteValid()) {
+      const review = activeReviewRef.current;
+      if (!review || review.isCheckingPrivacy || isQuoteValid?.() === false) {
         return;
       }
       const reviewQuote = quoteResultRef.current;
       if (reviewQuote?.networkCostExceedInfo && !reviewQuote.allowanceResult) {
-        let percentage = reviewQuote.networkCostExceedInfo?.exceedPercent;
-        const netCost = new BigNumber(
-          reviewQuote.networkCostExceedInfo?.cost ?? '0',
-        );
+        const { cost, exceedPercent } = reviewQuote.networkCostExceedInfo;
+        let percentage = exceedPercent;
+        const netCost = new BigNumber(cost ?? '0');
         if (
           reviewQuote.protocol === EProtocolOfExchange.LIMIT &&
           netCost.gt(0)
@@ -1702,59 +1707,29 @@ const SwapMainLoad = ({
             percentage;
         }
         const reviewGeneration = reviewGenerationRef.current;
-        let confirmed = false;
-        Dialog.confirm({
-          title: intl.formatMessage({
-            id: ETranslations.swap_network_cost_dialog_title,
-          }),
-          description: intl.formatMessage(
-            {
-              id: ETranslations.swap_network_cost_dialog_description,
-            },
-            {
-              number: ` ${percentage}%`,
-            },
-          ),
-          renderContent: (
-            <TransactionLossNetworkFeeExceedDialog
-              protocol={reviewQuote.protocol ?? EProtocolOfExchange.SWAP}
-              networkCostExceedInfo={{
-                ...reviewQuote.networkCostExceedInfo,
-                exceedPercent: percentage,
-              }}
-            />
-          ),
-          onConfirmText: intl.formatMessage({
-            id: ETranslations.global_continue,
-          }),
-          onConfirm: () => {
-            if (
-              reviewGeneration === reviewGenerationRef.current &&
-              quoteResultRef.current === reviewQuote
-            ) {
-              confirmed = true;
-              onActionHandler(isQuoteValid, onCancelConfirmation);
-            }
-          },
-          onClose: () => {
-            if (!confirmed) onCancelConfirmation?.();
-          },
+        const input = reviewInputRef.current.identity;
+        const data = preSwapDataRef.current;
+        const steps = swapStepsRef.current;
+        showNetworkFeeExceedDialog({
+          intl,
+          review,
+          protocol: reviewQuote.protocol ?? EProtocolOfExchange.SWAP,
+          percentage,
+          isReviewCurrent: () =>
+            activeReviewRef.current === review &&
+            reviewGeneration === reviewGenerationRef.current &&
+            quoteResultRef.current === reviewQuote &&
+            preSwapDataRef.current === data &&
+            isEqual(reviewInputRef.current.identity, input) &&
+            isEqual(swapStepsRef.current, steps),
+          onConfirm: () => onActionHandler(isQuoteValid, onCancelConfirmation),
+          onCancel: onCancelConfirmation,
         });
       } else {
         onActionHandler(isQuoteValid, onCancelConfirmation);
       }
     },
     [intl, onActionHandler],
-  );
-
-  const handleConfirm = useCallback(
-    async (
-      isQuoteValid?: ISwapReviewQuoteValidity,
-      onCancelConfirmation?: () => void,
-    ) => {
-      onActionHandlerBefore(isQuoteValid, onCancelConfirmation);
-    },
-    [onActionHandlerBefore],
   );
 
   const handleSelectAccountClick = useCallback(() => {
@@ -1914,7 +1889,11 @@ const SwapMainLoad = ({
       reviewSlippageEditedRef.current = false;
       beginSwapReview();
       const reviewGeneration = reviewGenerationRef.current;
-      const review = { isPrivate, isCheckingPrivacy: false };
+      const review = {
+        isPrivate,
+        isCheckingPrivacy: false,
+        isConfirmingNetworkFee: false,
+      };
       activeReviewRef.current = review;
       const acceptsApproval = createSwapReviewApprovalGuard();
       const refreshReviewQuote = async () => {
@@ -2182,9 +2161,12 @@ const SwapMainLoad = ({
                   onDone={() => {
                     if (activeReviewRef.current === review) dialogClose();
                   }}
+                  isNetworkFeeConfirmationPending={() =>
+                    review.isConfirmingNetworkFee
+                  }
                   onConfirm={(isQuoteValid, onCancelConfirmation) => {
                     if (activeReviewRef.current !== review) return;
-                    void handleConfirm(isQuoteValid, onCancelConfirmation);
+                    handleConfirm(isQuoteValid, onCancelConfirmation);
                   }}
                 />
               </SwapProviderMirror>

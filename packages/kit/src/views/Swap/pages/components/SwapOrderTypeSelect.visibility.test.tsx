@@ -33,6 +33,7 @@ jest.mock('@onekeyhq/components', () => {
     SizableText: Container,
     XStack: Container,
     YStack: Container,
+    useBackHandler: () => undefined,
     useMedia: () => ({ gtLg: false }),
     useScrollContentTabBarOffset: () => 0,
   };

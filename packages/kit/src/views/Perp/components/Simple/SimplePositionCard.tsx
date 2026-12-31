@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
@@ -7,6 +9,7 @@ import {
   SizableText,
   XStack,
   YStack,
+  getTokenValue,
   useInPageDialog,
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
@@ -264,6 +267,9 @@ export function SimplePositionSummary({
 }) {
   const intl = useIntl();
   const [{ hideValue }] = useSettingsValuePersistAtom();
+  // Keep the last layout while the liquidation badge is absent on resume.
+  const detailsHeight = useRef<number | undefined>(undefined);
+  const resumeHeight = accountAddress ? undefined : detailsHeight.current;
   const displayValue = (value: string) => (hideValue ? '****' : value);
   const { position } = item;
   const pnl = new BigNumber(position.unrealizedPnl);
@@ -327,6 +333,16 @@ export function SimplePositionSummary({
               flexWrap="wrap"
               flex={1}
               minWidth={0}
+              minHeight={resumeHeight}
+              alignContent={
+                resumeHeight &&
+                Math.round(resumeHeight) <= getTokenValue('$5', 'size')
+                  ? 'center'
+                  : undefined
+              }
+              onLayout={({ nativeEvent }) => {
+                detailsHeight.current = nativeEvent.layout.height;
+              }}
             >
               <SimpleSideLabel positionSize={position.szi} />
               <SizableText size="$bodySm" color="$textDisabled">

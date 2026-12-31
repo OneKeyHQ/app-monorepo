@@ -385,7 +385,7 @@ function DepositWithdrawContent({
   const {
     amount,
     setAmount,
-    setMaxDepositAmount,
+    setDepositShortcutAmount,
     source: amountSource,
     tokenAmount,
     tokenAmountBN,
@@ -1389,7 +1389,7 @@ function DepositWithdrawContent({
           token.symbol,
           token.decimals,
         );
-        setMaxDepositAmount(maxAmount, token);
+        setDepositShortcutAmount(maxAmount, token);
         return;
       }
       if (!isWithdrawDestinationReady) return;
@@ -1398,7 +1398,7 @@ function DepositWithdrawContent({
     [
       checkNativeTokenGasToast,
       selectedAction,
-      setMaxDepositAmount,
+      setDepositShortcutAmount,
       maximumWithdrawAmountBN,
       isWithdrawDestinationReady,
       setAmount,
@@ -2766,15 +2766,7 @@ function DepositWithdrawContent({
         .times(percent)
         .div(100)
         .decimalPlaces(token.decimals ?? 6, BigNumber.ROUND_DOWN);
-      const priceBN = token.price ? new BigNumber(token.price) : tokenPriceBN;
-      setAmount(
-        depositInputUnit === 'usd' && priceBN.gt(0)
-          ? tokenShare
-              .times(priceBN)
-              .decimalPlaces(2, BigNumber.ROUND_DOWN)
-              .toFixed()
-          : tokenShare.toFixed(),
-      );
+      setDepositShortcutAmount(tokenShare, token, 'partial');
       return;
     }
     if (!isWithdrawDestinationReady) return;
@@ -3208,6 +3200,11 @@ function DepositWithdrawContent({
                 key={depositAmountInputKey}
                 ref={amountInputRef}
                 {...amountKeypad.inputProps}
+                {...(shouldUseNativeAmountKeypad && {
+                  autoSize: true,
+                  maxFontSize: 48,
+                  inputAnimation: 'instant',
+                })}
                 value={amount}
                 onChange={handleAmountChange}
                 minHeight={amountInputMinHeight}
