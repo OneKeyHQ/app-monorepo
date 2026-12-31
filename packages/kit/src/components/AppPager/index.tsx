@@ -112,6 +112,7 @@ export function AppPager({
   disableScroll,
   disableVerticalScroll,
   externalScrollHost,
+  webHeaderHeight,
   animationEnabled = platformEnv.isNative,
   isRouteFocused = true,
   webPerPageHeaderOffset,
@@ -158,6 +159,7 @@ export function AppPager({
         externalScrollHost={externalScrollHost}
         pageRetentionDistance={pages.length}
         header={renderHeader?.()}
+        headerHeight={webHeaderHeight}
         nativeTabBar={nativeTabBar}
         onNativeTabPress={onNativeTabPress}
         onNativeToolbarPress={onNativeToolbarPress}
