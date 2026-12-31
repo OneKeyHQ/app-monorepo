@@ -697,6 +697,8 @@ const StakeSectionContent = ({
     payWith?.initialAmountPaySymbol?.toUpperCase(),
   );
   const isPayAuthoritativeRef = useRef(true);
+  const startAmountRef = useRef(initialAmount);
+  startAmountRef.current = startAmount;
   const [payCurrencyResetEpoch, setPayCurrencyResetEpoch] = useState(0);
   const handleAmountChange = useCallback(
     (value: string) => {
@@ -706,13 +708,20 @@ const StakeSectionContent = ({
       ) {
         return;
       }
+      const previousAmount =
+        typedAmountRef.current ?? startAmountRef.current ?? '';
+      const isMountEcho = value !== '' && value === previousAmount;
       typedAmountRef.current = value;
       if (value === '') {
         setStartAmount(undefined);
         typedAmountPaySymbolRef.current = undefined;
       } else {
         setStartAmount((prev) => (prev === undefined ? prev : value));
-        if (!isPayAuthoritativeRef.current && typedAmountPaySymbolRef.current) {
+        if (
+          isMountEcho &&
+          !isPayAuthoritativeRef.current &&
+          typedAmountPaySymbolRef.current
+        ) {
           // Keep restored draft currency across mount echoes until fresh
           // wallet balances confirm the actual payment token.
         } else {
@@ -3733,7 +3742,9 @@ const StakeSectionContent = ({
         // USD.AI swaps must go through the verified USDC form above.
         supportsSwapFunding={!protocolExecutesStake && !isUSDai}
         isDisabled={
-          isDisabled || (isExternalForm && !formOwnerCapability?.isCurrent())
+          isDisabled ||
+          isPendingDraftCurrencyConfirm ||
+          (isExternalForm && !formOwnerCapability?.isCurrent())
         }
         isPaymentSelectionBlocked={
           isPaymentSelectionBlocked || isPendingDraftCurrencyConfirm
@@ -3832,7 +3843,11 @@ const StakeSectionContent = ({
       tokenImageUri={tokenInfo?.token.logoURI || fallbackTokenImageUri}
       tokenSymbol={tokenInfo?.token.symbol}
       price={tokenInfo?.price ? String(tokenInfo.price) : '0'}
-      onConfirm={catalogSupplyBlocked ? undefined : onBorrowConfirm}
+      onConfirm={
+        catalogSupplyBlocked || isPendingDraftCurrencyConfirm
+          ? undefined
+          : onBorrowConfirm
+      }
       approveType={
         borrowApiCtx.borrowApiParams.action === 'supply'
           ? EApproveType.Legacy
@@ -3847,6 +3862,8 @@ const StakeSectionContent = ({
       tokenInfo={tokenInfo}
       isDisabled={
         isDisabled ||
+        isPendingDraftCurrencyConfirm ||
+        isPaymentSelectionBlocked ||
         catalogSupplyBlocked ||
         unsupportedAaveNativeReserve ||
         isRecoveryBlocked ||
@@ -3950,7 +3967,7 @@ const StakeSectionContent = ({
         isStakeAssetRefreshing={isStakeAssetRefreshing}
         providerLogo={protocolInfo?.providerDetail.logoURI}
         providerName={protocolInfo?.provider}
-        onConfirm={onConfirm}
+        onConfirm={isPendingDraftCurrencyConfirm ? undefined : onConfirm}
         approveType={effectiveApproveType}
         currentAllowance={initialAllowance}
         minTransactionFee={protocolInfo?.minTransactionFee}
@@ -3960,6 +3977,8 @@ const StakeSectionContent = ({
         protocolInfo={protocolInfo}
         isDisabled={
           isDisabled ||
+          isPendingDraftCurrencyConfirm ||
+          isPaymentSelectionBlocked ||
           !isStakeAssetReady ||
           isRecoveryBlocked ||
           (isExternalForm && !formOwnerCapability?.isCurrent())

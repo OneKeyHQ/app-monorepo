@@ -852,6 +852,71 @@ it('keeps isFreshLoaded true within 119.9s first-frame TTL and false after 120.1
     );
     expect(afterTtl.result.current.holdings.get('usdc')?.amount).toBe('10');
     afterTtl.unmount();
+
+    // R20-04: WarmDepositPage on Arbitrum republishing merged firstFrame after 120.1s must NOT mark >120s Ethereum group as fresh
+    mockGetAllNetworkAccounts.mockResolvedValue({
+      accountsInfo: [
+        {
+          accountId: mockActiveAccountId,
+          networkId: 'evm--1',
+          apiAddress: '0xaaa',
+        },
+        {
+          accountId: mockActiveAccountId,
+          networkId: 'evm--42161',
+          apiAddress: '0xaaa',
+        },
+      ],
+    });
+    jest.advanceTimersByTime(120_100);
+    const pendingEthRpc = Promise.withResolvers<ReturnType<typeof fresh>>();
+    mockFetchAccountTokens.mockImplementation((args: unknown) => {
+      const netId = (args as { networkId?: string })?.networkId;
+      return netId === 'evm--1'
+        ? pendingEthRpc.promise
+        : Promise.resolve(fresh('10'));
+    });
+    const arbWarm = renderHook(() =>
+      useEarnDesktopWalletHoldings({
+        isActive: true,
+        refreshNetworkIds: ['evm--42161'],
+      }),
+    );
+    await waitFor(() =>
+      expect(arbWarm.result.current.isFreshLoaded).toBe(true),
+    );
+    const ethView = renderHook(() =>
+      useEarnDesktopWalletHoldings({
+        isActive: true,
+        refreshNetworkIds: ['evm--1'],
+      }),
+    );
+    await waitFor(() => expect(ethView.result.current.isLoaded).toBe(true));
+    expect(ethView.result.current.isFreshLoaded).toBe(false);
+    await act(async () => {
+      pendingEthRpc.resolve(fresh('10'));
+      await pendingEthRpc.promise;
+    });
+    await waitFor(() =>
+      expect(ethView.result.current.isFreshLoaded).toBe(true),
+    );
+    arbWarm.unmount();
+    ethView.unmount();
+
+    // R20-05: Balance RPC failure must NOT mark isFreshLoaded=true
+    jest.advanceTimersByTime(120_100);
+    mockFetchAccountTokens.mockRejectedValueOnce(new Error('rpc failed'));
+    const failedRpcView = renderHook(() =>
+      useEarnDesktopWalletHoldings({
+        isActive: true,
+        refreshNetworkIds: ['evm--1'],
+      }),
+    );
+    await waitFor(() =>
+      expect(failedRpcView.result.current.isLoaded).toBe(true),
+    );
+    expect(failedRpcView.result.current.isFreshLoaded).toBe(false);
+    failedRpcView.unmount();
   } finally {
     jest.useRealTimers();
   }

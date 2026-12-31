@@ -1108,7 +1108,7 @@ type IWalletFresh = {
   sharedScope?: string;
   groups: Map<string, IWalletFreshGroup>;
   failedAttempts?: Map<string, number>;
-  settledKeys?: Set<string>;
+  failedFreshKeys?: Map<string, number>;
 };
 const INITIAL_WALLET_CACHE: IWalletCache = {
   accounts: [],
@@ -1124,6 +1124,11 @@ const WALLET_HOLDINGS_FLAG = 'earn-desktop-home-holdings';
 // A list this recent is kept when the page regains focus or another network
 // joins the Earn lists; a settled transaction fetches every list again
 const WALLET_LIST_MAX_AGE = timerUtils.getTimeDurationMs({ seconds: 30 });
+// Matches earnFirstFrameCache FRESH_MS (2 minutes) so republishing a merged
+// firstFrame for another network never treats an expired group as fresh.
+const WALLET_FRESH_AUTHORITATIVE_MAX_AGE = timerUtils.getTimeDurationMs({
+  minute: 2,
+});
 let walletFreshSequence = 0;
 const walletFreshReads = new Map<string, IWalletFreshRead>();
 // A network can finish while another view is still building its balance list.
@@ -1226,19 +1231,6 @@ function mergeWalletFreshFailures(
   b?.forEach((sequence, key) => {
     merged.set(key, Math.max(merged.get(key) ?? 0, sequence));
   });
-  return merged;
-}
-
-function mergeWalletSettledKeys(
-  a: Set<string> | undefined,
-  b: Iterable<string> | undefined,
-) {
-  const merged = new Set(a ?? []);
-  if (b) {
-    for (const key of b) {
-      merged.add(key);
-    }
-  }
   return merged;
 }
 
@@ -1581,6 +1573,7 @@ export function useEarnDesktopWalletHoldings({
         const groups = new Map<string, IWalletFreshGroup>();
         const stale: IWalletAccount[] = [];
         const failedAttempts = new Map<string, number>();
+        const failedFreshKeys = new Map<string, number>();
         const afterSequence = (key: string) =>
           Math.max(
             forceAfterSequence,
@@ -1671,6 +1664,7 @@ export function useEarnDesktopWalletHoldings({
                 if (isExternal && !(await verifyOwnerCurrent())) return;
                 groups.set(key, result);
               } catch {
+                failedFreshKeys.set(key, read.sequence);
                 if (isExternal) failedAttempts.set(key, read.sequence);
                 // A network that fails keeps its last list, else the cache's
                 const kept = previous.get(key);
@@ -1727,6 +1721,12 @@ export function useEarnDesktopWalletHoldings({
               : undefined,
             failedAttempts,
           );
+          const mergedFailedFreshKeys = mergeWalletFreshFailures(
+            latest?.sharedScope === sharedScope
+              ? latest.failedFreshKeys
+              : undefined,
+            failedFreshKeys,
+          );
           merged.forEach((item, key) => {
             const failure = failures.get(key);
             if (
@@ -1735,25 +1735,27 @@ export function useEarnDesktopWalletHoldings({
               item.sequence > failure
             )
               failures.delete(key);
+            const freshFailure = mergedFailedFreshKeys.get(key);
+            if (
+              !item.hasError &&
+              freshFailure !== undefined &&
+              item.sequence > freshFailure
+            ) {
+              mergedFailedFreshKeys.delete(key);
+            }
           });
-          const settledKeys = mergeWalletSettledKeys(
-            latest?.sharedScope === sharedScope
-              ? latest.settledKeys
-              : undefined,
-            wantedAccounts.map(walletGroupKey),
-          );
           const next: IWalletFresh = {
             scope,
             sharedScope,
             groups: isExternal ? merged : groups,
             failedAttempts: failures,
-            settledKeys,
+            failedFreshKeys: mergedFailedFreshKeys,
           };
           freshRef.current = next;
           keepFirstFrame<IWalletFresh>(freshKey, {
             ...next,
             groups: merged,
-            settledKeys,
+            failedFreshKeys: mergedFailedFreshKeys,
           });
           if (isExternal) notifyWalletShared();
           return next;
@@ -1932,13 +1934,18 @@ export function useEarnDesktopWalletHoldings({
     );
     if (!wantedAccounts.length) return true;
     if (visibleFresh.scope !== scope) return false;
+    const now = Date.now();
     return wantedAccounts.every((item) => {
       const key = walletGroupKey(item);
-      return (
-        visibleFresh.groups.has(key) ||
-        Boolean(visibleFresh.failedAttempts?.has(key)) ||
-        Boolean(visibleFresh.settledKeys?.has(key))
-      );
+      const groupEntry = visibleFresh.groups.get(key);
+      if (!groupEntry || groupEntry.hasError) return false;
+      const failedSeq =
+        visibleFresh.failedFreshKeys?.get(key) ??
+        visibleFresh.failedAttempts?.get(key);
+      if (failedSeq !== undefined && groupEntry.sequence <= failedSeq) {
+        return false;
+      }
+      return now - groupEntry.fetchedAt < WALLET_FRESH_AUTHORITATIVE_MAX_AGE;
     });
   }, [scope, visibleCache.accounts, visibleFresh, wantedNetworkSet]);
   const isFreshLoaded =

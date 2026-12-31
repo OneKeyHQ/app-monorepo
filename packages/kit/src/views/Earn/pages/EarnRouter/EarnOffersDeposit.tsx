@@ -1153,7 +1153,15 @@ function EarnOffersDepositContent({
   const defaultPaySymbolByNetworkAssetRef = useRef(
     new Map<string, { symbol: string; revision: number }>(),
   );
-  const paySymbolByKeyRef = useRef(new Map<string, string>());
+  const paySymbolByKeyRef = useRef(
+    new Map<string, string>(
+      startAmountPayKey &&
+        startAmountPayCurrency &&
+        !startAmountPayCurrency.startsWith('KEY:')
+        ? [[startAmountPayKey, startAmountPayCurrency.toUpperCase()]]
+        : [],
+    ),
+  );
   const offerTokenByRouteRef = useRef(
     new Map<string, { address: string; isNative: boolean; decimals: number }>(),
   );
@@ -2366,6 +2374,10 @@ function EarnOffersDepositContent({
         ? 'USDAI'
         : 'USDC';
     }
+    const activeChildResolver =
+      latestChildDefaultResolverRef.current && childDefaultPayResolver
+        ? childDefaultPayResolver
+        : latestChildDefaultResolverRef.current;
     if (effectivePayKey) {
       if (isStrategyUsdcKey(effectivePayKey)) {
         return 'USDC';
@@ -2376,7 +2388,13 @@ function EarnOffersDepositContent({
       if (
         payToken &&
         !payToken.isPicked &&
-        payToken.ownerOfferKey === selected.key &&
+        (!payToken.hasChildResolver ||
+          activeChildResolver?.isAuthoritative !== false) &&
+        (payToken.ownerOfferKey === selected.key ||
+          Boolean(
+            selectedDepositRoute &&
+            payToken.ownerDepositRoute === selectedDepositRoute,
+          )) &&
         payToken.observedPayKey === effectivePayKey &&
         payToken.symbol
       ) {
@@ -2398,10 +2416,6 @@ function EarnOffersDepositContent({
         providerName: selected.item.provider.name,
       }) &&
       offerNet === getNetworkIdsMap().arbitrum;
-    const activeChildResolver =
-      latestChildDefaultResolverRef.current && childDefaultPayResolver
-        ? childDefaultPayResolver
-        : latestChildDefaultResolverRef.current;
     const shouldPreferNetworkResolver = Boolean(
       activeChildResolver &&
       networkDefaultPayResolver &&
@@ -2731,7 +2745,7 @@ function EarnOffersDepositContent({
         hasInitialAmountProp === false,
       );
       const isPendingWalletDefaultForDraft = Boolean(
-        !effectivePayKey &&
+        (!effectivePayKey || !payToken?.isPicked) &&
         selected.strategyKind !== 'usdai-usdc' &&
         !prefersOpeningDepositToken &&
         takesEarnPayWith(selectedProviderName) &&
@@ -2911,12 +2925,15 @@ function EarnOffersDepositContent({
   const handleAmountChange = useCallback(
     (value: string) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
+      const previousAmount = typedAmountRef.current;
+      const isMountEcho = value !== '' && value === previousAmount;
       typedAmountRef.current = value;
       let nextPayCurrency: string | undefined;
       if (value) {
         if (handoffPayCurrencyRef.current) {
           nextPayCurrency = handoffPayCurrencyRef.current;
         } else if (
+          isMountEcho &&
           isPendingPayCurrencyResolutionRef.current &&
           amountPayCurrencyRef.current &&
           !amountPayCurrencyRef.current.startsWith('KEY:')

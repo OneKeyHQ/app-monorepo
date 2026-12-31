@@ -5958,6 +5958,63 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
   const finalSwapProps =
     mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
   expect(finalSwapProps?.isPaymentSelectionBlocked).toBe(false);
+  expect(finalSwapProps?.isDisabled).toBe(false);
   expect(onRestoredAmountSpy).not.toHaveBeenCalledWith('');
   staleRestoreView.unmount();
+
+  // R20-01: Direct Stake / Aave Supply provisional USDC cache while '5' USDT draft is pending confirmation disables direct stake & blocks onConfirm
+  mockPayLoaded = true;
+  mockPayFreshLoaded = false;
+  mockPayToken = undefined;
+  mockPayHeldTokens = [];
+  mockAvailablePayTokens = [];
+  mockStakeRender.mockClear();
+  const directGuardView = render(drawStaleRestore());
+  expect(mockStakeRender).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      isDisabled: true,
+    }),
+  );
+  directGuardView.unmount();
+
+  // R20-02: Real user edit ('1') while provisional cache shows USDT tags '1' as USDT (never old ETH draft), so fresh ETH arrival clears '1' instead of unlocking '1 ETH'
+  const onEditDuringPendingSpy = jest.fn<void, [string]>();
+  mockPayLoaded = true;
+  mockPayFreshLoaded = false;
+  mockPayToken = usdtFreshPayToken;
+  mockPayHeldTokens = [usdtFreshPayToken];
+  mockAvailablePayTokens = [usdtFreshPayToken];
+  const drawReverseControl = () => (
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: usdcVaultToken }}
+      protocolInfo={{
+        ...nativeProtocol,
+        provider: 'Morpho',
+        symbol: 'USDC',
+        vault: '0x7777777777777777777777777777777777777777',
+      }}
+      initialAmount="5"
+      onAmountChange={onEditDuringPendingSpy}
+      payWith={{
+        acrossNetworks: true,
+        initialAmountPaySymbol: 'ETH',
+      }}
+    />
+  );
+  const reverseControlView = render(drawReverseControl());
+  const pendingSwapProps =
+    mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+  expect(pendingSwapProps?.isDisabled).toBe(true);
+  act(() => {
+    pendingSwapProps?.onAmountChange?.('1');
+  });
+  mockPayFreshLoaded = true;
+  mockPayToken = ethStalePayToken;
+  mockPayHeldTokens = [ethStalePayToken];
+  mockAvailablePayTokens = [ethStalePayToken];
+  reverseControlView.rerender(drawReverseControl());
+  expect(onEditDuringPendingSpy).toHaveBeenLastCalledWith('');
+  reverseControlView.unmount();
 });
