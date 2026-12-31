@@ -1,27 +1,30 @@
+import { useCallback, useEffect, useState } from 'react';
+
+import { useNavigation } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
+  AnimatePresence,
   Button,
   Divider,
   IconButton,
+  NavBackButton,
   Page,
   Popover,
+  ScrollView,
   SizableText,
   Stack,
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IPageNavigationProp } from '@onekeyhq/components';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import type {
-  IModalRewardCenterParamList,
-  ISubsidyBenefit,
-} from '@onekeyhq/shared/src/routes';
-import { EModalRewardCenterRoutes } from '@onekeyhq/shared/src/routes';
+import type { ISubsidyBenefit } from '@onekeyhq/shared/src/routes';
+
+import { subsidyGuestModalSize } from '../../router/subsidyModalSize';
 
 import { MultichainBenefitCard, TronBenefitCard } from './BenefitCard';
 import { EnergyArtwork } from './EnergyArtwork';
+import { MultichainDetails, multichainBenefit } from './MultichainDetails';
 
 type ISignIn = () => void | Promise<void>;
 
@@ -141,7 +144,7 @@ function SignInButton({ onSignIn }: { onSignIn: ISignIn }) {
   );
 }
 
-export function GuestSignInFooter({ onSignIn }: { onSignIn: ISignIn }) {
+function GuestSignInFooter({ onSignIn }: { onSignIn: ISignIn }) {
   return (
     <Page.Footer>
       <Stack px="$5" pt="$2" pb="$5">
@@ -224,7 +227,7 @@ function DesktopGuestGuide() {
   );
 }
 
-export function DesktopGuestGuideButton() {
+function DesktopGuestGuideButton() {
   const intl = useIntl();
   const guideTitle = intl.formatMessage({
     id: ETranslations.subsidy_guide__title,
@@ -249,19 +252,15 @@ export function DesktopGuestGuideButton() {
   );
 }
 
-export function DesktopGuestLayout({
-  onSignedIn,
+function renderGuestGuide() {
+  return <DesktopGuestGuideButton />;
+}
+
+function DesktopGuestBenefits({
+  openDetails,
 }: {
-  onSignedIn: (benefit: ISubsidyBenefit) => void;
+  openDetails: (benefit: ISubsidyBenefit) => void;
 }) {
-  const navigation =
-    useAppNavigation<IPageNavigationProp<IModalRewardCenterParamList>>();
-  const openDetails = (benefit: ISubsidyBenefit) => {
-    navigation.push(EModalRewardCenterRoutes.SubsidyBenefitDetails, {
-      benefit,
-      onSignedIn,
-    });
-  };
   return (
     <YStack
       testID="subsidy-desktop-guest"
@@ -293,5 +292,80 @@ export function DesktopGuestLayout({
         />
       </YStack>
     </YStack>
+  );
+}
+
+const guestContentStyle = { flexGrow: 1 };
+const offscreen = { x: '100%' } as const;
+
+export function DesktopGuestLayout({
+  onSignIn,
+}: {
+  onSignIn: (benefit?: ISubsidyBenefit) => Promise<void>;
+}) {
+  const intl = useIntl();
+  const [benefit, setBenefit] = useState<ISubsidyBenefit>();
+  const closeDetails = useCallback(() => setBenefit(undefined), []);
+  const renderBack = useCallback(
+    () => <NavBackButton onPress={closeDetails} />,
+    [closeDetails],
+  );
+  const navigation = useNavigation();
+  useEffect(() => {
+    if (!benefit) return;
+    // Esc sends GO_BACK without a source or target. A backdrop press closes the parent
+    // modal explicitly, and should still dismiss the whole subsidy center.
+    return navigation.addListener('beforeRemove', (event) => {
+      const { action } = event.data;
+      if (action.type === 'GO_BACK' && !action.source && !action.target) {
+        event.preventDefault();
+        closeDetails();
+      }
+    });
+  }, [benefit, closeDetails, navigation]);
+
+  const isTron = benefit === 'tron';
+  const detailTitle = isTron
+    ? ETranslations.subsidy_tron_energy__title
+    : multichainBenefit.title;
+  return (
+    <>
+      <Page.Header
+        {...subsidyGuestModalSize}
+        title={intl.formatMessage({
+          id: benefit ? detailTitle : ETranslations.subsidy_center__title,
+        })}
+        headerLeft={benefit ? renderBack : undefined}
+        headerRight={benefit ? undefined : renderGuestGuide}
+      />
+      <Page.Body overflow="hidden">
+        <Stack flex={1} {...(benefit && { inert: true })}>
+          <ScrollView contentContainerStyle={guestContentStyle}>
+            <DesktopGuestBenefits openDetails={setBenefit} />
+          </ScrollView>
+        </Stack>
+        {/* Slide only the details over the list, leaving the shared footer in place. */}
+        <AnimatePresence>
+          {benefit ? (
+            <YStack
+              key={benefit}
+              fullscreen
+              bg="$bgApp"
+              transition="fast"
+              x={0}
+              enterStyle={offscreen}
+              exitStyle={offscreen}
+            >
+              <ScrollView>
+                <YStack px="$5" py="$3">
+                  {isTron ? <TronGuestDetails /> : <MultichainDetails />}
+                </YStack>
+              </ScrollView>
+            </YStack>
+          ) : null}
+        </AnimatePresence>
+      </Page.Body>
+      <GuestSignInFooter onSignIn={() => onSignIn(benefit)} />
+    </>
   );
 }

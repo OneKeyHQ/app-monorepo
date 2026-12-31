@@ -18,17 +18,13 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import type { IModalRewardCenterParamList } from '@onekeyhq/shared/src/routes';
-import { EModalRewardCenterRoutes } from '@onekeyhq/shared/src/routes';
 
 import { RewardCenterTestIDs } from '../testIDs';
 
 import { TronRewardCenterContent, clearTronPoolCache } from './RewardCenter';
 import { TronBenefitCard } from './SubsidyCenter/BenefitCard';
-import SubsidyBenefitDetails from './SubsidyCenter/SubsidyBenefitDetails';
 import SubsidyCenterModal from './SubsidyCenter/SubsidyCenter';
 import { useSubsidyPanels } from './SubsidyCenter/subsidyCenterHooks';
-import { DesktopGuestLayout } from './SubsidyCenter/SubsidyGuest';
 
 const mockConfirmAccountSelect = jest.fn(async (_params: unknown) => true);
 const mockWaitForAutoSelectUnlock = jest.fn(async () => undefined);
@@ -71,12 +67,21 @@ let mockInventoryFails = false;
 let mockTronAccountsInDb: (typeof mockAccount)[] = [];
 // Whether the page that hosts the view has the route focus.
 let mockIsFocused = true;
-type IBenefitParams =
-  IModalRewardCenterParamList[EModalRewardCenterRoutes.SubsidyBenefitDetails];
-const mockPush = jest.fn<void, [EModalRewardCenterRoutes, IBenefitParams]>();
-const mockPop = jest.fn();
+const mockPush = jest.fn();
+const mockAddListener = jest.fn(
+  (
+    _name: string,
+    _listener: (event: {
+      data: { action: { type: string; source?: string } };
+      preventDefault: () => void;
+    }) => void,
+  ) => jest.fn(),
+);
+const mockMemberPanel = jest.fn<void, [string]>();
+let mockSignedIn = false;
 const mockLogin = jest.fn<Promise<void>, []>();
 
+let mockWide = false;
 let mockBottomInset = 0;
 const mockCloseDialog = jest.fn(async () => undefined);
 const mockShowDialog = jest.fn(
@@ -131,6 +136,12 @@ jest.mock('@onekeyhq/components', () => {
     children ?? null;
   const Null = () => null;
   return {
+    AnimatePresence: Passthrough,
+    NavBackButton: ({ onPress }: { onPress: () => void }) => (
+      <button type="button" onClick={onPress}>
+        Back
+      </button>
+    ),
     Notice: Null,
     Button: ({
       testID,
@@ -160,7 +171,25 @@ jest.mock('@onekeyhq/components', () => {
     },
     NavCloseButton: Null,
     Page: Object.assign(Passthrough, {
-      Header: Null,
+      Header: ({
+        title,
+        headerLeft,
+        modalContentMaxWidth,
+        modalContentMaxHeight,
+      }: {
+        title: string;
+        headerLeft?: () => ReactNode;
+        modalContentMaxWidth?: number;
+        modalContentMaxHeight?: number;
+      }) => (
+        <header
+          data-width={modalContentMaxWidth}
+          data-height={modalContentMaxHeight}
+        >
+          {headerLeft?.()}
+          {title}
+        </header>
+      ),
       Body: Passthrough,
       Footer: Passthrough,
     }),
@@ -175,7 +204,7 @@ jest.mock('@onekeyhq/components', () => {
     getCurrentVisibilityState: () => true,
     onVisibilityStateChange: () => () => {},
     ScrollView: Passthrough,
-    useMedia: () => ({ gtMd: false }),
+    useMedia: () => ({ gtMd: mockWide }),
     useSafeAreaInsets: () => ({ bottom: mockBottomInset }),
     useInModalDialog: () => ({ show: mockShowDialog }),
     useDeferredPromise: () => mockDefer,
@@ -317,22 +346,37 @@ jest.mock('./SubsidyCenter/SubsidyRecords', () => ({
   SubsidySummaryIssue: () => null,
 }));
 jest.mock('./SubsidyCenter/useSubsidyRecords', () => ({
+  getSubsidyMemberId: () => undefined,
   useSubsidyIdentity: () => undefined,
   useSubsidyRecentHistory: () => ({}),
   useSubsidySummary: () => ({}),
 }));
+jest.mock('./SubsidyCenter/DesktopSubsidyLayout', () => ({
+  DesktopSubsidyLayout: ({ activePanel }: { activePanel: string }) => {
+    mockMemberPanel(activePanel);
+    return <div data-testid="member-panel">{activePanel}</div>;
+  },
+}));
 jest.mock('./SubsidyCenter/InventoryProgress', () => ({
   InventoryProgress: () => null,
 }));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: {
+    ...jest.requireActual('@onekeyhq/shared/src/platformEnv').default,
+    isWeb: true,
+  },
+}));
 jest.mock('@react-navigation/core', () => ({
+  useNavigation: () => ({ addListener: mockAddListener }),
   useIsFocused: () => true,
-  useRoute: () => ({ params: mockPush.mock.calls[0]?.[1] }),
+  useRoute: () => ({}),
 }));
 jest.mock('./SubsidyCenter/EnergyArtwork', () => ({
   EnergyArtwork: () => null,
 }));
 jest.mock('@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth', () => ({
-  useOneKeyAuth: () => ({ isLoggedIn: false, loginOneKeyId: mockLogin }),
+  useOneKeyAuth: () => ({ isLoggedIn: mockSignedIn, loginOneKeyId: mockLogin }),
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/Prime/components/oneKeyIdLoginToastUtils',
@@ -344,7 +388,6 @@ jest.mock(
 jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({
-    pop: mockPop,
     push: mockPush,
     pushModal: mockPushModal,
   }),
@@ -462,6 +505,98 @@ describe('narrow subsidy guest navigation', () => {
 });
 
 describe('desktop subsidy guest navigation', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockWide = true;
+  });
+
+  afterEach(() => {
+    mockWide = false;
+    mockSignedIn = false;
+  });
+
+  it('keeps one sign-in button while opening and leaving both previews', () => {
+    render(<SubsidyCenterModal />);
+    const login = screen.getByTestId('subsidy-login');
+    for (const [card, title] of [
+      ['subsidy-tron-claim', ETranslations.subsidy_tron_energy__title],
+      ['subsidy-detail-multichain', ETranslations.subsidy_multichain__title],
+    ]) {
+      fireEvent.click(screen.getByTestId(card));
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(screen.getByText(title)).toBeTruthy();
+      expect(screen.getByTestId('subsidy-login')).toBe(login);
+      fireEvent.click(screen.getByText('Back'));
+      expect(
+        screen.getByText(ETranslations.subsidy_center__title),
+      ).toBeTruthy();
+      expect(screen.getByTestId('subsidy-login')).toBe(login);
+    }
+    expect(mockLogin).not.toHaveBeenCalled();
+  });
+
+  it('returns on Esc without blocking dismissal of the parent modal', () => {
+    render(<SubsidyCenterModal />);
+    fireEvent.click(screen.getByTestId('subsidy-tron-claim'));
+    const [name, beforeRemove] = mockAddListener.mock.calls[0];
+    expect(name).toBe('beforeRemove');
+    const preventDefault = jest.fn();
+    act(() =>
+      beforeRemove({
+        data: { action: { type: 'GO_BACK', source: 'parent' } },
+        preventDefault,
+      }),
+    );
+    expect(preventDefault).not.toHaveBeenCalled();
+    act(() =>
+      beforeRemove({ data: { action: { type: 'GO_BACK' } }, preventDefault }),
+    );
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(ETranslations.subsidy_center__title)).toBeTruthy();
+  });
+
+  it.each([
+    ['overview', 'tron'],
+    ['subsidy-tron-claim', 'tron'],
+    ['subsidy-detail-multichain', 'multichain'],
+  ])(
+    'holds %s until the login dialog closes, then opens %s directly',
+    async (card, benefit) => {
+      let finishLogin!: () => void;
+      mockLogin.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishLogin = resolve;
+        }),
+      );
+      const view = render(<SubsidyCenterModal />);
+      if (card !== 'overview') fireEvent.click(screen.getByTestId(card));
+      const login = screen.getByTestId('subsidy-login');
+      fireEvent.click(login);
+      fireEvent.click(login);
+      expect(mockLogin).toHaveBeenCalledTimes(1);
+
+      // The auth atom updates before the dialog finishes its exit animation.
+      mockSignedIn = true;
+      await act(async () => {
+        view.rerender(<SubsidyCenterModal />);
+      });
+      expect(mockMemberPanel).not.toHaveBeenCalled();
+      expect(screen.getByTestId('subsidy-login')).toBe(login);
+      expect(screen.getByRole('banner').dataset).toMatchObject({
+        width: '440',
+        height: '440',
+      });
+
+      await act(async () => finishLogin());
+      expect(mockMemberPanel).toHaveBeenNthCalledWith(1, benefit);
+      expect(screen.getByTestId('member-panel').textContent).toBe(benefit);
+      expect(screen.getByRole('banner').dataset).toMatchObject({
+        width: '800',
+        height: '520',
+      });
+    },
+  );
+
   it('resumes TRON once on the current layout after returning from sign-in', () => {
     const { result, rerender } = renderHook(
       ({ wide, canResume }) =>
@@ -497,18 +632,9 @@ describe('desktop subsidy guest navigation', () => {
   ] as const)(
     'previews %s before login and resumes the same benefit',
     async (card, benefit, rule) => {
-      jest.clearAllMocks();
-      const onSignedIn = jest.fn();
-      const view = render(<DesktopGuestLayout onSignedIn={onSignedIn} />);
+      const view = render(<SubsidyCenterModal />);
+      const login = screen.getByTestId('subsidy-login');
       fireEvent.click(screen.getByTestId(card));
-      expect(mockPush).toHaveBeenCalledWith(
-        EModalRewardCenterRoutes.SubsidyBenefitDetails,
-        {
-          benefit,
-          onSignedIn,
-        },
-      );
-      view.rerender(<SubsidyBenefitDetails />);
       expect(screen.getByText(rule)).toBeTruthy();
       expect(mockLogin).not.toHaveBeenCalled();
 
@@ -517,15 +643,20 @@ describe('desktop subsidy guest navigation', () => {
         fireEvent.click(screen.getByTestId('subsidy-login'));
       });
       expect(mockLogin).toHaveBeenCalledTimes(1);
-      expect(onSignedIn).not.toHaveBeenCalled();
-      expect(mockPop).not.toHaveBeenCalled();
+      expect(screen.getByText(rule)).toBeTruthy();
+      expect(screen.getByTestId('subsidy-login')).toBe(login);
 
       mockLogin.mockResolvedValueOnce(undefined);
       await act(async () => {
         fireEvent.click(screen.getByTestId('subsidy-login'));
       });
-      expect(onSignedIn).toHaveBeenCalledWith(benefit);
-      expect(mockPop).toHaveBeenCalledTimes(1);
+      mockSignedIn = true;
+      await act(async () => {
+        view.rerender(<SubsidyCenterModal />);
+      });
+      expect(mockMemberPanel).toHaveBeenNthCalledWith(1, benefit);
+      expect(screen.getByTestId('member-panel').textContent).toBe(benefit);
+      expect(screen.queryByTestId('subsidy-login')).toBeNull();
     },
   );
 });
