@@ -1,6 +1,5 @@
-// PROTO(wide-sidebar) — the tools to check the window's real frame with (../DesktopFrame), dev-only: its structure lines
-// and the page of components. The window without them: run `localStorage.$$ws_prototypes = 'off'` in the console and
-// reload.
+// PROTO(wide-sidebar) — the tools to check the window's real frame with (../DesktopFrame), dev-only: its structure lines.
+// The window without them: run `localStorage.$$ws_prototypes = 'off'` in the console and reload.
 // Imported once from PortalBodyContainer/WebPageTabBar.desktop.tsx.
 // To remove: delete this folder, and that import.
 import { useLayoutEffect } from 'react';
@@ -14,21 +13,16 @@ import { Sidebar } from '../DesktopFrame/Sidebar';
 
 import { DevTabs } from './DevTabs';
 import { Lines, LinesPanel } from './Lines';
-import { Sink } from './sink';
-import { useProto } from './store';
 import { putStyles } from './styles';
 
 import type { IPlaceRoute } from '../DesktopFrame/places';
 import type { ISidebarParts } from '../DesktopFrame/Sidebar';
 
-// Over the page: the page of components, or only the lines.
 const BROWSER = new Set<string>([
   ETabRoutes.Discovery,
   ETabRoutes.MultiTabBrowser,
 ]);
 function OverPage({ route }: { route: IPlaceRoute }) {
-  const { sink } = useProto();
-  if (sink) return <Sink />;
   const isBrowser = !openedOn(route) && BROWSER.has(route.name);
   return (
     <div className="ws-page" data-browser={isBrowser ? '' : undefined}>

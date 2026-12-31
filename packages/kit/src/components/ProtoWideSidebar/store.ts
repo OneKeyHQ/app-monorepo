@@ -10,15 +10,12 @@ type IState = {
   // The window's structure lines, and which parts' (12-23).
   lines: boolean;
   lineGroups: ILineGroup[];
-  // The components' page in place of whatever is open (sink/, 12-25).
-  sink: boolean;
 };
 
 const KEY = '$$proto_wide_sidebar_v4';
 const DEFAULTS: IState = {
   lines: false,
   lineGroups: ALL_LINES,
-  sink: false,
 };
 
 function load(): IState {

@@ -72,7 +72,7 @@ export function Lines({ group }: { group: ILineGroup }) {
 }
 
 export function LinesPanel() {
-  const { lines, lineGroups, sink } = useProto();
+  const { lines, lineGroups } = useProto();
   const toggle = (id: ILineGroup) =>
     store.set({
       lineGroups: lineGroups.includes(id)
@@ -81,13 +81,6 @@ export function LinesPanel() {
     });
   return (
     <div className="ws-lines-panel" data-testid="ws-lines-panel">
-      <button
-        type="button"
-        aria-pressed={sink}
-        onClick={() => store.set({ sink: !sink })}
-      >
-        Components
-      </button>
       {lines
         ? GROUPS.map(({ id, label }) => (
             <button
