@@ -114,6 +114,8 @@ export function SiteMenu({
   accounts,
   label,
   change,
+  picking = false,
+  onOpen,
   children,
 }: {
   origin: string;
@@ -121,6 +123,9 @@ export function SiteMenu({
   label: string;
   // Where another account is picked for the site.
   change: (close: () => void) => ReactNode;
+  // What `change` leads to is open, beside the same button; pressing that again comes back here.
+  picking?: boolean;
+  onOpen?: () => void;
   children: ReactElement;
 }) {
   const [open, setOpen] = useState(false);
@@ -146,9 +151,19 @@ export function SiteMenu({
     { checkIsFocused: false },
   );
   return (
-    <Popover open={open} onOpenChange={setOpen} modal>
-      <Tip label={label} side="bottom" disabled={open}>
-        <PopoverTrigger render={children} data-open={open ? '' : undefined} />
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) onOpen?.();
+        setOpen(next);
+      }}
+      modal
+    >
+      <Tip label={label} side="bottom" disabled={open || picking}>
+        <PopoverTrigger
+          render={children}
+          data-open={open || picking ? '' : undefined}
+        />
       </Tip>
       <PopoverContent
         align="end"

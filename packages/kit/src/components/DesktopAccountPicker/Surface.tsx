@@ -29,6 +29,7 @@ export function Beside({
   onClose,
   anchor,
   trigger,
+  align = 'start',
   alignOffset,
   list,
   children,
@@ -36,6 +37,7 @@ export function Beside({
   onOpen: () => void;
   anchor?: () => HTMLElement | null;
   trigger: RefObject<HTMLElement | null>;
+  align?: 'start' | 'end';
   alignOffset?: number;
   list: ReactNode;
 }) {
@@ -60,7 +62,7 @@ export function Beside({
       {children}
       <PopoverContent
         anchor={anchor ?? trigger}
-        align="start"
+        align={align}
         alignOffset={alignOffset}
         collisionAvoidance={BELOW}
         className="tw:w-auto tw:gap-0 tw:p-0"

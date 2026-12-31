@@ -22,12 +22,18 @@ import type { IWalletAccount } from './relation';
 // Opening a site, the app lines it up by itself; only what is still apart after that is moved.
 const APP_MS = 400;
 
-async function sayItStays(
+export async function sayItStays(
   host: string,
   { name, walletName }: IWalletAccount,
   only: IConnectionAccountInfoWithNum,
   why: IMoved,
+  // The kind of address it was asked to take, by its name.
+  kind?: string,
 ) {
+  if (kind && why === 'no-address') {
+    Toast.message({ title: `${name} has no ${kind} address` });
+    return;
+  }
   const [current, network] = await Promise.all([
     nameOf(only),
     backgroundApiProxy.serviceNetwork.getNetworkSafe({

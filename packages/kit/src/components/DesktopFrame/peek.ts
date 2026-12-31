@@ -7,7 +7,7 @@ const CLOSE_DELAY = 200;
 
 // What was opened from the sidebar keeps it there: a menu or panel.
 const HOLDS =
-  '[data-placement]:not([role="tooltip"]), [data-slot="context-menu-content"], [data-slot="dropdown-menu-content"]';
+  '[data-placement]:not([role="tooltip"]), [data-slot="context-menu-content"], [data-slot="dropdown-menu-content"], [data-slot="popover-content"]';
 
 // What floats.
 const FLOAT = '.ws-sidebar, .ws-tools';

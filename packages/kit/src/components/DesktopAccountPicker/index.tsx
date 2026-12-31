@@ -1,6 +1,6 @@
-// Picking an account: a component of its own, on shadcn's components, which nothing opens yet. The app's selector
-// (AccountManagerStacks) is as it was. It goes inside the account selector's provider of the scene it is for, and is told
-// what that scene tells the app's own.
+// Picking an account: a component of its own, on shadcn's components. The desktop sidebar and the browser's
+// address open it; the app's own selector (AccountManagerStacks) is as it was, and still opens everywhere else. It goes
+// inside the account selector's provider of the scene it is for, and is told what that scene tells the app's own.
 //
 //   <AccountSelectorProviderMirror config={{ sceneName, sceneUrl }} enabledNum={[0]}>
 //     <DesktopAccountPicker num={0} editable>
@@ -27,7 +27,7 @@ import { useAccounts } from './useAccounts';
 import { useOpen } from './useOpen';
 import { isDragging } from './useReorder';
 
-import type { IPickParams } from './types';
+import type { IPickParams, IPickSite } from './types';
 
 export { DesktopAccountPickerTrigger } from './Trigger';
 
@@ -75,8 +75,12 @@ export type IDesktopAccountPickerProps = IPickParams & {
   onOpenChange?: (open: boolean) => void;
   // What it stands beside when that is no trigger of its own, and opens and closes it by itself.
   anchor?: () => HTMLElement | null;
+  // Which end of what it stands beside it lines up with.
+  align?: 'start' | 'end';
   // Under the sidebar's account, -4 puts its rows exactly where that one is.
   alignOffset?: number;
+  // The site in view, where what is picked is for it as well.
+  site?: IPickSite;
 };
 
 export function DesktopAccountPicker({
@@ -84,7 +88,9 @@ export function DesktopAccountPicker({
   open: said,
   onOpenChange,
   anchor,
+  align,
   alignOffset,
+  site,
   ...params
 }: IDesktopAccountPickerProps) {
   const [open, setOpen] = useOpen(said, onOpenChange);
@@ -113,7 +119,7 @@ export function DesktopAccountPicker({
     networkId: params.linkNetworkId,
     leave: close,
   });
-  const list = { params, menus, close };
+  const list = { params, menus, close, site };
   return (
     <TipGroup>
       {isWarm && !open ? <Warm params={params} /> : null}
@@ -126,6 +132,7 @@ export function DesktopAccountPicker({
             onClose={close}
             anchor={anchor}
             trigger={trigger}
+            align={align}
             alignOffset={alignOffset}
             list={
               <List

@@ -23,6 +23,16 @@ export type IPickParams = {
   hideAddress?: boolean;
 };
 
+// A site that goes along with what is picked. The accounts listed are the wallet's own all the same.
+export type IPickSite = {
+  origin: string;
+  networkId?: string;
+  // The kind of address it is given now.
+  deriveType?: IAccountDeriveTypes;
+  // Gives it another, which is the app's default there from then on. False where it stays as it was.
+  changeType: (deriveType: IAccountDeriveTypes) => Promise<boolean>;
+};
+
 export type IPerson = {
   key: string;
   name: string;

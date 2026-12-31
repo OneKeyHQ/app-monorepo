@@ -16,13 +16,14 @@ import { NetworkAvatar } from '../NetworkAvatar';
 import { AddressType, useAddressTypes } from './AddressType';
 import { keepKeys } from './parts';
 
-import type { IGroup } from './types';
+import type { IGroup, IPickSite } from './types';
 import type { IPlace } from './usePlace';
 
-// None where it is the wallet's own account that is chosen, for the whole app.
-export function useIsForOne() {
+// None where it is the wallet's own account that is chosen, for the whole app and no site with it.
+export function useIsForOne(site?: IPickSite) {
   const { sceneName } = useAccountSelectorSceneInfo();
   return (
+    Boolean(site) ||
     sceneName === EAccountSelectorSceneName.discover ||
     sceneName === EAccountSelectorSceneName.addressInput
   );
@@ -45,16 +46,33 @@ function Line({
   );
 }
 
+function useNetworkName(networkId?: string) {
+  const { result } = usePromiseResult(
+    async () =>
+      networkId
+        ? backgroundApiProxy.serviceNetwork.getNetworkSafe({ networkId })
+        : undefined,
+    [networkId],
+    { checkIsFocused: false },
+  );
+  return result?.name;
+}
+
 export function Purpose({
   group,
   place,
+  site,
 }: {
   // The wallet on show. A watched or an imported account has the one address it came with.
   group: IGroup;
   place: IPlace;
+  site?: IPickSite;
 }) {
-  const { linkedNetworkId: networkId, networkName } = place;
-  const { sceneUrl = '' } = useAccountSelectorSceneInfo();
+  const networkId = site ? site.networkId : place.linkedNetworkId;
+  const siteNetwork = useNetworkName(site?.networkId);
+  const networkName = site ? siteNetwork : place.networkName;
+  const scene = useAccountSelectorSceneInfo();
+  const sceneUrl = site?.origin ?? scene.sceneUrl ?? '';
   const types = useAddressTypes(networkId);
   // An app connected by WalletConnect has no address here, and is told by its network, as a field is.
   const { host } = /^https?:/.test(sceneUrl) ? new URL(sceneUrl) : { host: '' };
@@ -94,7 +112,9 @@ export function Purpose({
           <span className="tw:truncate">{networkName}</span>
         </Line>
       )}
-      {asksType ? <AddressType types={types} place={place} /> : null}
+      {asksType ? (
+        <AddressType types={types} place={place} site={site} />
+      ) : null}
     </div>
   );
 }

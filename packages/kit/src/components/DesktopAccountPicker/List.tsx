@@ -33,7 +33,7 @@ import { useReorder } from './useReorder';
 import { holdsCurrent } from './walletKind';
 import { useWords } from './words';
 
-import type { IGroup } from './types';
+import type { IGroup, IPickSite } from './types';
 import type { IPlaceProps } from './usePlace';
 
 const { serviceAccount } = backgroundApiProxy;
@@ -98,8 +98,9 @@ function Title({
 
 export function List({
   className,
+  site,
   ...props
-}: IPlaceProps & { className: string }) {
+}: IPlaceProps & { className: string; site?: IPickSite }) {
   const words = useWords();
   const place = usePlace(props);
   const { homes, current, editable, focusedWallet } = place;
@@ -112,7 +113,7 @@ export function List({
     homes?.find(({ id }) => id === viewId) ??
     homes?.find(({ wallets }) => wallets.some(holdsCurrent)) ??
     homes?.[0];
-  const isForOne = useIsForOne();
+  const isForOne = useIsForOne(site);
   const { isWalletConnected } = useHardwareWalletConnectStatus();
   const reorder = useReorder({
     scroller: left,
@@ -327,7 +328,9 @@ export function List({
       <div role="status" className="tw:sr-only">
         {query && isNoneFound(results) ? words.noMatch(query.trim()) : null}
       </div>
-      {isForOne ? <Purpose group={home.group} place={place} /> : null}
+      {isForOne ? (
+        <Purpose group={home.group} place={place} site={site} />
+      ) : null}
       {/* Its buttons are reached by Tab, and what is pressed on one is not for the list. */}
       <div
         role="presentation"

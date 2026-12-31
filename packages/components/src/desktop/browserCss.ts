@@ -145,7 +145,7 @@ html:not([data-ws-inactive]) .st-tab .ws-tab-close:not(:hover, :focus-visible) {
    raised buttons, as the open tab above: 24 in the field's 32, 4 from its edges. Pressed and open lie flat, and so does one that cannot be pressed. */
 .ws-seen-group { position: relative; pointer-events: auto; display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-shrink: 10000; min-width: 0; margin: 0 2px 0 auto; box-sizing: border-box; }
 /* No less than its buttons at their narrowest: both, or the network alone where the sidebar says the account. */
-.ws-seen-group:has(> .ws-seen + .ws-seen) { min-width: 116px; }
+.ws-seen-group:has(> .ws-seen ~ .ws-seen) { min-width: 116px; }
 .ws-seen-group:has(> .ws-seen:only-child) { min-width: 55px; }
 .ws-seen-group:has(> .ws-seen:only-child:disabled) { min-width: 36px; }
 .ws-seen-group:has(.ws-seen-stack) { min-width: 79px; }

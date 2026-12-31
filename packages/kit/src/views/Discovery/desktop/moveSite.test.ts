@@ -11,10 +11,21 @@ import type { IWalletAccount } from './relation';
 const mockAccountFor = jest.fn();
 const mockUpdate = jest.fn();
 const mockNotify = jest.fn();
+const mockOfKind = jest.fn();
+const mockSave = jest.fn();
+let mockDefault = 'default';
 
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceAccount: {
+      getNetworkAccount: (...args: unknown[]) => mockOfKind(...args) as unknown,
+    },
+    serviceNetwork: {
+      getGlobalDeriveTypeOfNetwork: async () => mockDefault,
+      saveGlobalDeriveTypeForNetwork: (...args: unknown[]) =>
+        mockSave(...args) as unknown,
+    },
     serviceDApp: {
       getDappConnectNetworkAccount: (...args: unknown[]) =>
         mockAccountFor(...args) as unknown,
@@ -63,6 +74,9 @@ describe('moveSite', () => {
   };
   beforeEach(() => {
     states.length = 0;
+    mockDefault = 'default';
+    mockOfKind.mockReset();
+    mockSave.mockReset();
     mockAccountFor.mockReset().mockResolvedValue({ id: 'a1', address: '0x1' });
     mockUpdate.mockReset().mockResolvedValue(undefined);
     mockNotify.mockReset().mockResolvedValue(undefined);
@@ -107,6 +121,66 @@ describe('moveSite', () => {
         }) as unknown,
       }),
     ]);
+  });
+
+  it('gives the kind that is the default on its chain, not the wallet’s on another', async () => {
+    mockDefault = 'ledgerLegacy';
+    await moveSite(ORIGIN, walletOf(), siteOn());
+    expect(mockAccountFor).toHaveBeenCalledWith(
+      expect.objectContaining({ deriveType: 'ledgerLegacy' }),
+    );
+    expect(mockUpdate.mock.calls[0]).toEqual([
+      expect.objectContaining({
+        updatedAccountInfo: expect.objectContaining({
+          deriveType: 'ledgerLegacy',
+        }) as unknown,
+      }),
+    ]);
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it('gives another kind of address, the wallet changed before the site is told', async () => {
+    const order: string[] = [];
+    mockOfKind.mockResolvedValue({ id: 'a1-84', address: 'bc1q' });
+    mockSave.mockImplementation(async () => {
+      order.push('wallet');
+    });
+    mockUpdate.mockImplementation(async () => {
+      order.push('site');
+    });
+    await expect(
+      moveSite(
+        ORIGIN,
+        walletOf(),
+        siteOn({
+          networkId: 'btc--0',
+          networkImpl: 'btc',
+          deriveType: 'BIP86',
+        }),
+        'BIP84',
+      ),
+    ).resolves.toBe('moved');
+    expect(mockOfKind).toHaveBeenCalledWith(
+      expect.objectContaining({ networkId: 'btc--0', deriveType: 'BIP84' }),
+    );
+    expect(order).toEqual(['wallet', 'site']);
+    expect(mockUpdate.mock.calls[0]).toEqual([
+      expect.objectContaining({
+        updatedAccountInfo: expect.objectContaining({
+          deriveType: 'BIP84',
+          address: 'bc1q',
+        }) as unknown,
+      }),
+    ]);
+  });
+
+  it('changes neither where there is no address of that kind', async () => {
+    mockOfKind.mockRejectedValue(new Error('no account'));
+    await expect(
+      moveSite(ORIGIN, walletOf(), siteOn(), 'ledgerLive'),
+    ).resolves.toBe('no-address');
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(mockUpdate).not.toHaveBeenCalled();
   });
 
   it('gives no address of a wallet that is not backed up', async () => {

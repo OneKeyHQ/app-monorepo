@@ -66,7 +66,9 @@ export function isWallets(
   return (
     connected.walletId === home.walletId &&
     connected.indexedAccountId === home.indexedAccountId &&
+    // The wallet's kind of address is about the network it is on, which may be another than the site's, or all of them.
     (networkUtils.isBTCNetwork(connected.networkId) ||
+      connected.networkId !== home.networkId ||
       connected.deriveType === home.deriveType)
   );
 }

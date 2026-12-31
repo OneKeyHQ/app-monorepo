@@ -28,8 +28,11 @@ import type { IConnectionAccountInfoWithNum } from '@onekeyhq/shared/types/dappC
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
-import { useAccountSelectorTrigger } from '../../../components/AccountSelector/hooks/useAccountSelectorTrigger';
 import { useNetworkSelectorTrigger } from '../../../components/AccountSelector/hooks/useNetworkSelectorTrigger';
+import {
+  DesktopAccountPicker,
+  DesktopAccountPickerTrigger,
+} from '../../../components/DesktopAccountPicker';
 import { useFrame } from '../../../components/DesktopFrame/frame';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
 import { useHandleDiscoveryAccountChanged } from '../../DAppConnection/hooks/useHandleAccountChanged';
@@ -40,7 +43,6 @@ import {
 } from '../components/SyncDappAccountToHomeProvider';
 import { useShouldUpdateConnectedAccount } from '../hooks/useDAppNotifyChanges';
 
-import { accountWindow } from './accountWindow';
 import { Chip, ChipAccount, ChipName, ChipNetwork, ChipStack } from './parts';
 import {
   isWallets,
@@ -57,6 +59,7 @@ import { DesktopBrowserTestIDs } from './testIDs';
 import { useSiteAccounts } from './useSiteAccounts';
 
 import type { IWalletAccount } from './relation';
+import type { IDesktopAccountPickerProps } from '../../../components/DesktopAccountPicker';
 import type { IHandleAccountChangedParams } from '../../DAppConnection/hooks/useHandleAccountChanged';
 
 type ISiteProps = { origin: string; host: string };
@@ -121,42 +124,71 @@ function useLabel(num: number) {
     .join(' · ');
 }
 
+// Whether an account is being picked at the site, as is known when it has been.
+type IPicking = RefObject<boolean>;
 type IAccountProps = {
   connected: IConnectionAccountInfoWithNum;
   origin: string;
   besides?: IWalletAccount;
 };
 
-// Opens the app's own account window, on what this site can use.
-function usePick(num: number) {
-  const { showAccountSelector } = useAccountSelectorTrigger({
-    num,
-    linkNetwork: true,
-    hideNonBackedUpWallet: true,
-  });
-  return () => {
-    accountWindow.opened({ atSite: true });
-    showAccountSelector();
-  };
+// The picker on what this site can use, from the end of its address.
+function SitePicker(
+  props: Pick<
+    IDesktopAccountPickerProps,
+    'num' | 'open' | 'onOpenChange' | 'anchor' | 'children'
+  >,
+) {
+  return (
+    <DesktopAccountPicker
+      {...props}
+      linkNetwork
+      hideNonBackedUpWallet
+      align="end"
+    />
+  );
 }
 
-function PickAccount({ connected, besides }: IAccountProps) {
+function PickAccount({
+  connected,
+  besides,
+  picking,
+}: IAccountProps & { picking: IPicking }) {
   const { num } = connected;
   const label = useLabel(num);
-  const pick = usePick(num);
+  const [isOpen, setIsOpen] = useState(false);
   const { cut, ref } = useCut<HTMLButtonElement>('.ws-seen-name', label);
+  // It may go with the button, before it is told to close.
+  useEffect(
+    () => () => {
+      picking.current = false;
+    },
+    [picking],
+  );
   return (
-    <Tip label={label} side="bottom">
-      <Chip
-        ref={ref}
-        data-cut={cut ? '' : undefined}
-        data-testid={DesktopBrowserTestIDs.account}
-        aria-label={label}
-        onClick={pick}
-      >
-        <Face num={num} besides={besides} />
-      </Chip>
-    </Tip>
+    <SitePicker
+      num={num}
+      open={isOpen}
+      onOpenChange={(next) => {
+        picking.current = next;
+        setIsOpen(next);
+      }}
+    >
+      <Tip label={label} side="bottom" disabled={isOpen}>
+        <DesktopAccountPickerTrigger
+          ref={ref}
+          data-cut={cut ? '' : undefined}
+          data-open={isOpen ? '' : undefined}
+          data-testid={DesktopBrowserTestIDs.account}
+          aria-label={label}
+          render={
+            <Chip>
+              <Face num={num} besides={besides} />
+            </Chip>
+          }
+        />
+      </Tip>
+    </SitePicker>
   );
 }
 
@@ -164,38 +196,48 @@ function OwnAccount({ connected, origin, besides }: IAccountProps) {
   const intl = useIntl();
   const { num } = connected;
   const label = useLabel(num);
-  const pick = usePick(num);
+  const [isPicking, setIsPicking] = useState(false);
   const { cut, ref } = useCut<HTMLButtonElement>('.ws-seen-name', label);
   const accounts = useMemo(() => [connected], [connected]);
   return (
-    <SiteMenu
-      origin={origin}
-      accounts={accounts}
-      label={label}
-      change={(close) => (
-        <SiteMenuItem
-          picture={<Glyph name="switch" className="tw:size-4" />}
-          data-testid={DesktopBrowserTestIDs.switchAccount}
-          onClick={() => {
-            close();
-            pick();
-          }}
-        >
-          {intl.formatMessage({
-            id: ETranslations.earn_switch_account__action,
-          })}
-        </SiteMenuItem>
-      )}
-    >
-      <Chip
-        ref={ref}
-        data-cut={cut ? '' : undefined}
-        data-testid={DesktopBrowserTestIDs.account}
-        aria-label={label}
+    <>
+      <SiteMenu
+        origin={origin}
+        accounts={accounts}
+        label={label}
+        picking={isPicking}
+        onOpen={() => setIsPicking(false)}
+        change={(close) => (
+          <SiteMenuItem
+            picture={<Glyph name="switch" className="tw:size-4" />}
+            data-testid={DesktopBrowserTestIDs.switchAccount}
+            onClick={() => {
+              close();
+              setIsPicking(true);
+            }}
+          >
+            {intl.formatMessage({
+              id: ETranslations.earn_switch_account__action,
+            })}
+          </SiteMenuItem>
+        )}
       >
-        <Face num={num} besides={besides} />
-      </Chip>
-    </SiteMenu>
+        <Chip
+          ref={ref}
+          data-cut={cut ? '' : undefined}
+          data-testid={DesktopBrowserTestIDs.account}
+          aria-label={label}
+        >
+          <Face num={num} besides={besides} />
+        </Chip>
+      </SiteMenu>
+      <SitePicker
+        num={num}
+        open={isPicking}
+        onOpenChange={setIsPicking}
+        anchor={() => ref.current}
+      />
+    </>
   );
 }
 
@@ -213,6 +255,9 @@ function Several({
 }) {
   const intl = useIntl();
   const [isOpen, setIsOpen] = useState(false);
+  // The one another account is being picked for.
+  const [picked, setPicked] = useState<IConnectionAccountInfoWithNum>();
+  const chip = useRef<HTMLButtonElement>(null);
   const people = peopleIn(accounts);
   const apart = useKeptApart();
   const label = `${intl.formatMessage({
@@ -235,54 +280,86 @@ function Several({
       )}
     </>
   );
+  const picker = picked ? (
+    <ConnectedAccountSelectorMirror
+      key={picked.num}
+      origin={origin}
+      account={picked}
+    >
+      <SitePicker
+        num={picked.num}
+        open
+        onOpenChange={() => setPicked(undefined)}
+        anchor={() => chip.current}
+      />
+    </ConnectedAccountSelectorMirror>
+  ) : null;
   if (apart) {
     return (
-      <SiteMenu
-        origin={origin}
-        accounts={accounts}
-        label={label}
-        change={(close) => (
-          <div className="tw:p-1.5">
-            <SiteAccountList
-              origin={origin}
-              accounts={accounts}
-              close={close}
-            />
-          </div>
-        )}
-      >
-        <Chip data-testid={DesktopBrowserTestIDs.accounts} aria-label={label}>
-          {content}
-        </Chip>
-      </SiteMenu>
+      <>
+        <SiteMenu
+          origin={origin}
+          accounts={accounts}
+          label={label}
+          picking={Boolean(picked)}
+          onOpen={() => setPicked(undefined)}
+          change={(close) => (
+            <div className="tw:p-1.5">
+              <SiteAccountList
+                origin={origin}
+                accounts={accounts}
+                close={close}
+                onPick={setPicked}
+              />
+            </div>
+          )}
+        >
+          <Chip
+            ref={chip}
+            data-testid={DesktopBrowserTestIDs.accounts}
+            aria-label={label}
+          >
+            {content}
+          </Chip>
+        </SiteMenu>
+        {picker}
+      </>
     );
   }
   return (
-    <Popover
-      key={accounts.map((account) => account.num).join('-')}
-      placement="bottom-end"
-      title={host}
-      keepChildrenMounted
-      open={isOpen}
-      onOpenChange={setIsOpen}
-      renderTrigger={
-        <Chip
-          data-open={isOpen ? '' : undefined}
-          data-testid={DesktopBrowserTestIDs.accounts}
-          aria-label={label}
-        >
-          {content}
-        </Chip>
-      }
-      renderContent={
-        <SitePanel
-          origin={origin}
-          host={host}
-          accounts={accounts}
-          close={() => setIsOpen(false)}
-        />
-      }
-    />
+    <>
+      <Popover
+        key={accounts.map((account) => account.num).join('-')}
+        placement="bottom-end"
+        title={host}
+        keepChildrenMounted
+        open={isOpen}
+        onOpenChange={(next) => {
+          if (next) setPicked(undefined);
+          setIsOpen(next);
+        }}
+        renderTrigger={
+          <Chip
+            ref={chip}
+            data-open={isOpen || picked ? '' : undefined}
+            data-testid={DesktopBrowserTestIDs.accounts}
+            aria-label={label}
+          >
+            {content}
+          </Chip>
+        }
+        renderContent={
+          <SitePanel
+            origin={origin}
+            host={host}
+            accounts={accounts}
+            close={() => setIsOpen(false)}
+            onPick={setPicked}
+          />
+        }
+      />
+      {picker}
+    </>
   );
 }
 
@@ -354,22 +431,24 @@ function WriteBack({
 
 type IPicked = IAppEventBusPayload[EAppEventBusNames.ConfirmAccountSelected];
 
-// With every site on the wallet's account, but the two apart, as the site could not use the wallet's: the site's window
-// ticks the site's own account. Pressing that one changes nothing at the site, so the app does not take the wallet along;
-// done here, and only for a press: closing the window leaves both as they were. Inside the wallet's own account scope.
+// With every site on the wallet's account, but the two apart, as the site could not use the wallet's: the site's list
+// has the site's own account as the one in use. Pressing that one changes nothing at the site, so the app does not take the wallet along;
+// done here, and only for a press: closing the list leaves both as they were. Inside the wallet's own account scope.
 function TickedToo({
   origin,
   wallet,
+  picking,
 }: {
   origin: string;
   wallet: IWalletAccount;
+  picking: IPicking;
 }) {
   const now = useRef(wallet);
   now.current = wallet;
   const { syncDappAccountToWallet } = useSyncDappAccountToHomeAccount();
   useEffect(() => {
     const onPicked = async (picked: IPicked) => {
-      if (!accountWindow.get()?.atSite) return;
+      if (!picking.current) return;
       const accounts =
         await backgroundApiProxy.serviceDApp.findInjectedAccountByOrigin(
           origin,
@@ -387,7 +466,7 @@ function TickedToo({
     return () => {
       appEventBus.off(EAppEventBusNames.ConfirmAccountSelected, listener);
     };
-  }, [origin, syncDappAccountToWallet]);
+  }, [origin, picking, syncDappAccountToWallet]);
   return null;
 }
 
@@ -403,12 +482,14 @@ function One({
   wallet,
   silent,
   last,
+  picking,
   onRead,
 }: ISayProps & {
   origin: string;
   stored: IConnectionAccountInfoWithNum;
   wallet: IWalletAccount;
   last: ILast;
+  picking: IPicking;
   onRead: (read: boolean) => void;
 }) {
   const {
@@ -427,7 +508,7 @@ function One({
   const account = apart ? (
     <OwnAccount {...props} />
   ) : (
-    <PickAccount {...props} />
+    <PickAccount {...props} picking={picking} />
   );
   return (
     <Group last={last}>
@@ -447,6 +528,7 @@ function View({ origin, host, silent }: ISiteProps & ISayProps) {
     origin,
   );
   const last = useRef<HTMLElement>(null);
+  const picking = useRef(false);
   // The one being read draws nothing for a moment, not even its place: what stood here goes only once that is drawn.
   const [read, setRead] = useState(false);
   if (!accounts) return <Group key="unknown" last={last} waiting />;
@@ -479,7 +561,9 @@ function View({ origin, host, silent }: ISiteProps & ISayProps) {
   return (
     <>
       {read ? null : <Group key="unknown" last={last} waiting />}
-      {kept ? <TickedToo origin={origin} wallet={wallet} /> : null}
+      {kept ? (
+        <TickedToo origin={origin} wallet={wallet} picking={picking} />
+      ) : null}
       <SyncDappAccountToHomeProvider
         origin={origin}
         dAppAccountInfos={accounts}
@@ -492,6 +576,7 @@ function View({ origin, host, silent }: ISiteProps & ISayProps) {
           wallet={wallet}
           silent={silent}
           last={last}
+          picking={picking}
           onRead={setRead}
         />
       </ConnectedAccountSelectorMirror>
