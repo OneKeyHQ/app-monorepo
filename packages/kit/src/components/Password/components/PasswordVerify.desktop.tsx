@@ -1,7 +1,7 @@
 // The desktop's lock screen has a passcode field of its own; anywhere else the passcode is asked for by the shared one.
 import type { ComponentProps } from 'react';
 
-import { PassField } from '@onekeyhq/kit/src/provider/Container/AppStateLockContainer/desktop/PassField';
+import { LockField } from '@onekeyhq/kit/src/provider/Container/AppStateLockContainer/desktop/LockField';
 import { EPasswordMode } from '@onekeyhq/shared/types/password';
 
 // @ts-ignore The explicit extension reaches the shared file instead of this one.
@@ -15,7 +15,7 @@ export default function PasswordVerify(
 ) {
   return props.inAppStateLock &&
     props.passwordMode === EPasswordMode.PASSWORD ? (
-    <PassField {...props} />
+    <LockField {...props} />
   ) : (
     <SharedVerify {...props} />
   );

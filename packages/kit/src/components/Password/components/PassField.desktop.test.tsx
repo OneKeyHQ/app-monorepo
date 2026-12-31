@@ -12,41 +12,26 @@ import {
   EPasswordVerifyStatus,
 } from '@onekeyhq/shared/types/password';
 
-import { PassField } from './PassField';
+import { LockField } from '../../../provider/Container/AppStateLockContainer/desktop/LockField';
 
-// jest maps every `@onekeyhq/components/...` onto one shared mock module, so this answers all of them.
-jest.mock('@onekeyhq/components', () => {
-  const { createElement } = jest.requireActual<typeof import('react')>('react');
-  const host = (name: string) => {
-    const Host = ({
-      align: _align,
-      size: _size,
-      variant: _variant,
-      ...props
-    }: object & { align?: string; size?: string; variant?: string }) =>
-      createElement(name, props);
-    Host.displayName = name;
-    return Host;
-  };
-  return {
-    FIRST_FRAME_ID: 'unl-boot',
-    Dialog: { confirm: jest.fn() },
-    Icon: () => null,
-    Glyph: ({ name }: { name: string }) =>
-      createElement('i', { 'data-glyph': name }),
-    Button: host('button'),
-    InputGroup: host('div'),
-    InputGroupAddon: host('div'),
-    InputGroupButton: (props: object) =>
-      createElement('button', { type: 'button', ...props, size: undefined }),
-    InputGroupInput: host('input'),
-    Spinner: () => createElement('i', { 'data-testid': 'spinner' }),
-    onVisibilityStateChange: () => () => undefined,
-    useForm:
-      jest.requireActual<typeof import('react-hook-form')>('react-hook-form')
-        .useForm,
-  };
-});
+import { PassField } from './PassField.desktop';
+
+// jest maps every `@onekeyhq/components/...` onto one shared mock: here the field is the real one.
+jest.mock('@onekeyhq/components', () => ({
+  ...jest.requireActual<object>(
+    '../../../../../components/src/desktop/PasscodeField',
+  ),
+  ...jest.requireActual<object>(
+    '../../../../../components/src/desktop/ui/button',
+  ),
+  FIRST_FRAME_ID: 'unl-boot',
+  Dialog: { confirm: jest.fn() },
+  Icon: () => null,
+  onVisibilityStateChange: () => () => undefined,
+  useForm:
+    jest.requireActual<typeof import('react-hook-form')>('react-hook-form')
+      .useForm,
+}));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
@@ -80,10 +65,9 @@ jest.mock('@onekeyhq/kit/src/hooks/useHandleAppStateActive', () => ({
 jest.mock('@onekeyhq/kit/src/views/Setting/hooks', () => ({
   inAppStateLockDialogProps: {},
 }));
-jest.mock(
-  '@onekeyhq/kit/src/components/Password/hooks/useClearInputValueAfterVerified',
-  () => ({ useClearInputValueAfterVerified: () => ({ current: null }) }),
-);
+jest.mock('../hooks/useClearInputValueAfterVerified', () => ({
+  useClearInputValueAfterVerified: () => ({ current: null }),
+}));
 
 const animate = jest.fn();
 const settle = () =>
@@ -91,10 +75,14 @@ const settle = () =>
     await jest.advanceTimersByTimeAsync(300);
   });
 
-const show = (props?: Partial<ComponentProps<typeof PassField>>) => {
+const show = (
+  props?: Partial<ComponentProps<typeof PassField>>,
+  Field: typeof PassField | typeof LockField = PassField,
+  container?: HTMLElement,
+) => {
   const calls = { onBiologyAuth: jest.fn(), onInputPasswordAuth: jest.fn() };
   const element = (more?: Partial<ComponentProps<typeof PassField>>) => (
-    <PassField
+    <Field
       authType={[]}
       inAppStateLock
       isEnable={false}
@@ -106,7 +94,7 @@ const show = (props?: Partial<ComponentProps<typeof PassField>>) => {
       {...more}
     />
   );
-  const view = render(element());
+  const view = render(element(), { container });
   const input = view.getByTestId('password-input') as HTMLInputElement;
   return {
     ...view,
@@ -141,7 +129,7 @@ afterEach(() => {
 
 it('has the focus at once, and what was typed before it was there', async () => {
   typeEarly('abc', false);
-  const { input, onInputPasswordAuth } = show();
+  const { input, onInputPasswordAuth } = show({}, LockField);
   expect(input.value).toBe('abc');
   expect(document.activeElement).toBe(input);
   await settle();
@@ -150,7 +138,7 @@ it('has the focus at once, and what was typed before it was there', async () => 
 
 it('sends what was sent before it was there, once', async () => {
   typeEarly('abc', true);
-  const { onInputPasswordAuth, now } = show();
+  const { onInputPasswordAuth, now } = show({}, LockField);
   await settle();
   now({ isEnable: true });
   await settle();
@@ -209,7 +197,7 @@ it('asks for the finger by itself, but not over what was typed early', async () 
   expect(asks.onBiologyAuth).toHaveBeenCalledTimes(1);
   asks.unmount();
   typeEarly('abc', false);
-  const typed = show({ isEnable: true });
+  const typed = show({ isEnable: true }, LockField);
   await settle();
   expect(typed.onBiologyAuth).not.toHaveBeenCalled();
 });
@@ -249,16 +237,58 @@ it('does not shake its head when Touch ID’s prompt is closed', async () => {
 });
 
 it('shows that it is checking only when that takes a while', () => {
-  const { input, queryByTestId, now } = show();
+  const { container, input, now } = show();
   fireEvent.change(input, { target: { value: 'typed' } });
   now({ status: { value: EPasswordVerifyStatus.VERIFYING } });
   act(() => {
     jest.advanceTimersByTime(140);
   });
-  expect(queryByTestId('spinner')).toBeNull();
+  expect(container.querySelector('[data-slot="spinner"]')).toBeNull();
   act(() => {
     jest.advanceTimersByTime(20);
   });
-  expect(queryByTestId('spinner')).not.toBeNull();
+  expect(container.querySelector('[data-slot="spinner"]')).not.toBeNull();
   expect(input.readOnly).toBe(true);
+});
+
+it('takes nothing that was typed at the lock’s door anywhere else', () => {
+  typeEarly('abc', true);
+  const { input } = show();
+  expect(input.value).toBe('');
+  expect(
+    document.querySelector<HTMLInputElement>('#unl-boot input')?.value,
+  ).toBe('abc');
+});
+
+it.each([
+  ['at the lock’s door', LockField, 2],
+  ['anywhere else', PassField, 1],
+])('shakes with what is around it only %s', async (_name, Field, times) => {
+  document.body.innerHTML =
+    '<div class="unl"><i class="unl-mark"></i><div id="here"></div></div>';
+  show(
+    { status: { value: EPasswordVerifyStatus.RETRY, message: 'not that one' } },
+    Field,
+    document.querySelector<HTMLElement>('#here') ?? undefined,
+  );
+  await settle();
+  expect(animate).toHaveBeenCalledTimes(times);
+});
+
+it('keeps the caret where it is as the passcode is shown', () => {
+  const { input, getByLabelText } = show();
+  fireEvent.change(input, { target: { value: 'typed' } });
+  input.setSelectionRange(2, 2);
+  fireEvent.click(getByLabelText('Show passcode'));
+  expect(input.type).toBe('text');
+  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2]);
+  fireEvent.click(getByLabelText('Hide passcode'));
+  expect(input.type).toBe('password');
+});
+
+it('keeps its dots once it was right and they are wiped', () => {
+  const { input, now } = show();
+  fireEvent.change(input, { target: { value: 'typed' } });
+  now({ status: { value: EPasswordVerifyStatus.VERIFIED } });
+  expect(input.placeholder).toBe('•••••');
 });
