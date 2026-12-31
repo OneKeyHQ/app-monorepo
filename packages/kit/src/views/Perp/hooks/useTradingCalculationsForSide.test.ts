@@ -19,6 +19,7 @@ const mockFormData = {
   orderMode: 'twap' as 'twap' | 'standard' | 'trigger',
   sizeInputMode: EPerpsSizeInputMode.MANUAL,
   size: '2',
+  bboUsdAmount: undefined as string | undefined,
   sizePercent: 0,
   triggerReduceOnly: false,
   scaleReduceOnly: false,
@@ -48,7 +49,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 }));
 
 jest.mock('./useOrderPrice', () => ({
-  useOrderPrice: () => ({ price: new BigNumber(90), error: undefined }),
+  useOrderPrice: (side: 'long' | 'short') => ({
+    price: new BigNumber(side === 'long' ? 90 : 91),
+    error: undefined,
+  }),
 }));
 
 jest.mock('./usePerpsAccountScopedActivePositions', () => ({
@@ -100,6 +104,7 @@ function setAccountMarkPrice() {
 describe('useTradingCalculationsForSide', () => {
   beforeEach(() => {
     mockFormData.orderMode = 'twap';
+    mockFormData.bboUsdAmount = undefined;
     mockFormData.sizeInputMode = EPerpsSizeInputMode.MANUAL;
     mockFormData.sizePercent = 0;
     mockFormData.triggerReduceOnly = false;
@@ -187,6 +192,25 @@ describe('useTradingCalculationsForSide', () => {
     const { result } = renderHook(() => useTradingCalculationsForSide('long'));
 
     expect(result.current.orderValue.toFixed()).toBe('180');
+  });
+
+  it('sizes the same BBO dollar amount at each button price without changing a fixed token order', () => {
+    mockFormData.orderMode = 'standard';
+    mockFormData.bboUsdAmount = '180';
+    setAccountMarkPrice();
+
+    const { result, rerender } = renderHook(() => ({
+      long: useTradingCalculationsForSide('long'),
+      short: useTradingCalculationsForSide('short'),
+    }));
+    expect(result.current.long.computedSizeForSide.toFixed()).toBe('2');
+    expect(result.current.short.computedSizeForSide.toFixed()).toBe('1.978');
+    expect(result.current.short.orderValue.toFixed()).toBe('179.998');
+
+    mockFormData.bboUsdAmount = undefined;
+    rerender(undefined);
+    expect(result.current.short.computedSizeForSide.toFixed()).toBe('2');
+    expect(result.current.short.orderValue.toFixed()).toBe('182');
   });
 
   it('does not rerender standard orders on TWAP market updates', () => {

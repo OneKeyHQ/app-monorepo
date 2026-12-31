@@ -52,6 +52,7 @@ export type ISizeInputMinimumOrderAction = {
   amountLabel: string;
   label: string;
   onPress: () => void;
+  forPrice?: (price: BigNumber) => ISizeInputMinimumOrderAction | undefined;
 };
 
 export function getMinimumOrderToastActionProps(
@@ -77,6 +78,8 @@ interface ISizeInputProps {
   side: ISide;
   symbol: string;
   onChange: (value: string) => void;
+  bboUsdAmount?: string;
+  onBboUsdAmountChange?: (amount?: string) => void;
   onDisplayValueChange?: (payload: ISizeInputDisplayValueChangePayload) => void;
   activeAsset: IPerpsActiveAssetAtom;
   isAssetCtxReady: boolean;
@@ -105,6 +108,8 @@ export const SizeInput = memo(
     testID,
     value,
     onChange,
+    bboUsdAmount,
+    onBboUsdAmountChange,
     onDisplayValueChange,
     symbol,
     activeAsset,
@@ -154,6 +159,7 @@ export const SizeInput = memo(
 
     const prevInputModeRef = useRef(inputMode);
     const prevValueRef = useRef(value);
+    const prevBboUsdRef = useRef(bboUsdAmount);
     const prevPriceRef = useRef(referencePrice);
     const prevLeverageRef = useRef(leverage);
     const preserveRawInputOnEmptyValueRef = useRef<'usd' | 'margin' | null>(
@@ -165,6 +171,12 @@ export const SizeInput = memo(
 
     const isSliderMode = sizeInputMode === 'slider';
     const replacePercentage = isSliderMode && Boolean(onSliderPercentChange);
+
+    const displayedUsd =
+      !isSliderMode && inputMode === 'usd' ? usdAmount : undefined;
+    useLayoutEffect(() => {
+      onBboUsdAmountChange?.(displayedUsd);
+    }, [displayedUsd, onBboUsdAmountChange]);
 
     const priceBN = useMemo(
       () => new BigNumber(referencePrice),
@@ -253,7 +265,15 @@ export const SizeInput = memo(
     // Effect: Sync external value changes + Token→USD/Margin calculation
     useEffect(() => {
       const valueChanged = value !== prevValueRef.current;
-      if (!valueChanged) return;
+      // The reference side can round to zero while the other side fills a
+      // lot. In that case resetting the form only clears the USD draft.
+      const usdCleared =
+        onBboUsdAmountChange &&
+        inputMode === 'usd' &&
+        prevBboUsdRef.current &&
+        !bboUsdAmount;
+      prevBboUsdRef.current = bboUsdAmount;
+      if (!valueChanged && !usdCleared) return;
 
       setTokenAmount(value);
       prevValueRef.current = value;
@@ -263,6 +283,7 @@ export const SizeInput = memo(
         preserveRawInputOnEmptyValueRef.current = null;
 
         if (
+          !usdCleared &&
           isUserTyping &&
           ((preserveRawInputMode === 'usd' &&
             inputMode === 'usd' &&
@@ -302,6 +323,8 @@ export const SizeInput = memo(
       }
     }, [
       value,
+      bboUsdAmount,
+      onBboUsdAmountChange,
       inputMode,
       isUserTyping,
       usdAmount,
@@ -490,43 +513,58 @@ export const SizeInput = memo(
       [applyManualInputValue, isSliderMode, onChange, replacePercentage],
     );
 
-    const minimumOrderSuggestion = useMemo(() => {
-      if (!hasValidPrice || isDisabled) return undefined;
-
-      return getPerpsMinimumOrderSuggestion({
-        price: priceBN,
-        szDecimals,
-        minimumNotional: minimumOrderNotional,
-        inputMode,
-        leverage,
-        symbol,
-      });
-    }, [
-      hasValidPrice,
-      inputMode,
-      isDisabled,
-      leverage,
-      minimumOrderNotional,
-      priceBN,
-      symbol,
-      szDecimals,
-    ]);
-    const inputAccessoryAction = useMemo(
-      () =>
-        minimumOrderSuggestion
-          ? {
-              testID: MINIMUM_ACTION_TEST_ID,
-              amountLabel: minimumOrderSuggestion.label,
-              label: intl.formatMessage(
-                { id: ETranslations.perp_size_least },
-                { amount: minimumOrderSuggestion.label },
-              ),
-              onPress: () =>
-                applyManualInputValue(minimumOrderSuggestion.displayValue),
+    const getMinimumOrderAction = useCallback(
+      (bboPrice?: BigNumber) => {
+        if (isDisabled) return undefined;
+        const suggestion = getPerpsMinimumOrderSuggestion({
+          price: bboPrice ?? priceBN,
+          szDecimals,
+          minimumNotional: minimumOrderNotional,
+          inputMode,
+          leverage,
+          symbol,
+        });
+        if (!suggestion) return undefined;
+        return {
+          testID: MINIMUM_ACTION_TEST_ID,
+          amountLabel: suggestion.label,
+          label: intl.formatMessage(
+            { id: ETranslations.perp_size_least },
+            { amount: suggestion.label },
+          ),
+          onPress: () => {
+            // A BBO toast can outlive a unit switch. Fill the active field.
+            if (bboPrice && inputMode !== prevInputModeRef.current) {
+              const current = minimumOrderActionRef?.current;
+              const action = current?.forPrice
+                ? current.forPrice(bboPrice)
+                : current;
+              action?.onPress();
+              return;
             }
-          : undefined,
-      [applyManualInputValue, intl, minimumOrderSuggestion],
+            applyManualInputValue(suggestion.displayValue);
+          },
+        };
+      },
+      [
+        applyManualInputValue,
+        inputMode,
+        intl,
+        isDisabled,
+        leverage,
+        minimumOrderActionRef,
+        minimumOrderNotional,
+        priceBN,
+        symbol,
+        szDecimals,
+      ],
     );
+    const inputAccessoryAction = useMemo(() => {
+      const action = getMinimumOrderAction();
+      return action && onBboUsdAmountChange && inputMode !== 'margin'
+        ? { ...action, forPrice: getMinimumOrderAction }
+        : action;
+    }, [getMinimumOrderAction, inputMode, onBboUsdAmountChange]);
     const keypadShortcuts = useMemo(
       () =>
         onSliderPercentChange

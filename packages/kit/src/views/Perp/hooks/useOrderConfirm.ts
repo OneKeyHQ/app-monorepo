@@ -616,6 +616,11 @@ function useOrderConfirmWithMarketDataFreshness({
 
       let effectiveFormData = {
         ...formDataSnapshot,
+        // Manual submission reads size. Keep the quantity reviewed for this side.
+        size:
+          formDataSnapshot.bboUsdAmount === undefined
+            ? formDataSnapshot.size
+            : formDataSnapshot.reviewedSize,
         price: effectivePrice,
       };
 
