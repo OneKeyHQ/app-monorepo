@@ -39,6 +39,18 @@ describe('wallet shell drag selection', () => {
     expect(startSelection(label.firstChild!)).toBe(true);
   });
 
+  it('preserves the selection for Shift-click extension into padding', () => {
+    shell.body.innerHTML = '<span>Wallet</span>';
+    const label = shell.querySelector('span')!;
+    const selection = shell.getSelection()!;
+    selection.selectAllChildren(label);
+    label.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, shiftKey: true }),
+    );
+    expect(startSelection(label)).toBe(true);
+    expect(selection.toString()).toBe('Wallet');
+  });
+
   it('leaves selection alone without a pointer press and inside editors', () => {
     shell.body.innerHTML = '<div></div><input><textarea></textarea><b></b>';
     const idle = shell.querySelector('div')!;

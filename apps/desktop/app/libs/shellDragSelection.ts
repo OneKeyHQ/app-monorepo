@@ -9,7 +9,8 @@ export function installShellDragSelection(document: Document) {
   document.addEventListener(
     'pointerdown',
     (event) => {
-      pressed = event.button === 0 ? event.target : null;
+      // Shift-click extends the existing selection, even into padding.
+      pressed = event.button === 0 && !event.shiftKey ? event.target : null;
     },
     true,
   );
