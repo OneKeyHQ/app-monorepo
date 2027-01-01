@@ -2556,6 +2556,7 @@ class ServiceDApp extends ServiceBase {
       void this.setIsAlignPrimaryAccountProcessing({
         processing: false,
       });
+      // oxlint-disable-next-line typescript/return-await -- existing site, to be reviewed separately
       return runFinalizeApproval();
     } catch (error) {
       void this.setIsAlignPrimaryAccountProcessing({

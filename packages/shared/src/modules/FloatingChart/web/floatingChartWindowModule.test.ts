@@ -63,9 +63,13 @@ describe('floating chart in a window of the page', () => {
 
   beforeAll(() => {
     globalThis.addEventListener = ((_type: string, listener: () => void) =>
-      pageListeners.add(listener)) as unknown as typeof addEventListener;
+      pageListeners.add(
+        listener,
+      )) as unknown as typeof globalThis.addEventListener;
     globalThis.removeEventListener = ((_type: string, listener: () => void) =>
-      pageListeners.delete(listener)) as unknown as typeof removeEventListener;
+      pageListeners.delete(
+        listener,
+      )) as unknown as typeof globalThis.removeEventListener;
   });
 
   beforeEach(() => {

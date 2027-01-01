@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 
-import type React from 'react';
+import type * as React from 'react';
 
 import { fireEvent, render } from '@testing-library/react';
 

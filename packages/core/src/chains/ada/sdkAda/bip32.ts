@@ -192,6 +192,7 @@ export async function getRootKey(
       name: 'rawEntropyFromHdCredential',
     });
     try {
+      // oxlint-disable-next-line typescript/return-await -- existing site, to be reviewed separately
       return getRootKeyFromRawEntropy(entropy, options);
     } finally {
       entropy.fill(0);

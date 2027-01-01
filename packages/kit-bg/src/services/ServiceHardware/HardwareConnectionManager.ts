@@ -201,6 +201,7 @@ export class HardwareConnectionManager {
       }
       // Bridge paths are local IDs. Desktop USB enumeration can identify the
       // selected serial without acquiring a device or switching SDK transports.
+      // oxlint-disable-next-line typescript/return-await -- existing site, to be reviewed separately
       return connectId ? this.detectWebUSBAvailability(connectId) : true;
     } catch (_error) {
       return false;

@@ -83,7 +83,6 @@ yalc.lock
 stats.json
 stats.html
 .java-version
-.eslintcache
 .oxlintrc.*.tmp.json
 tsconfig.tsbuildinfo
 

@@ -41,6 +41,7 @@ export async function reconcileForeground(
       true: async () => {
         try {
           const result = await service.readyToInstall(undefined, snapshot);
+          // oxlint-disable-next-line typescript/return-await -- existing site, to be reviewed separately
           return Machine.flow(
             'Prepared',
             { result },

@@ -459,6 +459,27 @@ describe('onekey/no-new-persisted-jotai-atom', () => {
   );
 });
 
+describe('onekey/no-default-react-import', () => {
+  const rule = 'no-default-react-import';
+  tester.run(rule, plugin.rules[rule], {
+    valid: [
+      "import { useState } from 'react';",
+      "import * as React from 'react';",
+      "import { default as React } from './react';",
+      "import ReactDOM from 'react-dom';",
+      "import 'react';",
+    ],
+    invalid: [
+      "import React from 'react';",
+      "import React, { useState } from 'react';",
+      "import React, * as ReactNamespace from 'react';",
+    ].map((code) => ({
+      code,
+      errors: [{ message: 'Default React import not allowed.' }],
+    })),
+  });
+});
+
 const jsxTester = new RuleTester({
   parserOptions: {
     ecmaVersion: 2022,

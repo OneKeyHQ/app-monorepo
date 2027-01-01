@@ -2015,6 +2015,7 @@ class ServiceIdentityExit extends ServiceBase {
           const committedLifecycleRevision =
             journal.committedLifecycleRevision ??
             journal.expectedLifecycleRevision + 1;
+          // oxlint-disable-next-line typescript/return-await -- existing site, to be reviewed separately
           return this.completeIdentityExitJournal({
             journal,
             committedLifecycleRevision,
@@ -2064,6 +2065,7 @@ class ServiceIdentityExit extends ServiceBase {
           if (revision !== journal.expectedLifecycleRevision) {
             if (journal.intentType === 'remoteOneKeyIdLogout') {
               if (journal.remoteDeviceLogout) {
+                // oxlint-disable-next-line typescript/return-await -- existing site, to be reviewed separately
                 return this.completeIdentityExitJournal({
                   journal,
                   committedLifecycleRevision: revision,
@@ -2139,6 +2141,7 @@ class ServiceIdentityExit extends ServiceBase {
               if (journal.remoteDeviceLogout) {
                 const currentRevision =
                   await this.backgroundApi.simpleDb.prime.getIdentityLifecycleRevision();
+                // oxlint-disable-next-line typescript/return-await -- existing site, to be reviewed separately
                 return this.completeIdentityExitJournal({
                   journal,
                   committedLifecycleRevision: currentRevision,

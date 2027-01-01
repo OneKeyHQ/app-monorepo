@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
-import React, { useState } from 'react';
+import * as React from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';

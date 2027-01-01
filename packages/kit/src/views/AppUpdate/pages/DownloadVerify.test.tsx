@@ -3,7 +3,7 @@
  */
 /* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-member-access, import/first */
 
-import React from 'react';
+import * as React from 'react';
 import type { ReactNode } from 'react';
 
 import { act, fireEvent, render } from '@testing-library/react';

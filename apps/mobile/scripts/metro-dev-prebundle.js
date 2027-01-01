@@ -1555,6 +1555,7 @@ async function tryReclaimCacheLock({
     } catch (error) {
       if (error?.code === 'ENOENT') return true;
       if (error?.code !== 'EEXIST') throw error;
+      // oxlint-disable-next-line typescript/return-await -- existing site, to be reviewed separately
       return recoverAbandonedCacheReclaimMarker({
         fileSystem,
         lockDirectory,

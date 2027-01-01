@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 
-import React, { type ReactNode } from 'react';
+import * as React from 'react';
+import type { ReactNode } from 'react';
 
 import { act, render, screen } from '@testing-library/react';
 

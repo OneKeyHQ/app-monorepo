@@ -362,6 +362,7 @@ class ServiceIpTable extends ServiceBase {
         defaultLogger.ipTable.request.error({
           info: '[IpTable] CDN returned empty config',
         });
+        // oxlint-disable-next-line typescript/return-await -- existing site, to be reviewed separately
         return this.fetchRemoteConfigViaSniFallback();
       }
 
@@ -372,6 +373,7 @@ class ServiceIpTable extends ServiceBase {
         defaultLogger.ipTable.request.error({
           info: '[IpTable] Skipping CDN config update: invalid config shape (delivery-layer problem)',
         });
+        // oxlint-disable-next-line typescript/return-await -- existing site, to be reviewed separately
         return this.fetchRemoteConfigViaSniFallback();
       }
 

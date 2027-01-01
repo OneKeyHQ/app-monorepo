@@ -108,8 +108,8 @@ to stage and verify the final diff.
 - `yarn lint` - Full project check for CI. For agent validation use the profiles
   above; use lower-level lint/type commands to diagnose a failed gate.
 
-- Do not run `yarn eslint`, `npx eslint`, or `node_modules/.bin/eslint`.
-  ESLint entries are legacy compatibility remnants.
+- Oxlint is the only linter. Do not run `npx eslint`. The `eslint` package stays
+  only for the Oxlint JS plugins and the `RuleTester` tests.
 
 ### Other Tools
 
