@@ -743,3 +743,23 @@ it('states where the description action starts instead of leaving it to the sepa
   expect(activityRow().descriptionActionKey).toBeUndefined();
   expect(activityRow().descriptionActionStart).toBeUndefined();
 });
+
+it('uses the not-received section title only in receive history', () => {
+  mockStatus = 'Pending';
+  const { rerender } = render(
+    <NativeHistoryList
+      {...baseProps}
+      receiveHistory={{ pendingTitle: '尚未到账', compact: true }}
+    />,
+  );
+  expect(mockSnapshot.rows[0]).toMatchObject({
+    type: 'sectionHeader',
+    title: '尚未到账',
+    titleLoading: true,
+  });
+  rerender(<NativeHistoryList {...baseProps} />);
+  expect(mockSnapshot.rows[0]).toMatchObject({
+    type: 'sectionHeader',
+    title: 'global.confirming',
+  });
+});

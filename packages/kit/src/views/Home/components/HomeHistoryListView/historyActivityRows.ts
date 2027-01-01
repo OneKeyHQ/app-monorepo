@@ -204,6 +204,7 @@ function foldSecondaryAmount(amounts: IHistoryAmount[]): IHistoryAmount[] {
 function buildHistoryActivityRowUnchecked({
   history,
   receiveHistory,
+  compactReceipt,
   intl,
   tableLayout,
   isUTXO,
@@ -216,6 +217,7 @@ function buildHistoryActivityRowUnchecked({
 }: {
   history: IAccountHistoryTx;
   receiveHistory?: boolean;
+  compactReceipt?: boolean;
   intl: IntlShape;
   tableLayout: boolean;
   isUTXO?: boolean;
@@ -641,13 +643,7 @@ function buildHistoryActivityRowUnchecked({
         (asset) => !asset.isNative && !new BigNumber(asset.price ?? 0).gt(0),
       );
     if (pending) {
-      const confirming = label(ETranslations.global_confirming);
-      // The full state is also present on the section header. Keep the
-      // single-line status readable beside amounts on compact phones.
-      title =
-        confirming.length > 16
-          ? label(ETranslations.global_pending)
-          : confirming;
+      title = label(ETranslations.global_confirming);
       amounts = amounts.map((amount) =>
         amount.tone === 'positive'
           ? {
@@ -673,7 +669,9 @@ function buildHistoryActivityRowUnchecked({
   }
   const time = decodedTx.updatedAt ?? decodedTx.createdAt;
   const shortAddress =
-    accountUtils.shortenAddress({ address }) || shieldedTargetLabel;
+    receiveHistory && compactReceipt && address && address.length > 7
+      ? `${address.slice(0, 3)}…${address.slice(-3)}`
+      : accountUtils.shortenAddress({ address }) || shieldedTargetLabel;
   const timeText =
     time && (receiveHistory || tableLayout || !shortAddress)
       ? formatTime(new Date(time), {
@@ -717,7 +715,7 @@ function buildHistoryActivityRowUnchecked({
           fontSize: tableLayout ? 14 : 16,
           lineHeight: tableLayout ? 20 : 24,
           fontWeight: 'medium',
-          lines: 1,
+          lines: receiveHistory && status === EDecodedTxStatus.Pending ? 2 : 1,
         },
         description: { fontSize: 14, lineHeight: 20, lines: 1 },
         // Native renderers center glyphs only in lines given an explicit

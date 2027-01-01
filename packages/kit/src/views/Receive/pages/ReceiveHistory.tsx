@@ -15,6 +15,7 @@ import {
   Toast,
   XStack,
   YStack,
+  useMedia,
 } from '@onekeyhq/components';
 import {
   useCurrencyPersistAtom,
@@ -66,6 +67,17 @@ const HistoryList = withBrowserProvider(NativeHistoryList);
 function ReceiveHistory() {
   const intl = useIntl();
   const navigation = useAppNavigation();
+  const { gtSm } = useMedia();
+  const receiptOptions = useMemo(
+    () => ({
+      compact: !gtSm,
+      pendingTitle: receiptMessage(
+        intl,
+        ETranslationsMock.receive_history_pending__title,
+      ),
+    }),
+    [gtSm, intl],
+  );
   const { params, key } =
     useRoute<
       RouteProp<IModalReceiveParamList, EModalReceiveRoutes.ReceiveHistory>
@@ -91,7 +103,6 @@ function ReceiveHistory() {
       filterScam: settings.isFilterScamHistoryEnabled,
       filterLowValue: settings.isFilterLowValueHistoryEnabled,
       sourceCurrency: settings.currencyInfo.id,
-      currencyMap,
     }),
     [
       accountId,
@@ -100,7 +111,6 @@ function ReceiveHistory() {
       settings.isFilterScamHistoryEnabled,
       settings.isFilterLowValueHistoryEnabled,
       settings.currencyInfo.id,
-      currencyMap,
     ],
   );
   const {
@@ -112,7 +122,9 @@ function ReceiveHistory() {
     onFirstPageResponse,
   } = useHistoryListLoadMore({
     enabled: true,
+    preserveExhaustedPage: true,
     ...query,
+    currencyMap,
     onAddressMap: (data) => updateAddressesInfo({ data, merge: true }),
     onLoadMoreError: () =>
       Toast.error({
@@ -136,14 +148,22 @@ function ReceiveHistory() {
         const response =
           await backgroundApiProxy.serviceHistory.fetchAccountHistory({
             ...query,
+            currencyMap,
             isManualRefresh,
           });
+        // The background already updated shared history. Notify home even
+        // when this screen has since closed or another request took over.
+        if (response.accountsWithChangedTxs.length) {
+          appEventBus.emit(EAppEventBusNames.RefreshTokenList, {
+            accounts: response.accountsWithChangedTxs,
+          });
+        }
         return { query, response };
       } catch {
         return { query, response: null };
       }
     },
-    [query],
+    [query, currencyMap],
     {
       watchLoading: true,
       pollingInterval: POLLING_INTERVAL_FOR_HISTORY,
@@ -165,11 +185,6 @@ function ReceiveHistory() {
       isIndexer: response.isIndexer,
     });
     if (response.addressMap) updateAddressesInfo({ data: response.addressMap });
-    if (response.accountsWithChangedTxs.length) {
-      appEventBus.emit(EAppEventBusNames.RefreshTokenList, {
-        accounts: response.accountsWithChangedTxs,
-      });
-    }
   }, [response, onFirstPageResponse, updateAddressesInfo]);
 
   const refresh = useCallback(() => {
@@ -198,18 +213,27 @@ function ReceiveHistory() {
   );
 
   const retry = intl.formatMessage({ id: ETranslations.global_retry });
+  const failed = response === null;
   const footer = (
     <YStack alignItems="center" px="$pagePadding" py="$4" gap="$2">
-      {hasMore ? (
-        <HistoryFilterLoadMore isLoading={isLoadingMore} onPress={loadMore} />
-      ) : null}
       {rows.length ? (
         <SizableText size="$bodySm" color="$textSubdued" textAlign="center">
           {intl.formatMessage({
             id: ETranslations.wallet_history_footer_view_full_history_in_explorer,
           })}
         </SizableText>
-      ) : null}
+      ) : (
+        <Button
+          testID={ReceiveTestIDs.HistoryRetry}
+          variant="primary"
+          loading={isLoading}
+          onPress={refresh}
+        >
+          {failed
+            ? retry
+            : intl.formatMessage({ id: ETranslations.global_refresh })}
+        </Button>
+      )}
       {isUtxo ? (
         <SizableText size="$bodySm" color="$textSubdued" textAlign="center">
           {receiptMessage(
@@ -219,13 +243,25 @@ function ReceiveHistory() {
         </SizableText>
       ) : null}
       <Button
-        testID="receive-history-explorer"
+        testID={ReceiveTestIDs.HistoryExplorer}
+        variant="secondary"
         size="small"
         iconAfter="OpenOutline"
         onPress={() => openExplorerAddressUrl({ networkId, address })}
       >
         {intl.formatMessage({ id: ETranslations.global_block_explorer })}
       </Button>
+      {hasMore ? (
+        <HistoryFilterLoadMore
+          isLoading={isLoadingMore}
+          onPress={loadMore}
+          variant="tertiary"
+          label={receiptMessage(
+            intl,
+            ETranslationsMock.receive_history_older__action,
+          )}
+        />
+      ) : null}
     </YStack>
   );
 
@@ -235,36 +271,21 @@ function ReceiveHistory() {
   } else if (!rows.length) {
     content = (
       <ScrollView>
-        {response === null ? (
-          <Empty
-            title={receiptMessage(
-              intl,
-              ETranslationsMock.receive_history_failed__msg,
-            )}
-            button={
-              <Button
-                testID={ReceiveTestIDs.HistoryRetry}
-                mt="$4"
-                onPress={refresh}
-                loading={isLoading}
-              >
-                {retry}
-              </Button>
-            }
-          />
-        ) : (
-          <Empty
-            title={receiptMessage(
-              intl,
-              ETranslationsMock.receive_history_empty__title,
-            )}
-            description={receiptMessage(
-              intl,
-              ETranslationsMock.receive_history_empty__desc,
-            )}
-            button={footer}
-          />
-        )}
+        <Empty
+          title={receiptMessage(
+            intl,
+            failed
+              ? ETranslationsMock.receive_history_failed__title
+              : ETranslationsMock.receive_history_empty__title,
+          )}
+          description={receiptMessage(
+            intl,
+            failed
+              ? ETranslationsMock.receive_history_failed__desc
+              : ETranslationsMock.receive_history_empty__desc,
+          )}
+          button={footer}
+        />
       </ScrollView>
     );
   } else {
@@ -275,7 +296,7 @@ function ReceiveHistory() {
       >
         <HistoryList
           data={rows}
-          receiveHistory
+          receiveHistory={receiptOptions}
           initialized
           hideValue
           accountId={accountId}
@@ -303,7 +324,7 @@ function ReceiveHistory() {
             icon="RefreshCcwOutline"
             variant="tertiary"
             title={intl.formatMessage({ id: ETranslations.global_refresh })}
-            testID="receive-history-refresh"
+            testID={ReceiveTestIDs.HistoryRefresh}
             onPress={refresh}
             loading={isLoading}
           />

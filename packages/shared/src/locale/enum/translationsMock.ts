@@ -4,7 +4,10 @@ export enum ETranslationsMock {
   receive_history__title = 'Receive history',
   receive_history_empty__title = 'No recent payments found',
   receive_history_empty__desc = 'New transfers can take a moment to appear. Check the token and network the payer used, or view your address on the block explorer.',
-  receive_history_failed__msg = "Couldn't load. We can't tell yet if the payment arrived.",
+  receive_history_failed__title = "Couldn't load",
+  receive_history_failed__desc = "We can't tell yet if the payment arrived. Retry, or check the block explorer.",
+  receive_history_older__action = 'View older records',
+  receive_history_pending__title = 'Not received yet',
   receive_history_stale__msg = 'Update failed. Showing the last results.',
   receive_history_address_scope__desc = 'The list includes all addresses in this account. The block explorer shows only the current address.',
 

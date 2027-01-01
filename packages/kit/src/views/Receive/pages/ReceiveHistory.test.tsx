@@ -1,9 +1,12 @@
 /** @jest-environment jsdom */
 import type { ReactNode } from 'react';
 
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 
+import { POLLING_INTERVAL_FOR_HISTORY } from '@onekeyhq/shared/src/consts/walletConsts';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
+
+import { ReceiveTestIDs } from '../testIDs';
 
 import ReceiveHistory from './ReceiveHistory';
 
@@ -21,7 +24,11 @@ const route = {
   isUtxo: false,
 };
 const mockRoute = { params: route, key: 'receive' };
-const mockMap = {};
+let mockMap = { rate: 1 };
+const mockEmit = jest.fn<void, [string, unknown]>();
+jest.mock('../../../hooks/useRouteIsFocused', () => ({
+  useRouteIsFocusedWhenEnabled: () => true,
+}));
 jest.mock('@react-navigation/core', () => ({ useRoute: () => mockRoute }));
 jest.mock('@onekeyhq/components', () => {
   const el = jest.requireActual<typeof import('react')>('react').createElement;
@@ -31,12 +38,28 @@ jest.mock('@onekeyhq/components', () => {
     children,
     onPress,
     testID,
+    variant,
   }: {
     children?: ReactNode;
     onPress: () => void;
     testID?: string;
-  }) => el('button', { 'data-testid': testID, onClick: onPress }, children);
+    variant?: string;
+  }) =>
+    el(
+      'button',
+      { 'data-testid': testID, 'data-variant': variant, onClick: onPress },
+      children,
+    );
   return {
+    getCurrentVisibilityState: () => true,
+    onVisibilityStateChange: () => () => {},
+    useMedia: () => ({ gtSm: false }),
+    useNetInfo: () => ({ isRawInternetReachable: true }),
+    useDeferredPromise: () => ({
+      resolve: jest.fn(),
+      reset: jest.fn(),
+      promise: Promise.resolve(),
+    }),
     XStack: Box,
     YStack: Box,
     SizableText: Box,
@@ -101,8 +124,8 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   ],
 }));
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
-  appEventBus: { emit: jest.fn() },
-  EAppEventBusNames: {},
+  appEventBus: { emit: (name: string, data: unknown) => mockEmit(name, data) },
+  EAppEventBusNames: { RefreshTokenList: 'refresh' },
 }));
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -136,8 +159,20 @@ jest.mock('../../Home/components/HistoryFilter/HistoryFilterStates', () => {
   const el = jest.requireActual<typeof import('react')>('react').createElement;
   return {
     HistoryFilterLoading: () => null,
-    HistoryFilterLoadMore: ({ onPress }: { onPress: () => void }) =>
-      el('button', { onClick: onPress }, 'More'),
+    HistoryFilterLoadMore: ({
+      onPress,
+      label,
+      variant,
+    }: {
+      onPress: () => void;
+      label?: string;
+      variant?: string;
+    }) =>
+      el(
+        'button',
+        { onClick: onPress, 'data-variant': variant },
+        label ?? 'More',
+      ),
   };
 });
 // historyFilterUtils also imports the full activity renderer and its atom
@@ -164,21 +199,6 @@ jest.mock('../../Home/components/HomeHistoryListView/NativeHistoryList', () => {
       ),
   };
 });
-jest.mock('../../../hooks/usePromiseResult', () => {
-  const React = jest.requireActual<typeof import('react')>('react');
-  return {
-    usePromiseResult: (fn: () => Promise<unknown>) => {
-      const [result, set] = React.useState<unknown>();
-      const initial = React.useRef(fn);
-      const run = async () => set(await fn());
-      React.useEffect(() => {
-        void initial.current().then(set);
-      }, []);
-      return { result, run, isLoading: false };
-    },
-  };
-});
-
 function page(id: string, more = false, contract = route.tokenIdOnNetwork) {
   return {
     accountsWithChangedTxs: [],
@@ -194,7 +214,7 @@ function page(id: string, more = false, contract = route.tokenIdOnNetwork) {
             {
               assetTransfer: {
                 sends: [],
-                receives: [{ tokenIdOnNetwork: contract }],
+                receives: [{ tokenIdOnNetwork: contract, amount: '2' }],
               },
             },
           ],
@@ -209,6 +229,8 @@ describe('Receive history screen', () => {
   beforeEach(() => {
     mockRoute.params = route;
     mockFetch.mockReset();
+    mockEmit.mockReset();
+    mockMap = { rate: 1 };
     mockExplorer.mockReset();
     mockToast.mockReset();
   });
@@ -250,7 +272,7 @@ describe('Receive history screen', () => {
       address: route.address,
     });
     fireEvent.click(screen.getByTestId('receive-history-refresh'));
-    await screen.findByText('查询失败，暂时无法确认是否到账');
+    await screen.findByText('查询失败');
     expect(screen.queryByText('暂未查到近期收款')).toBeNull();
     expect(screen.queryByText('wrong')).toBeNull();
   });
@@ -264,9 +286,9 @@ describe('Receive history screen', () => {
         .mockRejectedValueOnce(new Error('offline'))
         .mockResolvedValueOnce(page('older'));
       const screen = render(<ReceiveHistory />);
-      fireEvent.click(await screen.findByText('More'));
+      fireEvent.click(await screen.findByText(/More|查看更早记录/));
       await waitFor(() => expect(mockToast).toHaveBeenCalled());
-      fireEvent.click(screen.getByText('More'));
+      fireEvent.click(screen.getByText(/More|查看更早记录/));
       await screen.findByText('older');
       expect(mockFetch).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -279,7 +301,7 @@ describe('Receive history screen', () => {
           cursor: 'abc',
         }),
       );
-      expect(screen.queryByText('More')).toBeNull();
+      expect(screen.queryByText(/More|查看更早记录/)).toBeNull();
       expect(Boolean(screen.queryByText('first'))).toBe(!filtered);
     },
   );
@@ -298,4 +320,113 @@ describe('Receive history screen', () => {
     await screen.findByText('暂未查到近期收款');
     expect(screen.getByText(/浏览器只显示当前地址/)).toBeDefined();
   });
+
+  it('offers a primary refresh, explorer and older records only while available', async () => {
+    mockFetch
+      .mockResolvedValueOnce(page('other', true, '0xfake'))
+      .mockResolvedValueOnce(page('new'));
+    const screen = render(<ReceiveHistory />);
+    const refresh = await screen.findByText('global.refresh');
+    expect(refresh.getAttribute('data-variant')).toBe('primary');
+    expect(
+      screen.getByText('global.block_explorer').getAttribute('data-variant'),
+    ).toBe('secondary');
+    expect(
+      (await screen.findByText('查看更早记录')).getAttribute('data-variant'),
+    ).toBe('tertiary');
+    fireEvent.click(refresh);
+    await screen.findByText('new');
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isManualRefresh: true }),
+    );
+    await waitFor(() => expect(screen.queryByText('查看更早记录')).toBeNull());
+  });
+  it('keeps the QR explorer and BTC scope below a failed first query', async () => {
+    mockRoute.params = {
+      ...route,
+      isUtxo: true,
+      networkId: 'btc--0',
+      address: 'bc1qexample',
+      symbol: 'BTC',
+      tokenIdOnNetwork: '',
+    };
+    mockFetch.mockRejectedValueOnce(new Error('offline'));
+    const screen = render(<ReceiveHistory />);
+    await screen.findByText('查询失败');
+    expect(screen.getByText(/暂时无法确认是否到账，请重试/)).toBeDefined();
+    expect(screen.getByText(/浏览器只显示当前地址/)).toBeDefined();
+    expect(screen.getByText('global.retry').getAttribute('data-variant')).toBe(
+      'primary',
+    );
+    fireEvent.click(screen.getByTestId('receive-history-explorer'));
+    expect(mockExplorer).toHaveBeenCalledWith({
+      address: 'bc1qexample',
+      networkId: 'btc--0',
+    });
+  });
+  it('centralizes both history control IDs', () => {
+    expect(ReceiveTestIDs).toMatchObject({
+      HistoryExplorer: 'receive-history-explorer',
+      HistoryRefresh: 'receive-history-refresh',
+    });
+  });
+  it('notifies home even if the completed fetch outlives the screen', async () => {
+    const changed = [
+      { accountId: route.accountId, networkId: route.networkId },
+    ];
+    mockFetch.mockResolvedValueOnce({
+      ...page('new'),
+      accountsWithChangedTxs: changed,
+    });
+    const screen = render(<ReceiveHistory />);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    screen.unmount();
+    await waitFor(() =>
+      expect(mockEmit).toHaveBeenCalledWith('refresh', { accounts: changed }),
+    );
+  });
+  it('keeps the first and older pages after updated rates and an unsuccessful refresh', async () => {
+    mockFetch
+      .mockResolvedValueOnce(page('first', true))
+      .mockResolvedValueOnce(page('older'))
+      .mockRejectedValueOnce(new Error('offline'));
+    const screen = render(<ReceiveHistory />);
+    fireEvent.click(await screen.findByText(/More|查看更早记录/));
+    await screen.findByText('older');
+    mockMap = { rate: 2 };
+    screen.rerender(<ReceiveHistory />);
+    expect(screen.getByText('first')).toBeDefined();
+    await screen.findByText('更新失败，以下为上次结果');
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ currencyMap: mockMap }),
+    );
+    expect(screen.getByText('older')).toBeDefined();
+  });
+  it.each([true, false])(
+    'keeps the last page closed across real polls (new ids=%s)',
+    async (newIds) => {
+      jest.useFakeTimers();
+      try {
+        mockFetch
+          .mockResolvedValueOnce(page('first', true))
+          .mockResolvedValueOnce(page(newIds ? 'older' : 'first'))
+          .mockResolvedValue(page('first', true));
+        const screen = render(<ReceiveHistory />);
+        fireEvent.click(await screen.findByText(/More|查看更早记录/));
+        await waitFor(() =>
+          expect(screen.queryByText(/More|查看更早记录/)).toBeNull(),
+        );
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(
+            POLLING_INTERVAL_FOR_HISTORY * 2 + 100,
+          );
+        });
+        expect(mockFetch.mock.calls.length).toBeGreaterThanOrEqual(4);
+        expect(screen.queryByText(/More|查看更早记录/)).toBeNull();
+        if (newIds) expect(screen.getByText('older')).toBeDefined();
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
 });

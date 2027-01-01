@@ -245,7 +245,7 @@ function PendingActionsController({
 export function NativeHistoryList(
   props: IHomeHistoryListViewProps & {
     refreshEnabled?: boolean;
-    receiveHistory?: boolean;
+    receiveHistory?: { pendingTitle: string; compact: boolean };
     isAllNetworks?: boolean;
     hideUndatedHeaders?: boolean;
     webScrollHost?: HTMLElement | null;
@@ -482,7 +482,8 @@ export function NativeHistoryList(
           history.id,
           buildHistoryActivityRow({
             history,
-            receiveHistory,
+            receiveHistory: !!receiveHistory,
+            compactReceipt: receiveHistory?.compact,
             intl,
             tableLayout,
             isUTXO:
@@ -645,7 +646,8 @@ export function NativeHistoryList(
             ...(!platformEnv.isNative ? { pressDisabled: true } : {}),
             titleLoading: pending,
             title: pending
-              ? intl.formatMessage({ id: ETranslations.global_confirming })
+              ? (receiveHistory?.pendingTitle ??
+                intl.formatMessage({ id: ETranslations.global_confirming }))
               : section.title || intl.formatMessage({ id: section.titleKey }),
             style: {
               container: { contentVerticalAlignment: 'bottom' },
@@ -800,6 +802,7 @@ export function NativeHistoryList(
                 height = props.inTabList ? 68 : 60;
               }
             }
+            if (receiveHistory?.compact && pending) height = 84;
             return {
               ...model.row,
               // Web tables draw a line between the rows of a day, as the
@@ -876,6 +879,7 @@ export function NativeHistoryList(
       }),
     [
       sections,
+      receiveHistory,
       intl,
       theme,
       models,

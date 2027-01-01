@@ -79,6 +79,9 @@ export type IUseHistoryListLoadMoreParams = {
   // (BTC/LTC etc.) and uses `indexedAccountId` instead of `accountId`.
   mergeDerive?: boolean;
   indexedAccountId?: string;
+  // An explicit older-records button must stay hidden when a poll refreshes
+  // page one of an already exhausted range.
+  preserveExhaustedPage?: boolean;
   onLoadMoreError?: () => void;
   // Forwarded `addressMap` from each load-more response. The first-page
   // caller writes addressMap into the shared historyList context directly;
@@ -104,6 +107,7 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
     indexedAccountId,
     onAddressMap,
     onLoadMoreError,
+    preserveExhaustedPage,
   } = params;
 
   const [appendedTxs, setAppendedTxs] = useState<IAccountHistoryTx[]>([]);
@@ -189,9 +193,15 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
       const overlapsPreviousFirstPage = firstPageTxsRef.current.some(
         (tx) => !isLocalPendingTx(tx) && nextFirstPageIds.has(tx.id),
       );
+      const hasLoadedPage = preserveExhaustedPage && loadCountRef.current > 0;
       const shouldPreserveLoadedRange =
-        (appendedTxsRef.current.length > 0 || inFlightRef.current) &&
-        overlapsPreviousFirstPage;
+        (appendedTxsRef.current.length > 0 ||
+          inFlightRef.current ||
+          hasLoadedPage) &&
+        (overlapsPreviousFirstPage ||
+          (hasLoadedPage &&
+            !firstPageTxsRef.current.length &&
+            !nextFirstPageTxs.length));
 
       if (shouldPreserveLoadedRange) {
         // Polling refreshes only the first page. Keep the already-visible
@@ -224,9 +234,15 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
       if (!meta.hasMore) {
         pendingLoadMoreRef.current = false;
       }
-      setHasMore(!!meta.hasMore);
+      if (
+        !preserveExhaustedPage ||
+        !shouldPreserveLoadedRange ||
+        !meta.hasMore
+      ) {
+        setHasMore(!!meta.hasMore);
+      }
     },
-    [enabled, startNewPaginationGeneration],
+    [enabled, preserveExhaustedPage, startNewPaginationGeneration],
   );
 
   const loadMore = useCallback(async () => {

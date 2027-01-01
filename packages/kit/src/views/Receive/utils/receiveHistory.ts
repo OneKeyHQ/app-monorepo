@@ -1,3 +1,5 @@
+import BigNumber from 'bignumber.js';
+
 import type {
   EModalReceiveRoutes,
   IModalReceiveParamList,
@@ -17,6 +19,23 @@ type IReceiptScope = Pick<
   'accountId' | 'networkId' | 'tokenIdOnNetwork' | 'isUtxo'
 >;
 
+function isPositive(asset: IDecodedTxTransferInfo) {
+  const amount = new BigNumber(asset.amount);
+  return amount.isFinite() && amount.gt(0);
+}
+
+// Quantities in different assets are not comparable. Use the indexer's
+// receipt direction, rejecting an equal or larger spend when both legs are priced.
+function quotedValue(assets: IDecodedTxTransferInfo[]) {
+  let value = new BigNumber(0);
+  for (const asset of assets) {
+    const price = new BigNumber(asset.price ?? 0);
+    if (!price.isFinite() || !price.gt(0)) return undefined;
+    value = value.plus(price.times(asset.amount));
+  }
+  return value;
+}
+
 export function filterReceiveHistory(
   txs: IAccountHistoryTx[],
   { accountId, networkId, tokenIdOnNetwork, isUtxo }: IReceiptScope,
@@ -26,7 +45,8 @@ export function filterReceiveHistory(
     if (
       (asset.networkId && asset.networkId !== networkId) ||
       asset.isChange ||
-      asset.isOwn === false
+      (isUtxo && asset.isOwn === false) ||
+      !isPositive(asset)
     )
       return false;
     if (tokenIdOnNetwork === undefined) return true;
@@ -45,6 +65,7 @@ export function filterReceiveHistory(
     const status = getHistoryTxDisplayStatus(tx);
     if (
       decodedTx.accountId !== accountId ||
+      decodedTx.payload?.type === EOnChainHistoryTxType.PrivateSend ||
       decodedTx.networkId !== networkId ||
       (status !== EDecodedTxStatus.Confirmed &&
         status !== EDecodedTxStatus.Pending) ||
@@ -54,23 +75,16 @@ export function filterReceiveHistory(
     )
       return [];
 
-    // Contract method names change after confirmation. Only the flow of
-    // assets determines direction. UTXO inputs may belong to the sender.
     const actions = getDisplayedActions({ decodedTx });
-    const sends = actions.flatMap(
-      (action) => action.assetTransfer?.sends ?? [],
-    );
-    if (isUtxo) {
-      if (
-        decodedTx.payload?.type === EOnChainHistoryTxType.Send ||
-        (sends.length &&
-          (decodedTx.payload?.type !== EOnChainHistoryTxType.Receive ||
-            sends.every((input) => input.isOwn === true)))
+    const allActions =
+      actions === decodedTx.actions
+        ? actions
+        : [...actions, ...decodedTx.actions];
+    if (
+      allActions.some(
+        ({ assetTransfer }) =>
+          assetTransfer?.isInternalStaking || assetTransfer?.isInternalSwap,
       )
-        return [];
-    } else if (
-      sends.length ||
-      decodedTx.actions.some((action) => action.assetTransfer?.sends.length)
     )
       return [];
 
@@ -79,12 +93,73 @@ export function filterReceiveHistory(
     );
     const transfer = first?.assetTransfer;
     if (!first || !transfer) return [];
-    // The shared row presents the first display action. Project only matching
-    // incoming legs, leaving the original transaction intact for details.
-    if (actions.length === 1 && transfer.receives.every(matches)) return [tx];
     const receives = actions.flatMap(
       (action) => action.assetTransfer?.receives.filter(matches) ?? [],
     );
+    const type = decodedTx.payload?.type;
+    const inputs = actions.flatMap(
+      (action) => action.assetTransfer?.sends.filter(isPositive) ?? [],
+    );
+    let sends: IDecodedTxTransferInfo[] = [];
+    if (isUtxo) {
+      if (
+        type === EOnChainHistoryTxType.Send ||
+        (inputs.length && inputs.every((input) => input.isOwn === true)) ||
+        (type !== EOnChainHistoryTxType.Receive &&
+          inputs.some((input) => input.isOwn))
+      )
+        return [];
+      // Only native UTXO receipts can use the transaction's net native
+      // amount. A token row (even a pre-split one) sums its matching outputs.
+      if (
+        type === EOnChainHistoryTxType.Receive &&
+        receives.some(
+          (asset) => asset.isNative || asset.tokenIdOnNetwork === '',
+        )
+      )
+        sends = inputs;
+    } else {
+      // Do not double-count a leg present in both raw and display actions.
+      const hasSpend = (outgoing: IDecodedTxTransferInfo[]) => {
+        const spent = outgoing.filter(
+          (asset) => asset.isOwn !== false && isPositive(asset),
+        );
+        if (!spent.length) return false;
+        if (type !== EOnChainHistoryTxType.Receive) return true;
+        const assetKey = (asset: IDecodedTxTransferInfo) =>
+          historyFilterTokenKey(
+            networkId,
+            asset.isNative ? '' : asset.tokenIdOnNetwork,
+          );
+        if (
+          spent.some((out) =>
+            receives.some((income) => assetKey(out) === assetKey(income)),
+          )
+        )
+          return true;
+        const paid = quotedValue(spent);
+        const received = quotedValue(receives);
+        return !!paid && !!received && paid.gte(received);
+      };
+      if (
+        hasSpend(inputs) ||
+        (actions !== decodedTx.actions &&
+          hasSpend(
+            decodedTx.actions.flatMap(
+              (action) => action.assetTransfer?.sends ?? [],
+            ),
+          ))
+      )
+        return [];
+    }
+    // The shared row presents the first display action. Keep the original
+    // transaction for details and project only when the displayed legs differ.
+    if (
+      actions.length === 1 &&
+      receives.length === transfer.receives.length &&
+      sends.length === transfer.sends.length
+    )
+      return [tx];
     const action = {
       ...first,
       assetTransfer: { ...transfer, receives, sends },

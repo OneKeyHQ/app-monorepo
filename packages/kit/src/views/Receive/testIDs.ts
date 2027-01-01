@@ -3,6 +3,8 @@ export const ReceiveTestIDs = {
   ReceiveTokenPage: 'receive-token-page',
   HistoryButton: 'receive-history-button',
   HistoryPage: 'receive-history-page',
+  HistoryRefresh: 'receive-history-refresh',
+  HistoryExplorer: 'receive-history-explorer',
   HistoryRetry: 'receive-history-retry',
   QRCode: 'receive-qr-code',
   AddressText: 'receive-address-text',

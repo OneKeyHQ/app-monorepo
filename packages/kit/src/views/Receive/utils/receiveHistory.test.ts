@@ -1,5 +1,6 @@
 import { createIntl } from 'react-intl';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import enCatalog from '@onekeyhq/shared/src/locale/json/en_US.json';
 import ruCatalog from '@onekeyhq/shared/src/locale/json/ru.json';
 import { TX_RISKY_LEVEL_SCAM } from '@onekeyhq/shared/src/walletConnect/constant';
@@ -82,12 +83,23 @@ function incoming(
   } as unknown as IAccountHistoryTx;
 }
 
-function row(history: IAccountHistoryTx, receiveHistory = true) {
+function transferOf(tx: IAccountHistoryTx) {
+  const transfer = tx.decodedTx.actions[0].assetTransfer;
+  if (!transfer) throw new OneKeyLocalError('Expected transfer in fixture');
+  return transfer;
+}
+
+function row(
+  history: IAccountHistoryTx,
+  receiveHistory = true,
+  compactReceipt = true,
+) {
   return buildHistoryActivityRow({
     history,
     intl,
     tableLayout: false,
     receiveHistory,
+    compactReceipt,
     currency: '$',
     hideValue: false,
   }).row;
@@ -290,7 +302,8 @@ describe('Receipt regression cases', () => {
       currency: '$',
       hideValue: false,
     }).row;
-    expect(russian.title).toBe(ruCatalog['global.pending']);
+    expect(russian.title).toBe(ruCatalog['global.confirming']);
+    expect(russian.style?.title?.lines).toBe(2);
   });
   it('distinguishes equal payments from the same sender within a minute', () => {
     const a = incoming();
@@ -300,5 +313,127 @@ describe('Receipt regression cases', () => {
     b.decodedTx.updatedAt = (a.decodedTx.updatedAt ?? 0) + 1000;
     expect(filterReceiveHistory([a, b], token)).toHaveLength(2);
     expect(row(a).description).not.toBe(row(b).description);
+  });
+});
+
+describe('Receipt amounts and direction', () => {
+  it('accepts Kaspa tokens despite the UTXO-only ownership flag', () => {
+    const tx = incoming('KUSDT', {
+      isOwn: false,
+      amount: '2',
+      symbol: 'KUSDT',
+    });
+    tx.decodedTx.networkId = 'kaspa--kaspa';
+    const kaspa = { ...scope, networkId: tx.decodedTx.networkId };
+    expect(filterReceiveHistory([tx], kaspa)).toEqual([tx]);
+    const [receipt] = filterReceiveHistory([tx], {
+      ...kaspa,
+      tokenIdOnNetwork: 'KUSDT',
+    });
+    expect(row(receipt).amounts[0].text).toBe('+2 KUSDT');
+  });
+  it.each(['combined', 'split', 'multiple'])(
+    'uses the matching Cardano outputs, not nativeAmount (%s)',
+    (shape) => {
+      const tx = incoming('policyT', {
+        symbol: 'T',
+        isOwn: true,
+        amount: shape === 'multiple' ? '0.004' : '0.01',
+      });
+      const leg = transferOf(tx);
+      const ada = {
+        ...leg.receives[0],
+        isNative: true,
+        tokenIdOnNetwork: '',
+        symbol: 'ADA',
+        amount: '2',
+      };
+      if (shape === 'multiple')
+        leg.receives.push({ ...leg.receives[0], amount: '0.006' });
+      if (shape !== 'split') leg.receives.unshift(ada);
+      leg.sends.push({ ...ada, isOwn: false, amount: '50' });
+      tx.decodedTx.networkId = 'ada--0';
+      tx.decodedTx.nativeAmount = '2';
+      const adaScope = { ...scope, networkId: 'ada--0', isUtxo: true };
+      const amount = (id: string) => {
+        const [history] = filterReceiveHistory([tx], {
+          ...adaScope,
+          tokenIdOnNetwork: id,
+        });
+        return buildHistoryActivityRow({
+          history,
+          intl,
+          receiveHistory: true,
+          tableLayout: false,
+          isUTXO: true,
+          hideValue: false,
+          currency: '$',
+        }).row.amounts[0].text;
+      };
+      expect(amount('policyT')).toBe('+0.01 T');
+      if (shape !== 'split') expect(amount('')).toBe('+2 ADA');
+      expect(leg.sends).toHaveLength(1);
+    },
+  );
+  it.each(['0', '-1', 'NaN', 'Infinity'])(
+    'rejects invalid matching amounts (%s) after projecting assets',
+    (amount) => {
+      const tx = incoming(token.tokenIdOnNetwork, { amount });
+      tx.decodedTx.actions.push(...incoming('other').decodedTx.actions);
+      expect(filterReceiveHistory([tx], token)).toEqual([]);
+    },
+  );
+  it.each(['zero', 'other owner', 'incidental fee'])(
+    'ignores %s sends and renders only the incoming amount',
+    (kind) => {
+      const tx = incoming();
+      const leg = transferOf(tx);
+      leg.sends.push({
+        ...leg.receives[0],
+        isOwn: kind !== 'other owner',
+        amount: kind === 'zero' ? '0' : '0.01',
+        ...(kind === 'incidental fee'
+          ? { isNative: true, tokenIdOnNetwork: '', symbol: 'ETH' }
+          : {}),
+      });
+      const [receipt] = filterReceiveHistory([tx], token);
+      expect(receipt).toBeDefined();
+      expect(row(receipt).amounts[0].text).toBe('+20 USDT');
+      expect(row(receipt).amounts[1]?.text).not.toContain('ETH');
+      expect(leg.sends).toHaveLength(1);
+    },
+  );
+  it('treats untyped UTXO receipts as incoming only without wallet inputs', () => {
+    const tx = incoming('', { isOwn: true });
+    const leg = transferOf(tx);
+    tx.decodedTx.payload = undefined;
+    leg.sends.push({ ...leg.receives[0], isOwn: false });
+    const utxo = { ...scope, isUtxo: true };
+    expect(filterReceiveHistory([tx], utxo)).toHaveLength(1);
+    leg.sends[0].isOwn = true;
+    expect(filterReceiveHistory([tx], utxo)).toHaveLength(0);
+  });
+  it.each(['isInternalStaking', 'isInternalSwap', 'private'] as const)(
+    'excludes %s even with only a positive receive',
+    (kind) => {
+      const tx = incoming();
+      const leg = transferOf(tx);
+      if (kind === 'private')
+        tx.decodedTx.payload = {
+          type: EOnChainHistoryTxType.PrivateSend,
+          label: '',
+          value: '',
+        };
+      else leg[kind] = true;
+      expect(filterReceiveHistory([tx], scope)).toEqual([]);
+    },
+  );
+  it('keeps the time and both ends of a single abbreviated payer address', () => {
+    const tx = incoming(token.tokenIdOnNetwork, {
+      from: 'TQfaewy876543210123456789043J49Z',
+    });
+    expect(row(tx).description).toMatch(/\d\d:\d\d:\d\d • TQf…49Z$/);
+    expect(row(tx, true, false).description).toContain('TQfaewy8...43J49Z');
+    expect(row(tx, false).description).toContain('TQfaewy8...43J49Z');
   });
 });
