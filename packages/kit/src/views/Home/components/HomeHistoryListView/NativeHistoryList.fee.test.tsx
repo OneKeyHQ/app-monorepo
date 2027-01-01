@@ -257,6 +257,23 @@ const baseProps = {
   onAwayFromTopChange() {},
 } as IHomeHistoryListViewProps;
 
+it('passes the unpriced token title callback to receive history rows', () => {
+  const getUnpricedTokenTitle = () => 'Verify token';
+  render(
+    <NativeHistoryList
+      {...baseProps}
+      receiveHistory={{
+        compact: true,
+        pendingTitle: 'Not received yet',
+        getUnpricedTokenTitle,
+      }}
+    />,
+  );
+  expect(mockBuildHistoryActivityRow).toHaveBeenLastCalledWith(
+    expect.objectContaining({ receiveHistory: true, getUnpricedTokenTitle }),
+  );
+});
+
 it('renders an undated private transaction without a section header or a spacer', () => {
   const { rerender } = render(
     <NativeHistoryList {...baseProps} hideUndatedHeaders />,
@@ -742,4 +759,24 @@ it('states where the description action starts instead of leaving it to the sepa
   expect(activityRow().description).toBe('0x12…ab');
   expect(activityRow().descriptionActionKey).toBeUndefined();
   expect(activityRow().descriptionActionStart).toBeUndefined();
+});
+
+it('uses the not-received section title only in receive history', () => {
+  mockStatus = 'Pending';
+  const { rerender } = render(
+    <NativeHistoryList
+      {...baseProps}
+      receiveHistory={{ pendingTitle: '尚未到账', compact: true }}
+    />,
+  );
+  expect(mockSnapshot.rows[0]).toMatchObject({
+    type: 'sectionHeader',
+    title: '尚未到账',
+    titleLoading: true,
+  });
+  rerender(<NativeHistoryList {...baseProps} />);
+  expect(mockSnapshot.rows[0]).toMatchObject({
+    type: 'sectionHeader',
+    title: 'global.confirming',
+  });
 });

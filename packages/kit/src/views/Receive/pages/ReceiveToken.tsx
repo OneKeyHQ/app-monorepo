@@ -81,6 +81,7 @@ import { WalletLocalSecretEnvelopeStatus } from '../../../components/AccountSele
 import AddressTypeSelector from '../../../components/AddressTypeSelector/AddressTypeSelector';
 import { HighlightAddress } from '../../../components/HighlightAddress';
 import { FormatHyperlinkText } from '../../../components/HyperlinkText';
+import { ListItem } from '../../../components/ListItem';
 import {
   getCurrentWalletLocalSecretEnvelopeIssue,
   getWalletLocalSecretEnvelopeCredentialId,
@@ -1854,13 +1855,13 @@ function ReceiveToken() {
     isVerifying,
   ]);
 
+  const deriveTypeLabel = currentDeriveInfo?.labelKey
+    ? intl.formatMessage({ id: currentDeriveInfo.labelKey })
+    : currentDeriveInfo?.label;
   const deriveTypeTrigger = useMemo(() => {
     if (!currentDeriveInfo) {
       return undefined;
     }
-    const label = currentDeriveInfo.labelKey
-      ? intl.formatMessage({ id: currentDeriveInfo.labelKey })
-      : currentDeriveInfo.label;
     // With no list to open this is a plain label, so it must not react to
     // hover or press like a button.
     if (disableSelector) {
@@ -1870,7 +1871,7 @@ function ReceiveToken() {
           size="$bodyMdMedium"
           color="$textSubdued"
         >
-          {label}
+          {deriveTypeLabel}
         </SizableText>
       );
     }
@@ -1883,13 +1884,13 @@ function ReceiveToken() {
       >
         <XStack alignItems="center" gap="$0.5">
           <SizableText size="$bodyMdMedium" color="$textSubdued">
-            {label}
+            {deriveTypeLabel}
           </SizableText>
           <Icon name="ChevronDownSmallOutline" size="$4" color="$iconSubdued" />
         </XStack>
       </Button>
     );
-  }, [currentDeriveInfo, disableSelector, intl]);
+  }, [currentDeriveInfo, deriveTypeLabel, disableSelector]);
 
   const cardHeaderLeft = useMemo(() => {
     if (!network) return null;
@@ -2364,6 +2365,29 @@ function ReceiveToken() {
     return !!(banner?.href || banner?.mode);
   }, [banner?.href, banner?.mode]);
 
+  // Follow the resolved QR account, including address type changes and
+  // fixed-destination deposits. Manual and skipped checks also reveal a QR.
+  const historyToken = switchEntry === 'network' ? undefined : token;
+  const showHistory =
+    shouldShowQRCode &&
+    shouldShowAddress &&
+    !isVerifying &&
+    !isBtcUsedAddressVerifyMode &&
+    !isSwitchPending &&
+    !!currentAccount?.id &&
+    network?.id === networkId &&
+    !network.isAllNetworks &&
+    !network.isAggregateNetwork &&
+    !network.isCustomNetwork &&
+    !!vaultSettings &&
+    !vaultSettings.localWallet &&
+    !vaultSettings.hideBlockExplorer &&
+    !vaultSettings.onChainHistoryDisabled &&
+    !networkUtils.isLightningNetworkByNetworkId(networkId) &&
+    !historyToken?.isAggregateToken &&
+    (!historyToken?.networkId || historyToken.networkId === networkId) &&
+    (!historyToken || historyToken.isNative || !!historyToken.address);
+
   let privateReceiveErrorAction: React.ReactNode = null;
   if (privateReceiveErrorKind === 'identityMismatch') {
     // Deleting the account's privacy data lives in the network settings.
@@ -2468,6 +2492,48 @@ function ReceiveToken() {
             >
               {renderQrCodeCell()}
               {shouldShowAddress ? renderAddressCell() : null}
+              {showHistory ? (
+                <ReceiveCardCell>
+                  <ListItem
+                    testID={ReceiveTestIDs.HistoryButton}
+                    icon="ClockTimeHistoryOutline"
+                    iconProps={{ size: '$5', color: '$iconSubdued' }}
+                    title={intl.formatMessage({
+                      id: ETranslations.receive_history__title,
+                    })}
+                    titleProps={{ size: '$bodyMdMedium', numberOfLines: 2 }}
+                    drillIn
+                    mx="$0"
+                    px="$4"
+                    py="$2.5"
+                    minHeight="$11"
+                    borderRadius="$2.5"
+                    nativePressableStyle={{ flexShrink: 0, minHeight: 44 }}
+                    disabled={isSwitchResolving || isPreparingShare}
+                    onPress={() => {
+                      if (
+                        isSwitchResolvingRef.current ||
+                        isVerifyingRef.current
+                      )
+                        return;
+                      navigation.push(EModalReceiveRoutes.ReceiveHistory, {
+                        accountId: currentAccount.id,
+                        networkId,
+                        address: displayAddress,
+                        networkName: networkDisplayName,
+                        isUtxo: vaultSettings.isUtxo,
+                        addressType: vaultSettings.mergeDeriveAssetsEnabled
+                          ? deriveTypeLabel
+                          : undefined,
+                        tokenIdOnNetwork: historyToken?.isNative
+                          ? ''
+                          : historyToken?.address,
+                        symbol: historyToken?.symbol,
+                      });
+                    }}
+                  />
+                </ReceiveCardCell>
+              ) : null}
             </ReceiveCard>
           ) : null}
           {canEnablePrivateReceive &&

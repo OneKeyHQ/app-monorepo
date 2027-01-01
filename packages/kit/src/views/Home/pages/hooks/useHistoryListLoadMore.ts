@@ -79,6 +79,10 @@ export type IUseHistoryListLoadMoreParams = {
   // (BTC/LTC etc.) and uses `indexedAccountId` instead of `accountId`.
   mergeDerive?: boolean;
   indexedAccountId?: string;
+  // An explicit older-records button must stay hidden when a poll refreshes
+  // page one of an already exhausted range.
+  preserveExhaustedPage?: boolean;
+  onLoadMoreError?: () => void;
   // Forwarded `addressMap` from each load-more response. The first-page
   // caller writes addressMap into the shared historyList context directly;
   // without this callback, load-more rows would render without server-side
@@ -102,6 +106,8 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
     mergeDerive,
     indexedAccountId,
     onAddressMap,
+    onLoadMoreError,
+    preserveExhaustedPage,
   } = params;
 
   const [appendedTxs, setAppendedTxs] = useState<IAccountHistoryTx[]>([]);
@@ -187,9 +193,15 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
       const overlapsPreviousFirstPage = firstPageTxsRef.current.some(
         (tx) => !isLocalPendingTx(tx) && nextFirstPageIds.has(tx.id),
       );
+      const hasLoadedPage = preserveExhaustedPage && loadCountRef.current > 0;
       const shouldPreserveLoadedRange =
-        (appendedTxsRef.current.length > 0 || inFlightRef.current) &&
-        overlapsPreviousFirstPage;
+        (appendedTxsRef.current.length > 0 ||
+          inFlightRef.current ||
+          hasLoadedPage) &&
+        (overlapsPreviousFirstPage ||
+          (hasLoadedPage &&
+            !firstPageTxsRef.current.length &&
+            !nextFirstPageTxs.length));
 
       if (shouldPreserveLoadedRange) {
         // Polling refreshes only the first page. Keep the already-visible
@@ -222,9 +234,15 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
       if (!meta.hasMore) {
         pendingLoadMoreRef.current = false;
       }
-      setHasMore(!!meta.hasMore);
+      if (
+        !preserveExhaustedPage ||
+        !shouldPreserveLoadedRange ||
+        !meta.hasMore
+      ) {
+        setHasMore(!!meta.hasMore);
+      }
     },
-    [enabled, startNewPaginationGeneration],
+    [enabled, preserveExhaustedPage, startNewPaginationGeneration],
   );
 
   const loadMore = useCallback(async () => {
@@ -301,7 +319,10 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
         },
       );
       const r = await Promise.race([fetchPromise, timeoutPromise]);
-      if (r === SOFT_TIMEOUT_SENTINEL) return;
+      if (r === SOFT_TIMEOUT_SENTINEL) {
+        if (generation === generationRef.current) onLoadMoreError?.();
+        return;
+      }
       // reset() / onFirstPageResponse ran while we were awaiting — discard this
       // response, its data belongs to a stale generation and would clobber the
       // newly-mounted state.
@@ -326,21 +347,19 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
           !firstPageIdsRef.current.has(tx.id) &&
           !appendedIdsRef.current.has(tx.id),
       );
-      // Stop conditions (any one of these terminates pagination):
-      //   - backend says no more
-      //   - response was empty
-      //   - no fresh ids merged in (duplicate-emit / reorg)
-      //   - cursor didn't advance (would otherwise spin onEndReached → loadMore
-      //     forever on web/desktop; native has NATIVE_LOAD_MORE_HARD_LIMIT)
+      // An explicit older-records button can cross an empty or duplicate
+      // page with an advancing cursor. Automatic lists still require new
+      // rows so onEndReached cannot loop without increasing the content.
       const cursorAdvanced = isHistoryCursorAdvanced(
         previousCursor,
         nextCursor,
         { indexerTimestampCursor: isIndexerCursorRef.current },
       );
-      const gotItems = incomingTxs.length > 0;
       const addedNewRows = newRows.length > 0;
       setHasMore(
-        !!r.hasMoreOnChainHistory && gotItems && addedNewRows && cursorAdvanced,
+        !!r.hasMoreOnChainHistory &&
+          cursorAdvanced &&
+          (preserveExhaustedPage || addedNewRows),
       );
       if (addedNewRows) {
         const nextAppendedTxs = unionBy(
@@ -352,6 +371,7 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
         setAppendedTxs(nextAppendedTxs);
       }
     } catch (error) {
+      if (generation === generationRef.current) onLoadMoreError?.();
       console.error('History loadMore failed:', error);
     } finally {
       if (softTimeoutTimer) {
@@ -378,6 +398,8 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
     mergeDerive,
     indexedAccountId,
     onAddressMap,
+    onLoadMoreError,
+    preserveExhaustedPage,
   ]);
 
   // If onEndReached fired before we were ready (or while a request was in

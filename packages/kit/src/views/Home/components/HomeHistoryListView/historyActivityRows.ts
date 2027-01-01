@@ -1,5 +1,7 @@
 import BigNumber from 'bignumber.js';
 
+import { estimateTextWidthPx } from '@onekeyhq/components/src/forms/AutoSizeInput/amountInputTextUtils';
+import { BRAND_FONT_SOURCE } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
 import { getNativeListTokenFallback } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
 import type { INativeListTokenFallbackTheme } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
 import { TOKEN_ROW_CONTAINER_STYLE } from '@onekeyhq/kit/src/components/TokenListView/tokenListRowLayout';
@@ -201,8 +203,71 @@ function foldSecondaryAmount(amounts: IHistoryAmount[]): IHistoryAmount[] {
   ];
 }
 
+// NativeList uses BrandSans Regular 14 for descriptions and Medium 16 with
+// tabular digits for amounts. Group the larger of the two font advances,
+// rounded up to the next 1/25 em. Keep the bundled Inter fallback separate.
+const receiptGlyphWidths = new Map<string, number>();
+
+function iosReceiptTextWidth(text: string, fontSize: number) {
+  if (!receiptGlyphWidths.size) {
+    const groups: Record<number, string> =
+      BRAND_FONT_SOURCE === 'fallback'
+        ? {
+            7: 'ijlI',
+            8: ' :.,',
+            10: 'frt',
+            12: '1',
+            14: 'ksxzJ¥₹',
+            15: '7acenuvyFL•',
+            16: '0235689bdghopqEPZ',
+            17: '+4BKRSTX$€£₿',
+            18: 'AVY',
+            19: 'CDGHNU',
+            20: 'OQ',
+            21: 'w…',
+            23: 'mM',
+            25: 'W',
+          }
+        : {
+            6: ' :.,ijl',
+            7: 'I',
+            9: '1J',
+            10: 'frt•',
+            12: 's',
+            13: 'vxyz',
+            14: '7ackFL',
+            15: '2358ehnouETXZ$£',
+            16: '+0469bdgpqBPRSY…¥₹₿',
+            17: 'AKV',
+            18: 'DHNU€',
+            19: 'wCG',
+            20: 'OQ',
+            22: 'M',
+            23: 'm',
+            25: 'W',
+          };
+    for (const [units, glyphs] of Object.entries(groups)) {
+      for (const glyph of glyphs) receiptGlyphWidths.set(glyph, Number(units));
+    }
+  }
+  const tabularDigit = BRAND_FONT_SOURCE === 'fallback' ? 17 : 16;
+  let units = 0;
+  for (const glyph of text) {
+    // Unknown symbols may use a wider system font, including emoji.
+    units +=
+      fontSize === 16 && glyph >= '0' && glyph <= '9'
+        ? tabularDigit
+        : (receiptGlyphWidths.get(glyph) ?? 50);
+  }
+  return Math.ceil((units * fontSize) / 25);
+}
+
 function buildHistoryActivityRowUnchecked({
   history,
+  receiveHistory,
+  getUnpricedTokenTitle,
+  compactReceipt,
+  receiptWidth,
   intl,
   tableLayout,
   isUTXO,
@@ -214,6 +279,10 @@ function buildHistoryActivityRowUnchecked({
   tokenFallbackTheme,
 }: {
   history: IAccountHistoryTx;
+  receiveHistory?: boolean;
+  getUnpricedTokenTitle?: (id: string) => string | undefined;
+  compactReceipt?: boolean;
+  receiptWidth?: number;
   intl: IntlShape;
   tableLayout: boolean;
   isUTXO?: boolean;
@@ -247,6 +316,12 @@ function buildHistoryActivityRowUnchecked({
   let secondaryLeading: LeadingVisual | undefined;
   let icon = 'Document2Outline';
   const badges: BadgeModel[] = [];
+  let unpricedTokenTitle: string | undefined;
+  const unpriced =
+    receiveHistory &&
+    action.assetTransfer?.receives.some(
+      (asset) => !new BigNumber(asset.price ?? 0).gt(0),
+    );
   if (action.type === EDecodedTxActionType.ASSET_TRANSFER) {
     const info = getTxActionTransferInfo(common);
     const privateSend =
@@ -395,6 +470,20 @@ function buildHistoryActivityRowUnchecked({
             : {}),
         });
       const primary = makeChange(sendOnly ? sends : receives, !sendOnly);
+      // A summary across different assets has no single contract to verify.
+      if (receiveOnly && unpriced && getUnpricedTokenTitle) {
+        const asset = receives[0];
+        if (
+          asset.tokenIdOnNetwork &&
+          !asset.isNative &&
+          !asset.isNFT &&
+          receives.every(
+            (item) => item.tokenIdOnNetwork === asset.tokenIdOnNetwork,
+          )
+        ) {
+          unpricedTokenTitle = getUnpricedTokenTitle(asset.tokenIdOnNetwork);
+        }
+      }
       amounts.push({
         key: 'primary',
         ...formatHistoryNumber(primary.change, {
@@ -408,10 +497,12 @@ function buildHistoryActivityRowUnchecked({
       if (sendOnly || receiveOnly) {
         amounts.push({
           key: 'secondary',
-          ...formatHistoryNumber(primary.changeDescription, {
-            currency,
-            hideValue,
-          }),
+          ...(unpriced && primary.changeSymbol
+            ? { text: label(ETranslations.wallet_price_unavailable) }
+            : formatHistoryNumber(primary.changeDescription, {
+                currency,
+                hideValue,
+              })),
           tone: 'secondary',
         });
       } else {
@@ -629,22 +720,108 @@ function buildHistoryActivityRowUnchecked({
   if (operation) {
     title = formatMockMessage(intl, operation);
   }
+  if (receiveHistory) {
+    // A receipt has one presentation regardless of the section it is in.
+    // Amount segments are rendered instead of plain text on native.
+    const pending = status === EDecodedTxStatus.Pending;
+    const risky = badges.some(({ key }) => key === 'risk' || key === 'kyt');
+    if (pending) {
+      title = label(ETranslations.global_confirming);
+      amounts = amounts.map((amount) =>
+        amount.tone === 'positive'
+          ? {
+              ...amount,
+              tone: 'primary',
+              text: amount.text.replace(/^\+/, ''),
+              textSegments: amount.textSegments?.map((part, index) =>
+                index === 0
+                  ? { ...part, text: part.text.replace(/^\+/, '') }
+                  : part,
+              ),
+            }
+          : amount,
+      );
+    } else {
+      if (risky) title = label(ETranslations.global_receive);
+      else if (status === EDecodedTxStatus.Confirmed)
+        title =
+          unpricedTokenTitle ??
+          label(ETranslations.prime_payment_confirmed__label);
+      if (risky || unpriced) {
+        amounts = amounts.map((amount) =>
+          amount.tone === 'positive' ? { ...amount, tone: 'primary' } : amount,
+        );
+      }
+    }
+  }
   const time = decodedTx.updatedAt ?? decodedTx.createdAt;
-  const shortAddress =
+  let shortAddress =
     accountUtils.shortenAddress({ address }) || shieldedTargetLabel;
   const timeText =
-    time && (tableLayout || !shortAddress)
+    time && (receiveHistory || tableLayout || !shortAddress)
       ? formatTime(new Date(time), {
-          hideSeconds: true,
+          hideSeconds: !receiveHistory,
           hideMilliseconds: true,
         })
       : '';
+  let titleLines: 1 | 2 | 3 =
+    receiveHistory && status === EDecodedTxStatus.Pending ? 2 : 1;
+  let titleFontSize = tableLayout ? 14 : 16;
+  let separateAddress = false;
+  const androidReceipt =
+    receiveHistory && platformEnv.isNativeAndroid && !tableLayout;
+  const iosReceipt =
+    receiveHistory && compactReceipt && platformEnv.isNativeIOS && !tableLayout;
+  const width = receiptWidth || 350;
+  const contentWidth = width - 2 * 20;
+  const measureWidth = iosReceipt ? iosReceiptTextWidth : estimateTextWidthPx;
+  // The native stacked list caps the amount column at half the content
+  // width, even when the identity column only contains a short time.
+  const primaryWidth =
+    receiveHistory && compactReceipt
+      ? measureWidth(amounts[0]?.text ?? '', 16)
+      : 0;
+  const wrapAmount = iosReceipt && primaryWidth > contentWidth / 2;
+  if (receiveHistory && compactReceipt && address) {
+    const body = address.slice(accountUtils.getAddressPrefix(address).length);
+    // NativeListScale shrinks the default 40dp icon and both 12dp gaps
+    // below 400dp on Android. Explicit padding and font sizes stay unscaled.
+    const leadingWidth =
+      (40 + 2 * 12) * (androidReceipt && width < 400 ? 0.9 : 1);
+    const available =
+      contentWidth -
+      leadingWidth -
+      (iosReceipt ? 0 : 18) -
+      Math.max(primaryWidth, measureWidth(amounts[1]?.text ?? '', 14));
+    const shorten = (head: number) =>
+      body.length > head + 4
+        ? `${body.slice(0, head)}…${body.slice(-4)}`
+        : body;
+    const fits = (id: string) =>
+      measureWidth(`${timeText} • ${id}`, 14) <= available;
+    shortAddress = width > 350 && fits(shorten(6)) ? shorten(6) : shorten(4);
+    // The description is a single actionable line. Keep the complete time
+    // in the multiline title slot when the address needs its own line.
+    separateAddress = !!timeText && !fits(shortAddress);
+    if (separateAddress) {
+      titleLines = titleLines === 2 ? 3 : 2;
+      // A long translated status must still fit above the time.
+      if (width < 390 && estimateTextWidthPx(title, 16) > 90) {
+        titleFontSize = 12;
+      }
+      title = `${title}\n${timeText}`;
+    }
+  }
   // The address part opens the address sheet, the time in front of it does
   // not. NativeList is told where that part starts (`descriptionActionStart`)
   // and never reads it out of the string, so the boundary is kept here.
-  const descriptionPrefix = timeText && shortAddress ? `${timeText} • ` : '';
+  const descriptionPrefix =
+    !separateAddress && timeText && shortAddress ? `${timeText} • ` : '';
   const description = `${descriptionPrefix}${shortAddress || timeText}`;
   const nativeStacked = platformEnv.isNative && !tableLayout;
+  const verticalPadding = nativeStacked ? 8 : 12;
+  const titleLineHeight = tableLayout ? 20 : 24;
+  const descriptionLineHeight = 20;
   return {
     address,
     descriptionPrefix,
@@ -663,28 +840,54 @@ function buildHistoryActivityRowUnchecked({
           ? 0.5
           : 1,
       separator: false,
+      // Android scales automatic heights on narrow screens. On iOS the
+      // left column may stay short while the amount needs a second line.
+      ...((androidReceipt && compactReceipt) || (wrapAmount && !separateAddress)
+        ? {
+            heightRounding: 'nearest',
+            height:
+              verticalPadding * 2 +
+              Math.max(titleLines, wrapAmount ? 2 : 1) * titleLineHeight +
+              descriptionLineHeight,
+          }
+        : {}),
       style: {
         container: TOKEN_ROW_CONTAINER_STYLE,
         horizontalPadding: 12,
         // Stacked iOS and Android rows match the Spot token rows (8 + 44 + 8
         // = 60pt); native table rows (wide iPads) keep their 12. Web history
         // rows pad themselves and ignore this.
-        verticalPadding: nativeStacked ? 8 : 12,
+        verticalPadding,
         lineGap: tableLayout ? 4 : 0,
         title: {
-          fontSize: tableLayout ? 14 : 16,
-          lineHeight: tableLayout ? 20 : 24,
+          fontSize: titleFontSize,
+          lineHeight: titleLineHeight,
           fontWeight: 'medium',
+          lines: titleLines,
+        },
+        description: {
+          fontSize: 14,
+          lineHeight: descriptionLineHeight,
           lines: 1,
         },
-        description: { fontSize: 14, lineHeight: 20, lines: 1 },
         // Native renderers center glyphs only in lines given an explicit
         // height. The title and description have one; without it the amounts
         // sit about 2pt lower than the text beside them.
-        ...(nativeStacked
+        ...(nativeStacked || separateAddress
           ? {
-              primaryAmount: { lineHeight: 24 },
-              secondaryAmount: { lineHeight: 20 },
+              // Android scales unspecified font sizes with system text size.
+              // Match the explicit sizes on the other side of a receipt.
+              primaryAmount:
+                separateAddress || wrapAmount
+                  ? { lineHeight: 24, fontSize: 14, lines: 2 }
+                  : {
+                      lineHeight: 24,
+                      ...(androidReceipt ? { fontSize: 16 } : {}),
+                    },
+              secondaryAmount: {
+                lineHeight: 20,
+                ...(androidReceipt ? { fontSize: 14 } : {}),
+              },
             }
           : {}),
       },

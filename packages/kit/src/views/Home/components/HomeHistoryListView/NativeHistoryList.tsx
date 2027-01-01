@@ -245,6 +245,11 @@ function PendingActionsController({
 export function NativeHistoryList(
   props: IHomeHistoryListViewProps & {
     refreshEnabled?: boolean;
+    receiveHistory?: {
+      pendingTitle: string;
+      compact: boolean;
+      getUnpricedTokenTitle?: (id: string) => string | undefined;
+    };
     isAllNetworks?: boolean;
     hideUndatedHeaders?: boolean;
     webScrollHost?: HTMLElement | null;
@@ -266,6 +271,7 @@ export function NativeHistoryList(
     hideValue,
     showIcon = true,
     refreshEnabled = true,
+    receiveHistory,
     webScrollHost,
     webContentPadding,
   } = props;
@@ -473,6 +479,7 @@ export function NativeHistoryList(
   );
   // Async badge results rebuild the snapshot with stable row keys, allowing
   // NativeList to update the affected visuals without remounting the list.
+  const receiptWidth = receiveHistory?.compact ? nativeListWidth : undefined;
   const models = useMemo(
     () =>
       new Map(
@@ -480,6 +487,10 @@ export function NativeHistoryList(
           history.id,
           buildHistoryActivityRow({
             history,
+            receiveHistory: !!receiveHistory,
+            getUnpricedTokenTitle: receiveHistory?.getUnpricedTokenTitle,
+            compactReceipt: receiveHistory?.compact,
+            receiptWidth,
             intl,
             tableLayout,
             isUTXO:
@@ -518,6 +529,8 @@ export function NativeHistoryList(
       filtered,
       intl,
       tableLayout,
+      receiveHistory,
+      receiptWidth,
       networkData,
       localNetworkLogos,
       fetchedBadges,
@@ -641,7 +654,8 @@ export function NativeHistoryList(
             ...(!platformEnv.isNative ? { pressDisabled: true } : {}),
             titleLoading: pending,
             title: pending
-              ? intl.formatMessage({ id: ETranslations.global_confirming })
+              ? (receiveHistory?.pendingTitle ??
+                intl.formatMessage({ id: ETranslations.global_confirming }))
               : section.title || intl.formatMessage({ id: section.titleKey }),
             style: {
               container: { contentVerticalAlignment: 'bottom' },
@@ -796,6 +810,10 @@ export function NativeHistoryList(
                 height = props.inTabList ? 68 : 60;
               }
             }
+            if (receiveHistory?.compact && model.row.height === undefined) {
+              const lines = model.row.style?.title?.lines ?? 1;
+              if (lines > 1) height = 60 + (lines - 1) * 24;
+            }
             return {
               ...model.row,
               // Web tables draw a line between the rows of a day, as the
@@ -872,6 +890,7 @@ export function NativeHistoryList(
       }),
     [
       sections,
+      receiveHistory,
       intl,
       theme,
       models,
@@ -1052,7 +1071,8 @@ export function NativeHistoryList(
     <View
       ref={containerRef}
       onLayout={
-        platformEnv.isNative && requestedTableLayout === undefined
+        (platformEnv.isNative && requestedTableLayout === undefined) ||
+        receiveHistory?.compact
           ? handleNativeLayout
           : undefined
       }

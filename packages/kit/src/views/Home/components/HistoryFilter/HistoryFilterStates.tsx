@@ -160,16 +160,20 @@ export function HistoryFilterEmpty({
 export function HistoryFilterLoadMore({
   onPress,
   isLoading,
+  label,
+  variant = 'secondary',
 }: {
   onPress: () => void;
   isLoading?: boolean;
+  label?: string;
+  variant?: 'secondary' | 'tertiary';
 }) {
   const intl = useIntl();
   return (
-    <YStack alignItems="center" py="$5">
+    <YStack alignItems="center" py={variant === 'tertiary' ? '$0' : '$5'}>
       <Button
         size="small"
-        variant="secondary"
+        variant={variant}
         loading={isLoading}
         focusVisibleStyle={HISTORY_FILTER_FOCUS_RING}
         // A small button is about 28pt tall; this makes it 44 to a finger.
@@ -177,7 +181,8 @@ export function HistoryFilterLoadMore({
         testID="history-filter-load-more"
         onPress={onPress}
       >
-        {intl.formatMessage({ id: ETranslations.history_load_more__action })}
+        {label ??
+          intl.formatMessage({ id: ETranslations.history_load_more__action })}
       </Button>
     </YStack>
   );

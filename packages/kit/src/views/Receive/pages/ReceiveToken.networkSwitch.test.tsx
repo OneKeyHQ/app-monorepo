@@ -47,6 +47,7 @@ type IMockEnableDialog = {
   onClose?: (extra?: { flag?: string }) => void;
   onConfirm?: (params: { preventClose: () => void }) => void | Promise<void>;
 };
+const mockConfirm = jest.fn<void, [{ onConfirm: () => void }]>();
 const mockDialogShow = jest.fn<void, [IMockEnableDialog]>();
 const mockGetLocalWalletAccountSupport = jest.fn<
   Promise<ILocalWalletAccountSupport>,
@@ -261,15 +262,25 @@ jest.mock('@onekeyhq/components', () => {
   const Footer = ({
     children,
     onConfirm,
+    onCancel,
+    cancelButtonProps,
     confirmButtonProps,
   }: {
     children?: ReactNode;
     onConfirm?: () => void;
+    onCancel?: () => void;
+    cancelButtonProps?: { testID?: string };
     confirmButtonProps?: { testID?: string; disabled?: boolean };
   }) =>
     React.createElement(
       'div',
       null,
+      onCancel
+        ? React.createElement('button', {
+            'data-testid': cancelButtonProps?.testID,
+            onClick: onCancel,
+          })
+        : null,
       onConfirm
         ? React.createElement('button', {
             'data-testid': confirmButtonProps?.testID,
@@ -282,7 +293,7 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Button: Box,
     Dialog: {
-      confirm: jest.fn(),
+      confirm: (params: { onConfirm: () => void }) => mockConfirm(params),
       show: (params: IMockEnableDialog) => mockDialogShow(params),
     },
     Empty: () => React.createElement('span', { 'data-testid': 'empty' }),
@@ -399,7 +410,6 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
 
 jest.mock('@onekeyhq/shared/src/locale', () => ({
   ETranslations: new Proxy({}, { get: (_target, key: string) => key }),
-  ETranslationsMock: new Proxy({}, { get: (_target, key: string) => key }),
 }));
 
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
@@ -428,6 +438,7 @@ jest.mock('@onekeyhq/shared/src/routes', () => ({
   EModalReceiveRoutes: {
     ReceiveSelectAggregateToken: 'ReceiveSelectAggregateToken',
     ReceiveSelectNetwork: 'ReceiveSelectNetwork',
+    ReceiveHistory: 'ReceiveHistory',
     ExchangeOpenRedirect: 'ExchangeOpenRedirect',
   },
   EModalRoutes: { ReceiveModal: 'ReceiveModal', SettingModal: 'SettingModal' },
@@ -463,6 +474,7 @@ jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   __esModule: true,
   default: {
     isBTCNetwork: (networkId?: string) => networkId === 'btc--0',
+    isLightningNetworkByNetworkId: () => false,
   },
 }));
 
@@ -555,6 +567,34 @@ jest.mock(
   }),
 );
 
+jest.mock('../../../components/ListItem', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  return {
+    ListItem: (props: {
+      testID: string;
+      title: string;
+      icon: string;
+      drillIn: boolean;
+      disabled: boolean;
+      onPress: () => void;
+      nativePressableStyle?: { flexShrink: number };
+      minHeight: string;
+    }) =>
+      React.createElement(
+        'button',
+        {
+          'data-testid': props.testID,
+          disabled: props.disabled,
+          onClick: props.onPress,
+          'data-icon': props.icon,
+          'data-arrow': props.drillIn,
+          'data-height': props.minHeight,
+          'data-shrink': props.nativePressableStyle?.flexShrink,
+        },
+        props.title,
+      ),
+  };
+});
 jest.mock('../../../components/HighlightAddress', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
@@ -657,7 +697,16 @@ jest.mock('../../../hooks/useAccountData', () => {
     },
   };
   const deriveInfo = { label: 'Default' };
-  const wallets: Record<string, { id: string; type: string }> = {};
+  const wallets: Record<
+    string,
+    { id: string; type: string; associatedDeviceInfo?: { vendor: string } }
+  > = {
+    'hw-manual': {
+      id: 'hw-manual',
+      type: 'hw',
+      associatedDeviceInfo: { vendor: 'keystone' },
+    },
+  };
   const run = () => undefined;
   return {
     useAccountData: ({
@@ -939,6 +988,7 @@ describe('ReceiveToken network switch', () => {
     });
     mockReceivePreferences = { addressForms: {} };
     mockDialogShow.mockReset();
+    mockConfirm.mockReset();
     mockGetLocalWalletAccountSupport.mockReset();
     mockGetLocalWalletAccountSupport.mockResolvedValue('supported');
     mockEnableLocalWalletAccount.mockReset();
@@ -1053,6 +1103,7 @@ describe('ReceiveToken network switch', () => {
       await waitFor(() =>
         expect(getByTestId('qr-value').textContent).toBe('u1Private'),
       );
+      expect(queryByTestId('receive-history-button')).toBeNull();
       expect(mockVerifyHWAccountAddresses).toHaveBeenCalledTimes(1);
     },
   );
@@ -2172,6 +2223,109 @@ describe('ReceiveToken network switch', () => {
     });
   });
 
+  it('renders a single card row with a non-collapsing native target', async () => {
+    mockRouteParams = buildParams('hd');
+    const { findByTestId } = render(<ReceiveToken />);
+    const button = await findByTestId('receive-history-button');
+    expect(button.dataset.icon).toBe('ClockTimeHistoryOutline');
+    expect(button.dataset.arrow).toBe('true');
+    expect(button.dataset.height).toBe('$11');
+    expect(button.dataset.shrink).toBe('0');
+    expect(button.textContent).toBe('receive_history__title');
+  });
+
+  it.each(['skip', 'manual'])(
+    'lets the user check history only after revealing a hardware QR (%s)',
+    async (mode) => {
+      mockRouteParams = buildParams(
+        'hw',
+        mode === 'manual' ? { walletId: 'hw-manual' } : {},
+      );
+      const { findByTestId, queryByTestId, getByTestId } = render(
+        <ReceiveToken />,
+      );
+      const button = await findByTestId(
+        mode === 'skip'
+          ? 'receive-skip-verify-button'
+          : 'receive-verify-on-device-button',
+      );
+      expect(queryByTestId('receive-history-button')).toBeNull();
+      fireEvent.click(button);
+      expect(mockConfirm).toHaveBeenCalled();
+      expect(queryByTestId('receive-history-button')).toBeNull();
+      act(() => mockConfirm.mock.calls[0][0].onConfirm());
+      await findByTestId('qr-value');
+      fireEvent.click(getByTestId('receive-history-button'));
+      expect(mockPush).toHaveBeenCalledWith(
+        'ReceiveHistory',
+        expect.objectContaining({ accountId: 'hw-1--evm1' }),
+      );
+    },
+  );
+
+  it('opens history for the QR network, account and contract after switching', async () => {
+    mockRouteParams = buildParams('hd');
+    const { getByTestId } = render(<ReceiveToken />);
+    await waitFor(() =>
+      expect(getByTestId('receive-history-button')).not.toBeNull(),
+    );
+    await openSelectorAndSelect(
+      getByTestId,
+      member('evm--8453', { accountId: 'hd-1--base', address: '0xbase' }),
+    );
+    await waitFor(() =>
+      expect(getByTestId('address').textContent).toBe('0xbbb'),
+    );
+    fireEvent.click(getByTestId('receive-history-button'));
+    expect(mockPush).toHaveBeenCalledWith(
+      'ReceiveHistory',
+      expect.objectContaining({
+        networkId: 'evm--8453',
+        accountId: 'hd-1--base',
+        address: '0xbbb',
+        tokenIdOnNetwork: '0xbase',
+        symbol: 'USDT',
+      }),
+    );
+  });
+
+  it('does not narrow a network entry to the network coin', async () => {
+    mockRouteParams = buildParams('hd', {
+      switchEntry: 'network',
+      token: undefined,
+    });
+    const { findByTestId } = render(<ReceiveToken />);
+    fireEvent.click(await findByTestId('receive-history-button'));
+    expect(mockPush).toHaveBeenCalledWith(
+      'ReceiveHistory',
+      expect.objectContaining({
+        accountId: 'hd-1--evm1',
+        networkId: 'evm--1',
+        tokenIdOnNetwork: undefined,
+      }),
+    );
+  });
+
+  it('keeps the QR but hides history on a chain with only local records', async () => {
+    mockRouteParams = buildParams('hd');
+    mockGetVaultSettings.mockImplementation(async () => ({
+      mergeDeriveAssetsEnabled: false,
+      onChainHistoryDisabled: true,
+    }));
+    const { getByTestId, queryByTestId, findByTestId } = render(
+      <ReceiveToken />,
+    );
+    await findByTestId('receive-history-button');
+    await openSelectorAndSelect(
+      getByTestId,
+      member('evm--8453', { accountId: 'hd-1--base', address: '0xbase' }),
+    );
+    await waitFor(() =>
+      expect(getByTestId('qr-value').textContent).toBe('0xbbb'),
+    );
+    expect(queryByTestId('receive-history-button')).toBeNull();
+  });
+
   it('shows the trigger only for a switchable entry', async () => {
     mockRouteParams = buildParams('hd');
     const { getByTestId, queryByTestId, unmount } = render(<ReceiveToken />);
@@ -2497,6 +2651,7 @@ describe('ReceiveToken network switch', () => {
       expect(getByTestId('receive-verify-on-device-button')).not.toBeNull(),
     );
     // Unverified hardware page: no address, no QR.
+    expect(queryByTestId('receive-history-button')).toBeNull();
     expect(queryByTestId('address')).toBeNull();
 
     await openSelectorAndSelect(
@@ -2531,6 +2686,7 @@ describe('ReceiveToken network switch', () => {
     expect(mockShowReceived).toHaveBeenCalledWith(
       expect.objectContaining({ isSuccess: true }),
     );
+    expect(getByTestId('receive-history-button')).not.toBeNull();
   });
 
   it('does not start a verification against the previous network while a switch is resolving', async () => {
@@ -2707,6 +2863,15 @@ describe('ReceiveToken network switch', () => {
       });
     });
     expect(first.queryByTestId('receive-card-network-trigger')).toBeNull();
+    fireEvent.click(first.getByTestId('receive-history-button'));
+    expect(mockPush).toHaveBeenCalledWith(
+      'ReceiveHistory',
+      expect.objectContaining({
+        accountId: importedEntry.accountId,
+        networkId: importedEntry.networkId,
+        address: '0xabc',
+      }),
+    );
     first.unmount();
 
     // With another EVM member the same account has an address there.
@@ -3273,6 +3438,17 @@ describe('ReceiveToken address type menu', () => {
       expect(page.getByTestId('address').textContent).toBe('bc1qsegwit'),
     );
     expect(page.getByTestId('qr-value').textContent).toBe('bc1qsegwit');
+
+    fireEvent.click(page.getByTestId('receive-history-button'));
+    expect(mockPush).toHaveBeenCalledWith(
+      'ReceiveHistory',
+      expect.objectContaining({
+        accountId: 'hd-1--btc-segwit',
+        address: 'bc1qsegwit',
+        addressType: 'Native SegWit',
+        tokenIdOnNetwork: '',
+      }),
+    );
 
     // The page keeps the answer it opened with, so the picked type is no
     // longer that default: the card would show the type switch, but the "…"
