@@ -101,18 +101,17 @@ jest.mock('@onekeyhq/components', () => {
     Toast: { error: (value: unknown) => mockToast(value) },
   };
 });
-jest.mock('react-intl', () => ({
-  useIntl: () => ({
-    locale: 'zh-CN',
-    formatMessage: ({
-      id,
-      defaultMessage,
-    }: {
-      id: string;
-      defaultMessage?: string;
-    }) => defaultMessage ?? id,
-  }),
-}));
+jest.mock('react-intl', () => {
+  const messages = jest.requireActual<Record<string, string>>(
+    '@onekeyhq/shared/src/locale/json/zh_CN.json',
+  );
+  return {
+    useIntl: () => ({
+      locale: 'zh-CN',
+      formatMessage: ({ id }: { id: string }) => messages[id] ?? id,
+    }),
+  };
+});
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useCurrencyPersistAtom: () => [{ currencyMap: mockMap }],
   useSettingsPersistAtom: () => [
@@ -257,7 +256,7 @@ describe('Receive history screen', () => {
     fireEvent.click(screen.getByTestId('receive-history-refresh'));
     await screen.findByText('更新失败，以下为上次结果');
     expect(screen.getByText('paid')).toBeDefined();
-    fireEvent.click(screen.getByText('global.retry'));
+    fireEvent.click(screen.getByText('重试'));
     await screen.findByText('new');
     expect(screen.queryByText('更新失败，以下为上次结果')).toBeNull();
   });
@@ -286,9 +285,9 @@ describe('Receive history screen', () => {
         .mockRejectedValueOnce(new Error('offline'))
         .mockResolvedValueOnce(page('older'));
       const screen = render(<ReceiveHistory />);
-      fireEvent.click(await screen.findByText(/More|查看更早记录/));
+      fireEvent.click(await screen.findByText('查看更早记录'));
       await waitFor(() => expect(mockToast).toHaveBeenCalled());
-      fireEvent.click(screen.getByText(/More|查看更早记录/));
+      fireEvent.click(screen.getByText('查看更早记录'));
       await screen.findByText('older');
       expect(mockFetch).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -301,7 +300,7 @@ describe('Receive history screen', () => {
           cursor: 'abc',
         }),
       );
-      expect(screen.queryByText(/More|查看更早记录/)).toBeNull();
+      expect(screen.queryByText('查看更早记录')).toBeNull();
       expect(Boolean(screen.queryByText('first'))).toBe(!filtered);
     },
   );
@@ -326,11 +325,11 @@ describe('Receive history screen', () => {
       .mockResolvedValueOnce(page('other', true, '0xfake'))
       .mockResolvedValueOnce(page('new'));
     const screen = render(<ReceiveHistory />);
-    const refresh = await screen.findByText('global.refresh');
+    const refresh = await screen.findByText('刷新');
     expect(refresh.getAttribute('data-variant')).toBe('primary');
-    expect(
-      screen.getByText('global.block_explorer').getAttribute('data-variant'),
-    ).toBe('secondary');
+    expect(screen.getByText('区块链浏览器').getAttribute('data-variant')).toBe(
+      'secondary',
+    );
     expect(
       (await screen.findByText('查看更早记录')).getAttribute('data-variant'),
     ).toBe('tertiary');
@@ -355,7 +354,7 @@ describe('Receive history screen', () => {
     await screen.findByText('查询失败');
     expect(screen.getByText(/暂时无法确认是否到账，请重试/)).toBeDefined();
     expect(screen.getByText(/浏览器只显示当前地址/)).toBeDefined();
-    expect(screen.getByText('global.retry').getAttribute('data-variant')).toBe(
+    expect(screen.getByText('重试').getAttribute('data-variant')).toBe(
       'primary',
     );
     fireEvent.click(screen.getByTestId('receive-history-explorer'));
@@ -391,7 +390,7 @@ describe('Receive history screen', () => {
       .mockResolvedValueOnce(page('older'))
       .mockRejectedValueOnce(new Error('offline'));
     const screen = render(<ReceiveHistory />);
-    fireEvent.click(await screen.findByText(/More|查看更早记录/));
+    fireEvent.click(await screen.findByText('查看更早记录'));
     await screen.findByText('older');
     mockMap = { rate: 2 };
     screen.rerender(<ReceiveHistory />);
@@ -468,9 +467,9 @@ describe('Receive history screen', () => {
           .mockResolvedValueOnce(page(newIds ? 'older' : 'first'))
           .mockResolvedValue(page('first', true));
         const screen = render(<ReceiveHistory />);
-        fireEvent.click(await screen.findByText(/More|查看更早记录/));
+        fireEvent.click(await screen.findByText('查看更早记录'));
         await waitFor(() =>
-          expect(screen.queryByText(/More|查看更早记录/)).toBeNull(),
+          expect(screen.queryByText('查看更早记录')).toBeNull(),
         );
         await act(async () => {
           await jest.advanceTimersByTimeAsync(
@@ -478,7 +477,7 @@ describe('Receive history screen', () => {
           );
         });
         expect(mockFetch.mock.calls.length).toBeGreaterThanOrEqual(4);
-        expect(screen.queryByText(/More|查看更早记录/)).toBeNull();
+        expect(screen.queryByText('查看更早记录')).toBeNull();
         if (newIds) expect(screen.getByText('older')).toBeDefined();
       } finally {
         jest.useRealTimers();

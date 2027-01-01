@@ -26,7 +26,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
-import { ETranslations, ETranslationsMock } from '@onekeyhq/shared/src/locale';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   EModalReceiveRoutes,
   IModalReceiveParamList,
@@ -58,7 +58,6 @@ import { NativeHistoryList } from '../../Home/components/HomeHistoryListView/Nat
 import { useHistoryListLoadMore } from '../../Home/pages/hooks/useHistoryListLoadMore';
 import { ReceiveTestIDs } from '../testIDs';
 import { filterReceiveHistory } from '../utils/receiveHistory';
-import { receiptMessage } from '../utils/receiveHistoryMessages';
 
 import type { RouteProp } from '@react-navigation/core';
 
@@ -71,10 +70,9 @@ function ReceiveHistory() {
   const receiptOptions = useMemo(
     () => ({
       compact: !gtSm,
-      pendingTitle: receiptMessage(
-        intl,
-        ETranslationsMock.receive_history_pending__title,
-      ),
+      pendingTitle: intl.formatMessage({
+        id: ETranslations.receive_history_pending__title,
+      }),
     }),
     [gtSm, intl],
   );
@@ -244,10 +242,9 @@ function ReceiveHistory() {
       )}
       {isUtxo ? (
         <SizableText size="$bodySm" color="$textSubdued" textAlign="center">
-          {receiptMessage(
-            intl,
-            ETranslationsMock.receive_history_address_scope__desc,
-          )}
+          {intl.formatMessage({
+            id: ETranslations.receive_history_address_scope__desc,
+          })}
         </SizableText>
       ) : null}
       <Button
@@ -264,10 +261,9 @@ function ReceiveHistory() {
           isLoading={isLoadingMore}
           onPress={loadMore}
           variant="tertiary"
-          label={receiptMessage(
-            intl,
-            ETranslationsMock.receive_history_older__action,
-          )}
+          label={intl.formatMessage({
+            id: ETranslations.receive_history_older__action,
+          })}
         />
       ) : null}
     </YStack>
@@ -280,18 +276,16 @@ function ReceiveHistory() {
     content = (
       <ScrollView>
         <Empty
-          title={receiptMessage(
-            intl,
-            failed
-              ? ETranslationsMock.receive_history_failed__title
-              : ETranslationsMock.receive_history_empty__title,
-          )}
-          description={receiptMessage(
-            intl,
-            failed
-              ? ETranslationsMock.receive_history_failed__desc
-              : ETranslationsMock.receive_history_empty__desc,
-          )}
+          title={intl.formatMessage({
+            id: failed
+              ? ETranslations.receive_history_failed__title
+              : ETranslations.receive_history_empty__title,
+          })}
+          description={intl.formatMessage({
+            id: failed
+              ? ETranslations.receive_history_failed__desc
+              : ETranslations.receive_history_empty__desc,
+          })}
           button={footer}
         />
       </ScrollView>
@@ -326,7 +320,7 @@ function ReceiveHistory() {
   return (
     <Page testID={ReceiveTestIDs.HistoryPage}>
       <Page.Header
-        title={receiptMessage(intl, ETranslationsMock.receive_history__title)}
+        title={intl.formatMessage({ id: ETranslations.receive_history__title })}
         headerRight={() => (
           <IconButton
             icon="RefreshCcwOutline"
@@ -359,10 +353,9 @@ function ReceiveHistory() {
             type="warning"
             mx="$pagePadding"
             mb="$2"
-            title={receiptMessage(
-              intl,
-              ETranslationsMock.receive_history_stale__msg,
-            )}
+            title={intl.formatMessage({
+              id: ETranslations.receive_history_stale__msg,
+            })}
             action={{ primary: retry, onPrimaryPress: refresh }}
           />
         ) : null}

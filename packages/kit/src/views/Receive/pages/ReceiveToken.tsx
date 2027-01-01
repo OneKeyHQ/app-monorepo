@@ -51,7 +51,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { getVendorProfile } from '@onekeyhq/shared/src/hardware/config/vendorProfile';
-import { ETranslations, ETranslationsMock } from '@onekeyhq/shared/src/locale';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
@@ -117,7 +117,6 @@ import { useReceivePrivacySetup } from '../hooks/useReceivePrivacySetup';
 import { ReceiveTestIDs } from '../testIDs';
 import { EAddressState } from '../types';
 import { getManualAddressVerificationPath } from '../utils/manualVerificationPathUtils';
-import { receiptMessage } from '../utils/receiveHistoryMessages';
 import { resolveReceiveNetworkSwitchable } from '../utils/receiveNetworkSwitchUtils';
 import {
   buildReceiveTitleLogo,
@@ -2499,10 +2498,9 @@ function ReceiveToken() {
                     testID={ReceiveTestIDs.HistoryButton}
                     icon="ClockTimeHistoryOutline"
                     iconProps={{ size: '$5', color: '$iconSubdued' }}
-                    title={receiptMessage(
-                      intl,
-                      ETranslationsMock.receive_history__title,
-                    )}
+                    title={intl.formatMessage({
+                      id: ETranslations.receive_history__title,
+                    })}
                     titleProps={{ size: '$bodyMdMedium', numberOfLines: 2 }}
                     drillIn
                     mx="$0"

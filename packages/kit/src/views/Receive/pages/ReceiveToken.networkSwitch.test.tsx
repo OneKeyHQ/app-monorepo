@@ -410,9 +410,6 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
 
 jest.mock('@onekeyhq/shared/src/locale', () => ({
   ETranslations: new Proxy({}, { get: (_target, key: string) => key }),
-  ETranslationsMock: jest.requireActual<
-    typeof import('@onekeyhq/shared/src/locale/enum/translationsMock')
-  >('@onekeyhq/shared/src/locale/enum/translationsMock').ETranslationsMock,
 }));
 
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
@@ -2234,7 +2231,7 @@ describe('ReceiveToken network switch', () => {
     expect(button.dataset.arrow).toBe('true');
     expect(button.dataset.height).toBe('$11');
     expect(button.dataset.shrink).toBe('0');
-    expect(button.textContent).toBe('Receive history');
+    expect(button.textContent).toBe('receive_history__title');
   });
 
   it.each(['skip', 'manual'])(
