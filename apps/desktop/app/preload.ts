@@ -13,6 +13,7 @@ import type { IFetchStreamRequest } from '@onekeyhq/shared/types/fetchStream';
 
 import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
 import { createNativeQrScannerBridge } from './libs/nativeQrScannerPreload';
+import { installShellDragSelection } from './libs/shellDragSelection';
 import {
   installShellSelectAll,
   selectAllInFocusedWebview,
@@ -198,6 +199,7 @@ if (
   globalThis.window.opener === null &&
   process.argv.includes(WALLET_SHELL_PRELOAD_ARGUMENT)
 ) {
+  installShellDragSelection(document);
   const selectAll = installShellSelectAll(document, {
     isMac: platformInfo.platform === 'darwin',
     selectInWebview: () => {
