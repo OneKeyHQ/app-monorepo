@@ -1121,6 +1121,67 @@ describe('LightweightChart', () => {
     expect(timeScale.unsubscribeSizeChange).toHaveBeenCalledWith(onSizeChange);
   });
 
+  it.each([
+    [
+      'the scale margins move',
+      { priceScaleMargins: { top: 0.3, bottom: 0.3 } },
+    ],
+    [
+      'the reference line refits the scale',
+      {
+        referenceLine: { price: 9, color: '#999999', includeInAutoscale: true },
+      },
+    ],
+  ])('keeps the pulse dot on the line when only %s', async (_, change) => {
+    let lineY = 50;
+    const series = {
+      applyOptions: jest.fn(),
+      attachPrimitive: jest.fn(),
+      createPriceLine: jest.fn(),
+      setData: jest.fn(),
+      priceToCoordinate: jest.fn(() => lineY),
+    };
+    const chart = {
+      addCustomSeries: jest.fn(() => series),
+      applyOptions: jest.fn(),
+      remove: jest.fn(),
+      subscribeCrosshairMove: jest.fn(),
+      priceScale: () => ({ applyOptions: jest.fn() }),
+      timeScale: () => ({
+        fitContent: jest.fn(),
+        subscribeVisibleTimeRangeChange: jest.fn(),
+        timeToCoordinate: () => 100,
+      }),
+      options: () => ({ layout: { fontSize: 11, fontFamily: 'sans-serif' } }),
+    };
+    jest
+      .mocked(createChart)
+      .mockReturnValue(chart as unknown as ReturnType<typeof createChart>);
+    const props = {
+      data: [
+        [1, 10],
+        [2, 20],
+      ] as IMarketTokenChart,
+      height: 240,
+      preserveChartInstanceOnDataChange: true,
+      priceScaleMargins: { top: 0.1, bottom: 0.1 },
+      pulseLastPoint: true,
+      seriesType: 'dotted-area' as const,
+    };
+    const dotY = () =>
+      screen.getByTestId('chart-pulse-dot').getAttribute('data-y');
+    const { rerender } = render(<LightweightChart {...props} />);
+    await waitFor(() => expect(createChart).toHaveBeenCalledTimes(1));
+    act(() => flushAnimationFrames());
+    expect(dotY()).toBe('50');
+
+    lineY = 80;
+    rerender(<LightweightChart {...props} {...change} />);
+    act(() => flushAnimationFrames());
+    expect(dotY()).toBe('80');
+    expect(createChart).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the pulse dot hidden until updated data finishes layout', async () => {
     let visibleTimeRangeListener: (() => void) | undefined;
     const timeToCoordinate = jest.fn(() => 100);
