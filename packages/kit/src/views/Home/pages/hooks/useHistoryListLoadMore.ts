@@ -347,21 +347,19 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
           !firstPageIdsRef.current.has(tx.id) &&
           !appendedIdsRef.current.has(tx.id),
       );
-      // Stop conditions (any one of these terminates pagination):
-      //   - backend says no more
-      //   - response was empty
-      //   - no fresh ids merged in (duplicate-emit / reorg)
-      //   - cursor didn't advance (would otherwise spin onEndReached → loadMore
-      //     forever on web/desktop; native has NATIVE_LOAD_MORE_HARD_LIMIT)
+      // An explicit older-records button can cross an empty or duplicate
+      // page with an advancing cursor. Automatic lists still require new
+      // rows so onEndReached cannot loop without increasing the content.
       const cursorAdvanced = isHistoryCursorAdvanced(
         previousCursor,
         nextCursor,
         { indexerTimestampCursor: isIndexerCursorRef.current },
       );
-      const gotItems = incomingTxs.length > 0;
       const addedNewRows = newRows.length > 0;
       setHasMore(
-        !!r.hasMoreOnChainHistory && gotItems && addedNewRows && cursorAdvanced,
+        !!r.hasMoreOnChainHistory &&
+          cursorAdvanced &&
+          (preserveExhaustedPage || addedNewRows),
       );
       if (addedNewRows) {
         const nextAppendedTxs = unionBy(
@@ -401,6 +399,7 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
     indexedAccountId,
     onAddressMap,
     onLoadMoreError,
+    preserveExhaustedPage,
   ]);
 
   // If onEndReached fired before we were ready (or while a request was in

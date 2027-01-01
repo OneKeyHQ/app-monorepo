@@ -158,9 +158,9 @@ function ReceiveHistory() {
             accounts: response.accountsWithChangedTxs,
           });
         }
-        return { query, response };
+        return { query, response, isManualRefresh };
       } catch {
-        return { query, response: null };
+        return { query, response: null, isManualRefresh };
       }
     },
     [query, currencyMap],
@@ -175,8 +175,10 @@ function ReceiveHistory() {
   // Only the latest completed request for these exact filters can advance
   // pagination. A failed refresh must not discard earlier pages or their cursor.
   const response = result?.query === query ? result.response : undefined;
+  const isManualRefresh = result?.isManualRefresh;
   useEffect(() => {
     if (!response) return;
+    if (isManualRefresh) reset();
     setLastPage(response.txs);
     onFirstPageResponse({
       txs: response.txs,
@@ -185,7 +187,13 @@ function ReceiveHistory() {
       isIndexer: response.isIndexer,
     });
     if (response.addressMap) updateAddressesInfo({ data: response.addressMap });
-  }, [response, onFirstPageResponse, updateAddressesInfo]);
+  }, [
+    response,
+    isManualRefresh,
+    reset,
+    onFirstPageResponse,
+    updateAddressesInfo,
+  ]);
 
   const refresh = useCallback(() => {
     forceRefresh.current = true;

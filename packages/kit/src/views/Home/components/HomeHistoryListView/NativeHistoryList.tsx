@@ -475,6 +475,7 @@ export function NativeHistoryList(
   );
   // Async badge results rebuild the snapshot with stable row keys, allowing
   // NativeList to update the affected visuals without remounting the list.
+  const receiptWidth = receiveHistory?.compact ? nativeListWidth : undefined;
   const models = useMemo(
     () =>
       new Map(
@@ -484,6 +485,7 @@ export function NativeHistoryList(
             history,
             receiveHistory: !!receiveHistory,
             compactReceipt: receiveHistory?.compact,
+            receiptWidth,
             intl,
             tableLayout,
             isUTXO:
@@ -523,6 +525,7 @@ export function NativeHistoryList(
       intl,
       tableLayout,
       receiveHistory,
+      receiptWidth,
       networkData,
       localNetworkLogos,
       fetchedBadges,
@@ -802,7 +805,10 @@ export function NativeHistoryList(
                 height = props.inTabList ? 68 : 60;
               }
             }
-            if (receiveHistory?.compact && pending) height = 84;
+            if (receiveHistory?.compact) {
+              const lines = model.row.style?.title?.lines ?? 1;
+              if (lines > 1) height = 60 + (lines - 1) * 24;
+            }
             return {
               ...model.row,
               // Web tables draw a line between the rows of a day, as the
@@ -1060,7 +1066,8 @@ export function NativeHistoryList(
     <View
       ref={containerRef}
       onLayout={
-        platformEnv.isNative && requestedTableLayout === undefined
+        (platformEnv.isNative && requestedTableLayout === undefined) ||
+        receiveHistory?.compact
           ? handleNativeLayout
           : undefined
       }

@@ -93,6 +93,7 @@ function row(
   history: IAccountHistoryTx,
   receiveHistory = true,
   compactReceipt = true,
+  receiptWidth = 390,
 ) {
   return buildHistoryActivityRow({
     history,
@@ -100,6 +101,7 @@ function row(
     tableLayout: false,
     receiveHistory,
     compactReceipt,
+    receiptWidth,
     currency: '$',
     hideValue: false,
   }).row;
@@ -195,11 +197,27 @@ describe('Receive history', () => {
     expect(row(risky).amounts[0].tone).toBe('primary');
   });
 
-  it('does not emphasize unpriced tokens as confirmed payments', () => {
-    const unknown = incoming('unknown', { price: '0' });
-    expect(row(unknown).title).toBe(enCatalog['global.receive']);
-    expect(row(unknown).amounts[0].tone).toBe('primary');
-  });
+  it.each(['0', undefined])(
+    'distinguishes no price (%s) from a tiny quoted value',
+    (price) => {
+      const unknown = incoming('unknown', { price });
+      expect(row(unknown).title).toBe(enCatalog.prime_payment_confirmed__label);
+      expect(row(unknown).amounts[0].tone).toBe('primary');
+      expect(row(unknown).amounts[1]).toEqual({
+        key: 'secondary',
+        tone: 'secondary',
+        text: enCatalog['wallet.price_unavailable'],
+      });
+      expect(row(unknown, false).amounts[1]?.text).not.toBe(
+        enCatalog['wallet.price_unavailable'],
+      );
+      const tiny = incoming('quoted', { amount: '0.001' });
+      expect(row(tiny).amounts[1]).toEqual(row(tiny, false).amounts[1]);
+      expect(row(tiny).amounts[0].tone).toBe('positive');
+      unknown.decodedTx.riskyLevel = TX_RISKY_LEVEL_SCAM;
+      expect(row(unknown).title).toBe(enCatalog['global.receive']);
+    },
+  );
 });
 
 describe('Receipt regression cases', () => {
@@ -317,6 +335,74 @@ describe('Receipt regression cases', () => {
 });
 
 describe('Receipt amounts and direction', () => {
+  it.each(['0.470229', '0.52797'])(
+    'excludes Cardano contract calls paying %s ADA without type or input ownership',
+    (amount) => {
+      const tx = incoming('policyAGIX', {
+        symbol: 'AGIX',
+        amount: '200.0000003',
+      });
+      tx.decodedTx.networkId = 'ada--0';
+      tx.decodedTx.payload = undefined;
+      const leg = transferOf(tx);
+      leg.sends.push({
+        ...leg.receives[0],
+        isNative: true,
+        symbol: 'ADA',
+        tokenIdOnNetwork: '',
+        amount,
+      });
+      const ada = { ...scope, networkId: 'ada--0', isUtxo: true };
+      expect(filterReceiveHistory([tx], ada)).toEqual([]);
+      expect(
+        filterReceiveHistory([tx], { ...ada, tokenIdOnNetwork: 'policyAGIX' }),
+      ).toEqual([]);
+    },
+  );
+
+  it('counts a signed Alephium token spend in a contract interaction', () => {
+    const tx = incoming('', { symbol: 'ALPH', amount: '7.836815424011296294' });
+    tx.decodedTx.networkId = 'alph--mainnet';
+    tx.decodedTx.payload = undefined;
+    const leg = transferOf(tx);
+    leg.sends.push({
+      ...leg.receives[0],
+      isNative: false,
+      symbol: 'USDC',
+      tokenIdOnNetwork: 'usdc',
+      amount: '-0.39689',
+    });
+    expect(
+      filterReceiveHistory([tx], { ...scope, networkId: 'alph--mainnet' }),
+    ).toEqual([]);
+  });
+
+  it('uses the absolute value of an incidental spend for comparison', () => {
+    const tx = incoming();
+    const leg = transferOf(tx);
+    leg.sends.push({
+      ...leg.receives[0],
+      tokenIdOnNetwork: 'other',
+      amount: '-21',
+    });
+    expect(filterReceiveHistory([tx], scope)).toEqual([]);
+  });
+
+  it.each(['KUSDT', ''])(
+    'counts a Kaspa self-transfer despite isOwn=false (%s)',
+    (contract) => {
+      const tx = incoming(contract, { isOwn: false, from: 'kaspa:wallet' });
+      tx.decodedTx.networkId = 'kaspa--kaspa';
+      tx.decodedTx.owner = 'kaspa:wallet';
+      const leg = transferOf(tx);
+      leg.sends.push({ ...leg.receives[0] });
+      const kaspa = { ...scope, networkId: 'kaspa--kaspa' };
+      expect(filterReceiveHistory([tx], kaspa)).toEqual([]);
+      leg.sends[0].from = 'kaspa:payer';
+      expect(filterReceiveHistory([tx], kaspa)).toHaveLength(1);
+    },
+  );
+
   it('accepts Kaspa tokens despite the UTXO-only ownership flag', () => {
     const tx = incoming('KUSDT', {
       isOwn: false,
@@ -428,12 +514,52 @@ describe('Receipt amounts and direction', () => {
       expect(filterReceiveHistory([tx], scope)).toEqual([]);
     },
   );
-  it('keeps the time and both ends of a single abbreviated payer address', () => {
-    const tx = incoming(token.tokenIdOnNetwork, {
-      from: 'TQfaewy876543210123456789043J49Z',
+  it.each([
+    ['0x1234567890abcdef1234567890abcdef12345678', '123456…5678'],
+    ['bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', 'qar0sr…5mdq'],
+    [
+      'kaspa:qpzpfwcsqsxhxwup26r55fd0ghqlhyugz8cp6y3wxuddc02vcxtjg75pspnwz',
+      'qpzpfw…pnwz',
+    ],
+    [
+      'addr1q8000tck7hjxnx9ze097pzehrvd89r4us9jysh5nfknagez9m7r3tt2yacq0qchafrc60tt2npt7lp4t8hrdapjjum8sqkndnk',
+      'q8000t…ndnk',
+    ],
+    ['TQfaewy876543210123456789043J49Z', 'TQfaew…J49Z'],
+  ])(
+    'keeps the identifying part of %s in compact receipt rows',
+    (from, expected) => {
+      const tx = incoming(token.tokenIdOnNetwork, { from });
+      expect(row(tx).description).toContain(expected);
+      const narrow = row(tx, true, true, 350);
+      expect(narrow.description).toContain(
+        expected.slice(0, 4) + expected.slice(-5),
+      );
+      expect(row(tx, true, false).description).toContain(from.slice(0, 8));
+      expect(row(tx, false).description).toContain(from.slice(0, 8));
+    },
+  );
+  it('moves the address below the time for six-digit KAS at 350pt', () => {
+    const tx = incoming('', {
+      from: 'kaspa:qpaapewalletwtt5',
+      amount: '199998',
+      symbol: 'KAS',
     });
-    expect(row(tx).description).toMatch(/\d\d:\d\d:\d\d • TQf…49Z$/);
-    expect(row(tx, true, false).description).toContain('TQfaewy8...43J49Z');
-    expect(row(tx, false).description).toContain('TQfaewy8...43J49Z');
+    const narrow = row(tx, true, true, 350);
+    expect(narrow.description).toBe('qpaa…wtt5');
+    expect(narrow.title).toMatch(/\d\d:\d\d:\d\d$/);
   });
+  it.each([350, 390])(
+    'leaves room for the seconds and payer suffix beside a long amount at %i',
+    (width) => {
+      const tx = incoming(token.tokenIdOnNetwork, {
+        from: 'TQfaewy876543210123456789043J49Z',
+        amount: '199998.1234',
+      });
+      const result = row(tx, true, true, width);
+      expect(result.description).toBe('TQfa…J49Z');
+      expect(result.title).toMatch(/\d\d:\d\d:\d\d$/);
+      expect(result.style?.title?.lines).toBeGreaterThan(1);
+    },
+  );
 });

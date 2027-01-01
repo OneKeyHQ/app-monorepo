@@ -402,6 +402,62 @@ describe('Receive history screen', () => {
     );
     expect(screen.getByText('older')).toBeDefined();
   });
+  it.each(['empty', 'duplicate', 'empty after older'])(
+    'can reach a payment beyond an advancing %s page',
+    async (kind) => {
+      mockFetch.mockResolvedValueOnce(page('first', true));
+      if (kind === 'empty after older') {
+        mockFetch.mockResolvedValueOnce({
+          ...page('older', true),
+          next: 'second',
+        });
+      }
+      const skipped = page('first', true);
+      if (kind !== 'duplicate') skipped.txs = [];
+      mockFetch
+        .mockResolvedValueOnce({ ...skipped, next: 'further' })
+        .mockResolvedValueOnce(page('payment'));
+      const screen = render(<ReceiveHistory />);
+      const load = async () => {
+        const button = await screen.findByText('查看更早记录');
+        await act(async () => {
+          fireEvent.click(button);
+        });
+      };
+      if (kind === 'empty after older') await load();
+      await load();
+      await load();
+      expect(mockFetch).toHaveBeenLastCalledWith(
+        expect.objectContaining({ cursor: 'further' }),
+      );
+      expect(screen.getByText('payment')).toBeDefined();
+      expect(screen.queryByText('查看更早记录')).toBeNull();
+    },
+  );
+
+  it('resets an exhausted range only after manual refresh succeeds', async () => {
+    mockFetch
+      .mockResolvedValueOnce(page('first', true))
+      .mockResolvedValueOnce(page('removed'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ...page('first', true), next: 'fresh' })
+      .mockResolvedValueOnce(page('new payment'));
+    const screen = render(<ReceiveHistory />);
+    fireEvent.click(await screen.findByText('查看更早记录'));
+    await screen.findByText('removed');
+    fireEvent.click(screen.getByTestId(ReceiveTestIDs.HistoryRefresh));
+    await screen.findByText('更新失败，以下为上次结果');
+    expect(screen.getByText('removed')).toBeDefined();
+    expect(screen.queryByText('查看更早记录')).toBeNull();
+    fireEvent.click(screen.getByTestId(ReceiveTestIDs.HistoryRefresh));
+    const more = await screen.findByText('查看更早记录');
+    expect(screen.queryByText('removed')).toBeNull();
+    fireEvent.click(more);
+    await screen.findByText('new payment');
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: 'fresh' }),
+    );
+  });
   it.each([true, false])(
     'keeps the last page closed across real polls (new ids=%s)',
     async (newIds) => {

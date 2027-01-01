@@ -1,5 +1,6 @@
 import BigNumber from 'bignumber.js';
 
+import { estimateTextWidthPx } from '@onekeyhq/components/src/forms/AutoSizeInput/amountInputTextUtils';
 import { getNativeListTokenFallback } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
 import type { INativeListTokenFallbackTheme } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
 import { TOKEN_ROW_CONTAINER_STYLE } from '@onekeyhq/kit/src/components/TokenListView/tokenListRowLayout';
@@ -205,6 +206,7 @@ function buildHistoryActivityRowUnchecked({
   history,
   receiveHistory,
   compactReceipt,
+  receiptWidth,
   intl,
   tableLayout,
   isUTXO,
@@ -218,6 +220,7 @@ function buildHistoryActivityRowUnchecked({
   history: IAccountHistoryTx;
   receiveHistory?: boolean;
   compactReceipt?: boolean;
+  receiptWidth?: number;
   intl: IntlShape;
   tableLayout: boolean;
   isUTXO?: boolean;
@@ -251,6 +254,11 @@ function buildHistoryActivityRowUnchecked({
   let secondaryLeading: LeadingVisual | undefined;
   let icon = 'Document2Outline';
   const badges: BadgeModel[] = [];
+  const unpriced =
+    receiveHistory &&
+    action.assetTransfer?.receives.some(
+      (asset) => !new BigNumber(asset.price ?? 0).gt(0),
+    );
   if (action.type === EDecodedTxActionType.ASSET_TRANSFER) {
     const info = getTxActionTransferInfo(common);
     const privateSend =
@@ -412,10 +420,12 @@ function buildHistoryActivityRowUnchecked({
       if (sendOnly || receiveOnly) {
         amounts.push({
           key: 'secondary',
-          ...formatHistoryNumber(primary.changeDescription, {
-            currency,
-            hideValue,
-          }),
+          ...(unpriced && primary.changeSymbol
+            ? { text: label(ETranslations.wallet_price_unavailable) }
+            : formatHistoryNumber(primary.changeDescription, {
+                currency,
+                hideValue,
+              })),
           tone: 'secondary',
         });
       } else {
@@ -637,11 +647,7 @@ function buildHistoryActivityRowUnchecked({
     // A receipt has one presentation regardless of the section it is in.
     // Amount segments are rendered instead of plain text on native.
     const pending = status === EDecodedTxStatus.Pending;
-    const risky =
-      badges.some(({ key }) => key === 'risk' || key === 'kyt') ||
-      action.assetTransfer?.receives.some(
-        (asset) => !asset.isNative && !new BigNumber(asset.price ?? 0).gt(0),
-      );
+    const risky = badges.some(({ key }) => key === 'risk' || key === 'kyt');
     if (pending) {
       title = label(ETranslations.global_confirming);
       amounts = amounts.map((amount) =>
@@ -658,20 +664,20 @@ function buildHistoryActivityRowUnchecked({
             }
           : amount,
       );
-    } else if (risky) {
-      title = label(ETranslations.global_receive);
-      amounts = amounts.map((amount) =>
-        amount.tone === 'positive' ? { ...amount, tone: 'primary' } : amount,
-      );
-    } else if (status === EDecodedTxStatus.Confirmed) {
-      title = label(ETranslations.prime_payment_confirmed__label);
+    } else {
+      if (risky) title = label(ETranslations.global_receive);
+      else if (status === EDecodedTxStatus.Confirmed)
+        title = label(ETranslations.prime_payment_confirmed__label);
+      if (risky || unpriced) {
+        amounts = amounts.map((amount) =>
+          amount.tone === 'positive' ? { ...amount, tone: 'primary' } : amount,
+        );
+      }
     }
   }
   const time = decodedTx.updatedAt ?? decodedTx.createdAt;
-  const shortAddress =
-    receiveHistory && compactReceipt && address && address.length > 7
-      ? `${address.slice(0, 3)}…${address.slice(-3)}`
-      : accountUtils.shortenAddress({ address }) || shieldedTargetLabel;
+  let shortAddress =
+    accountUtils.shortenAddress({ address }) || shieldedTargetLabel;
   const timeText =
     time && (receiveHistory || tableLayout || !shortAddress)
       ? formatTime(new Date(time), {
@@ -679,10 +685,47 @@ function buildHistoryActivityRowUnchecked({
           hideMilliseconds: true,
         })
       : '';
+  let titleLines: 1 | 2 | 3 =
+    receiveHistory && status === EDecodedTxStatus.Pending ? 2 : 1;
+  let titleFontSize = tableLayout ? 14 : 16;
+  let separateAddress = false;
+  if (receiveHistory && compactReceipt && address) {
+    const body = address.slice(accountUtils.getAddressPrefix(address).length);
+    // Two 20pt margins, a 40pt icon and two 12pt gaps. Leave a small
+    // allowance for font differences and the tabular digits in the time.
+    const width = receiptWidth || 350;
+    const available =
+      width -
+      104 -
+      18 -
+      Math.max(
+        estimateTextWidthPx(amounts[0]?.text ?? '', 16),
+        estimateTextWidthPx(amounts[1]?.text ?? '', 14),
+      );
+    const shorten = (head: number) =>
+      body.length > head + 4
+        ? `${body.slice(0, head)}…${body.slice(-4)}`
+        : body;
+    const fits = (id: string) =>
+      estimateTextWidthPx(`${timeText} • ${id}`, 14) <= available;
+    shortAddress = width > 350 && fits(shorten(6)) ? shorten(6) : shorten(4);
+    // The description is a single actionable line. Keep the complete time
+    // in the multiline title slot when the address needs its own line.
+    separateAddress = !!timeText && !fits(shortAddress);
+    if (separateAddress) {
+      titleLines = titleLines === 2 ? 3 : 2;
+      // A long translated status must still fit above the time.
+      if (width < 390 && estimateTextWidthPx(title, 16) > 90) {
+        titleFontSize = 12;
+      }
+      title = `${title}\n${timeText}`;
+    }
+  }
   // The address part opens the address sheet, the time in front of it does
   // not. NativeList is told where that part starts (`descriptionActionStart`)
   // and never reads it out of the string, so the boundary is kept here.
-  const descriptionPrefix = timeText && shortAddress ? `${timeText} • ` : '';
+  const descriptionPrefix =
+    !separateAddress && timeText && shortAddress ? `${timeText} • ` : '';
   const description = `${descriptionPrefix}${shortAddress || timeText}`;
   const nativeStacked = platformEnv.isNative && !tableLayout;
   return {
@@ -712,18 +755,20 @@ function buildHistoryActivityRowUnchecked({
         verticalPadding: nativeStacked ? 8 : 12,
         lineGap: tableLayout ? 4 : 0,
         title: {
-          fontSize: tableLayout ? 14 : 16,
+          fontSize: titleFontSize,
           lineHeight: tableLayout ? 20 : 24,
           fontWeight: 'medium',
-          lines: receiveHistory && status === EDecodedTxStatus.Pending ? 2 : 1,
+          lines: titleLines,
         },
         description: { fontSize: 14, lineHeight: 20, lines: 1 },
         // Native renderers center glyphs only in lines given an explicit
         // height. The title and description have one; without it the amounts
         // sit about 2pt lower than the text beside them.
-        ...(nativeStacked
+        ...(nativeStacked || separateAddress
           ? {
-              primaryAmount: { lineHeight: 24 },
+              primaryAmount: separateAddress
+                ? { lineHeight: 24, fontSize: 14, lines: 2 }
+                : { lineHeight: 24 },
               secondaryAmount: { lineHeight: 20 },
             }
           : {}),

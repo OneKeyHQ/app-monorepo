@@ -4,6 +4,7 @@ import type {
   EModalReceiveRoutes,
   IModalReceiveParamList,
 } from '@onekeyhq/shared/src/routes';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { getHistoryTxDisplayStatus } from '@onekeyhq/shared/src/utils/historyUtils';
 import { getDisplayedActions } from '@onekeyhq/shared/src/utils/txActionUtils';
 import { EOnChainHistoryTxType } from '@onekeyhq/shared/types/history';
@@ -24,6 +25,12 @@ function isPositive(asset: IDecodedTxTransferInfo) {
   return amount.isFinite() && amount.gt(0);
 }
 
+// Some indexers (e.g. Alephium) use signed amounts for outgoing tokens.
+function isNonZero(asset: IDecodedTxTransferInfo) {
+  const amount = new BigNumber(asset.amount);
+  return amount.isFinite() && !amount.isZero();
+}
+
 // Quantities in different assets are not comparable. Use the indexer's
 // receipt direction, rejecting an equal or larger spend when both legs are priced.
 function quotedValue(assets: IDecodedTxTransferInfo[]) {
@@ -31,7 +38,7 @@ function quotedValue(assets: IDecodedTxTransferInfo[]) {
   for (const asset of assets) {
     const price = new BigNumber(asset.price ?? 0);
     if (!price.isFinite() || !price.gt(0)) return undefined;
-    value = value.plus(price.times(asset.amount));
+    value = value.plus(price.times(asset.amount).abs());
   }
   return value;
 }
@@ -98,7 +105,7 @@ export function filterReceiveHistory(
     );
     const type = decodedTx.payload?.type;
     const inputs = actions.flatMap(
-      (action) => action.assetTransfer?.sends.filter(isPositive) ?? [],
+      (action) => action.assetTransfer?.sends.filter(isNonZero) ?? [],
     );
     let sends: IDecodedTxTransferInfo[] = [];
     if (isUtxo) {
@@ -106,7 +113,7 @@ export function filterReceiveHistory(
         type === EOnChainHistoryTxType.Send ||
         (inputs.length && inputs.every((input) => input.isOwn === true)) ||
         (type !== EOnChainHistoryTxType.Receive &&
-          inputs.some((input) => input.isOwn))
+          inputs.some((input) => input.isOwn !== false))
       )
         return [];
       // Only native UTXO receipts can use the transaction's net native
@@ -122,7 +129,13 @@ export function filterReceiveHistory(
       // Do not double-count a leg present in both raw and display actions.
       const hasSpend = (outgoing: IDecodedTxTransferInfo[]) => {
         const spent = outgoing.filter(
-          (asset) => asset.isOwn !== false && isPositive(asset),
+          (asset) =>
+            isNonZero(asset) &&
+            (asset.isOwn !== false ||
+              (asset.from &&
+                decodedTx.owner &&
+                accountUtils.getComparableAddress(asset.from) ===
+                  accountUtils.getComparableAddress(decodedTx.owner))),
         );
         if (!spent.length) return false;
         if (type !== EOnChainHistoryTxType.Receive) return true;
