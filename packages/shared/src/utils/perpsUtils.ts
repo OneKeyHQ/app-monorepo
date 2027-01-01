@@ -1946,6 +1946,26 @@ export function normalizePerpsAccountAddress(address?: string | null) {
   return address?.toLowerCase() ?? null;
 }
 
+export function getUsdcWithdrawalBalance(
+  balance:
+    | {
+        availableUsdc?: string;
+        mainDexWithdrawable?: string;
+        partialUsdcWithdrawable?: string;
+      }
+    | undefined,
+  mode: string | undefined,
+  needsReserve: boolean,
+) {
+  // HyperEVM and CCTP debit the main DEX when abstraction is disabled.
+  const mainDexOnly =
+    needsReserve && mode === EHyperLiquidAbstractionMode.DISABLED;
+  const amount = mainDexOnly
+    ? balance?.mainDexWithdrawable
+    : (balance?.availableUsdc ?? balance?.partialUsdcWithdrawable);
+  return { amount, waitingForMainDex: mainDexOnly && amount === undefined };
+}
+
 // Accepted modes — enable-trading force-switches only accounts outside this set.
 // PORTFOLIO_MARGIN must stay, or PM accounts get force-reverted to unified.
 export function isHyperLiquidAbstractionModeEnabled(

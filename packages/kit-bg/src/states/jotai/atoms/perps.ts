@@ -170,6 +170,9 @@ export type IPerpsActiveAccountSummaryAtom =
       totalRawUsd: string | undefined;
       withdrawable: string | undefined;
       usdcWithdrawable?: string;
+      // Live withdrawal only. Keep source balances out of the display cache.
+      mainDexWithdrawable?: string;
+      partialUsdcWithdrawable?: string;
       isDisplayCache?: boolean;
       totalUnrealizedPnl: string | undefined;
     }
@@ -492,6 +495,8 @@ export const {
   hasOutcomeBalances?: boolean;
   withdrawable: string | undefined;
   availableUsdc: string | undefined;
+  mainDexWithdrawable?: string;
+  partialUsdcWithdrawable?: string;
   isLoading: boolean;
 }>({
   read: (get) => {
@@ -528,6 +533,8 @@ export const {
         accountValue: '0',
         withdrawable: '0',
         availableUsdc: '0',
+        mainDexWithdrawable:
+          mode === EHyperLiquidAbstractionMode.DISABLED ? '0' : undefined,
         isLoading: false,
       };
     }
@@ -592,12 +599,24 @@ export const {
     }
 
     // disabled / dexAbstraction: account value = spot + perps clearinghouse
+    const liveSummary = activeSummary?.isDisplayCache
+      ? undefined
+      : activeSummary;
+    const partial =
+      modeData?.source === 'live'
+        ? liveSummary?.partialUsdcWithdrawable
+        : undefined;
     return {
       accountValue,
       accountHealthEquityUsd,
       hasOutcomeBalances,
       withdrawable: activeSummary?.withdrawable,
       availableUsdc: activeSummary?.usdcWithdrawable,
+      mainDexWithdrawable: liveSummary?.mainDexWithdrawable,
+      partialUsdcWithdrawable:
+        partial !== undefined && mode === EHyperLiquidAbstractionMode.DISABLED
+          ? liveSummary?.mainDexWithdrawable
+          : partial,
       isLoading: accountValue === undefined,
     };
   },

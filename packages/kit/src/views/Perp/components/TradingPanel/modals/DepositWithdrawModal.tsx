@@ -87,6 +87,7 @@ import { EModalReceiveRoutes } from '@onekeyhq/shared/src/routes/receive';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
+import { getUsdcWithdrawalBalance } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { getSafeErrorIdentifiers } from '@onekeyhq/shared/src/utils/sensitiveErrorMessageUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
@@ -340,7 +341,6 @@ function DepositWithdrawContent({
   const [perpsAccountLoading] = usePerpsAccountLoadingInfoAtom();
   const [, setPerpsCustomSettings] = usePerpsCustomSettingsAtom();
   const [mode] = usePerpsAbstractionModeAtom();
-  const withdrawable = computedValue?.availableUsdc ?? '';
   const [depositInputUnit, setDepositInputUnit] = useState<'token' | 'usd'>(
     'usd',
   );
@@ -466,6 +466,8 @@ function DepositWithdrawContent({
     withdrawRoute === 'cctp';
   const needsWithdrawReserve =
     selectedAction === 'withdraw' && shouldReserveWithdrawGas;
+  const { amount: withdrawable = '', waitingForMainDex } =
+    getUsdcWithdrawalBalance(computedValue, mode?.mode, needsWithdrawReserve);
   const {
     result: reserveResult,
     setResult: setReserveResult,
@@ -544,7 +546,11 @@ function DepositWithdrawContent({
         selectedAccount.accountAddress?.toLowerCase())
       ? selectedAccount.accountAddress
       : undefined;
-  const { result: failedModeAddress, run: refreshMode } = usePromiseResult(
+  const {
+    result: failedModeAddress,
+    run: refreshMode,
+    isLoading: modeLoading,
+  } = usePromiseResult(
     async () => {
       if (!modeAddress) return undefined;
       const confirmed = await backgroundApiProxy.serviceHyperliquid
@@ -559,7 +565,10 @@ function DepositWithdrawContent({
       return confirmed ? undefined : modeAddress;
     },
     [modeAddress],
-    { revalidateOnReconnect: Boolean(modeAddress) },
+    {
+      revalidateOnReconnect: Boolean(modeAddress),
+      watchLoading: Boolean(modeAddress),
+    },
   );
   const modeFailed = Boolean(modeAddress && failedModeAddress === modeAddress);
   const isWithdrawDestinationReady =
@@ -1056,7 +1065,8 @@ function DepositWithdrawContent({
   ]);
   const hasCachedWithdrawableValue = withdrawable !== '';
   const shouldShowWithdrawableSkeleton =
-    perpsAccountLoading?.selectAccountLoading && !hasCachedWithdrawableValue;
+    waitingForMainDex ||
+    (perpsAccountLoading?.selectAccountLoading && !hasCachedWithdrawableValue);
 
   const amountBN = useMemo(() => new BigNumber(amount || '0'), [amount]);
 
@@ -1789,6 +1799,7 @@ function DepositWithdrawContent({
     : {};
 
   const isInsufficientBalance = useMemo(() => {
+    if (waitingForMainDex) return false;
     const checkBN = selectedAction === 'deposit' ? tokenAmountBN : amountBN;
     // Same ceiling the amount is validated against, or typing the displayed
     // balance disables submit with nothing explaining why.
@@ -1798,6 +1809,7 @@ function DepositWithdrawContent({
         : maximumWithdrawAmountBN;
     return checkBN.gt(limitBN) && checkBN.gt(0);
   }, [
+    waitingForMainDex,
     amountBN,
     tokenAmountBN,
     availableBalanceBN,
@@ -1827,13 +1839,10 @@ function DepositWithdrawContent({
     };
   }, [selectedAccount.accountId]);
 
+  const modeScopeKey = [withdrawAmountScope, withdrawDestinationId].join(':');
   const { showRetry, isRetrying, retry } = useWithdrawRetry({
-    scopeKey: [
-      selectedAccount.accountId,
-      selectedAccount.accountAddress?.toLowerCase(),
-      withdrawDestinationId,
-      withdrawRoute,
-    ].join(':'),
+    scopeKey: `${modeScopeKey}:${withdrawRoute}`,
+    modeScopeKey,
     routeReady: isWithdrawRouteReady,
     enabled:
       selectedAction === 'withdraw' &&
@@ -1844,7 +1853,9 @@ function DepositWithdrawContent({
     errorMessage: intl.formatMessage({
       id: ETranslations.global_unknown_error_retry_message,
     }),
-    routeFailed: routeFailed || modeFailed,
+    routeFailed,
+    modeFailed,
+    modeLoading,
     retryRoute: async () => {
       if (modeFailed) await refreshMode();
       return retryWithdrawRoute();
@@ -2754,6 +2765,8 @@ function DepositWithdrawContent({
   const withdrawSlotAction: ReactNode = errorMessage ? (
     <XStack px="$5">{renderAmountReason(errorMessage)}</XStack>
   ) : undefined;
+  const canFillWithdrawAmount =
+    isWithdrawDestinationReady && !waitingForMainDex;
   // A share of what Max fills; 100% is Max itself
   const fillAmountPercent = (percent: 25 | 50 | 100) => {
     if (selectedAction === 'deposit') {
@@ -2779,7 +2792,7 @@ function DepositWithdrawContent({
       setDepositShortcutAmount(tokenShare, token, 'partial');
       return;
     }
-    if (!isWithdrawDestinationReady) return;
+    if (!canFillWithdrawAmount) return;
     if (percent === 100) {
       handleMaxPress();
       return;
@@ -3118,7 +3131,7 @@ function DepositWithdrawContent({
               showAction: showRetry || amountBN.gt(0),
               ctaDisabled: withdrawCtaDisabled,
               onCtaPress: onWithdrawPress,
-              shortcutsDisabled: !isWithdrawDestinationReady || isSubmitting,
+              shortcutsDisabled: !canFillWithdrawAmount || isSubmitting,
               slotAction: showRetry ? undefined : withdrawSlotAction,
             })
           : null}

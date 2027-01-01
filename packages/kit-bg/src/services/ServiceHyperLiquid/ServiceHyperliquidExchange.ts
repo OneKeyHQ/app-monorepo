@@ -64,6 +64,7 @@ import {
   formatHlSize,
   formatPriceToSignificantDigits,
   formatSpotPriceToValid,
+  getUsdcWithdrawalBalance,
   getValidPerpsPrice,
   getValidPriceDecimals,
   inferTpsl,
@@ -3091,16 +3092,17 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     const assertActive = () => {
       this.assertCurrentAccount(params.userAccountId, params.userAddress);
       const current = jotaiDefaultStore.get(perpsAbstractionModeAtom.atom());
-      if (
+      const modeChanged =
         !mode ||
         current?.mode !== mode ||
-        current.source === 'cache' ||
         current.accountAddress?.toLowerCase() !==
-          params.userAddress?.toLowerCase()
-      ) {
+          params.userAddress?.toLowerCase();
+      if (modeChanged || current.source === 'cache') {
         throw new OneKeyLocalError(
           appLocale.intl.formatMessage({
-            id: ETranslations.active_trading_account_changed__msg,
+            id: modeChanged
+              ? ETranslations.active_trading_account_changed__msg
+              : ETranslations.global_unknown_error_retry_message,
           }),
         );
       }
@@ -3120,10 +3122,12 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         );
       }
       // Both the route preflight and the wallet prompt can outlive the form balance.
-      const { availableUsdc } = jotaiDefaultStore.get(
+      const computed = jotaiDefaultStore.get(
         perpsComputedAccountValueAtom.atom(),
       );
-      const maximum = new BigNumber(availableUsdc ?? '')
+      const maximum = new BigNumber(
+        getUsdcWithdrawalBalance(computed, mode, needsReserve).amount ?? '',
+      )
         .minus(reserve)
         .decimalPlaces(USDC_TOKEN_INFO.decimals, BigNumber.ROUND_DOWN);
       const amount = new BigNumber(params.amount);

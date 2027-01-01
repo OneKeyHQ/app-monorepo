@@ -5,8 +5,11 @@ import { useRouteIsFocusedWhenEnabled } from '@onekeyhq/kit/src/hooks/useRouteIs
 
 export function useWithdrawRetry({
   scopeKey,
+  modeScopeKey = scopeKey,
   routeReady,
   routeFailed,
+  modeFailed = false,
+  modeLoading = false,
   enabled,
   ready,
   errorMessage,
@@ -15,8 +18,11 @@ export function useWithdrawRetry({
   retryReserve,
 }: {
   scopeKey: string;
+  modeScopeKey?: string;
   routeReady: boolean;
   routeFailed?: boolean;
+  modeFailed?: boolean;
+  modeLoading?: boolean;
   enabled: boolean;
   ready: boolean;
   errorMessage: string;
@@ -26,17 +32,24 @@ export function useWithdrawRetry({
   retryReserve?: () => Promise<void>;
 }) {
   const focused = useRouteIsFocusedWhenEnabled({ enabled });
-  const notified = useRef(false);
+  const notification = useRef<'initial' | 'retry' | 'shown'>('initial');
   const retryInFlight = useRef<symbol | undefined>(undefined);
   const [retryingScope, setRetryingScope] = useState<string>();
   const isRetrying = retryingScope === scopeKey;
   // Speculative checks can fail before we know if the route even needs them.
-  const failed = Boolean(
+  const routeOrFeeFailed = Boolean(
     routeFailed || (routeReady && (retryFee || retryReserve)),
   );
+  const failed = routeOrFeeFailed || modeFailed;
 
   useEffect(() => {
-    notified.current = false;
+    notification.current = 'initial';
+  }, [modeScopeKey]);
+
+  useEffect(() => {
+    // A manual mode retry belongs to the account and destination even if
+    // refreshing the route invalidates the previous fee checks.
+    if (notification.current === 'shown') notification.current = 'initial';
     setRetryingScope(undefined);
     return () => {
       retryInFlight.current = undefined;
@@ -45,26 +58,37 @@ export function useWithdrawRetry({
 
   useEffect(() => {
     // A background refresh can temporarily clear a failure while still pending.
-    // Only successful validation or an explicit retry rearms the toast.
+    // A route switch can clear isRetrying before the mode lookup settles.
     if (ready) {
-      notified.current = false;
+      notification.current = 'initial';
     } else if (
       enabled &&
       focused &&
-      failed &&
       !isRetrying &&
-      !notified.current
+      notification.current !== 'shown' &&
+      (routeOrFeeFailed ||
+        (modeFailed && !modeLoading && notification.current === 'retry'))
     ) {
-      notified.current = true;
+      notification.current = 'shown';
       Toast.error({ title: errorMessage });
     }
-  }, [scopeKey, enabled, ready, focused, failed, isRetrying, errorMessage]);
+  }, [
+    scopeKey,
+    enabled,
+    ready,
+    focused,
+    routeOrFeeFailed,
+    modeFailed,
+    modeLoading,
+    isRetrying,
+    errorMessage,
+  ]);
 
   const retry = async () => {
     if (!enabled || !failed || retryInFlight.current) return;
     const request = Symbol('withdrawRetry');
     retryInFlight.current = request;
-    notified.current = false;
+    notification.current = modeFailed ? 'retry' : 'initial';
     setRetryingScope(scopeKey);
     try {
       if (!(await retryRoute())) return;

@@ -870,6 +870,11 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
         isLoading: false,
       },
     );
+    seedAtoms(EHyperLiquidAbstractionMode.DISABLED);
+    expect(
+      jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom())
+        .mainDexWithdrawable,
+    ).toBe('0');
   });
 
   it('activation unknown (check pending/failed): keeps loading instead of confirmed zero', () => {

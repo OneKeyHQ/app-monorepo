@@ -1,3 +1,4 @@
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IWithdrawParams } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { clearUsdcWithdrawFeeCacheForTest } from './cctpWithdraw';
@@ -15,6 +16,8 @@ const address = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const mockActiveAccount = { accountId: 'wallet-a', accountAddress: address };
 let mockWithdrawable: string;
 let mockUsdc: string | null | undefined;
+let mockPartialUsdc: string | undefined;
+let mockMainDexUsdc: string | undefined;
 let mockMode: string | undefined;
 let mockModeSource: 'live' | 'cache';
 let mockModeAddress = address;
@@ -75,6 +78,8 @@ jest.mock('../../states/jotai/atoms', () => ({
       withdrawable: mockWithdrawable,
       availableUsdc:
         mockUsdc === undefined ? mockWithdrawable : (mockUsdc ?? undefined),
+      partialUsdcWithdrawable: mockPartialUsdc,
+      mainDexWithdrawable: mockMainDexUsdc,
       isLoading: mockValuationLoading,
     }),
   },
@@ -85,6 +90,13 @@ jest.mock('../../states/jotai/atoms', () => ({
       source: mockModeSource,
     }),
     get: async () => ({ accountAddress: address, mode: mockMode }),
+  },
+}));
+jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
+  appLocale: {
+    intl: { formatMessage: ({ id }: { id: string }) => id },
+    getLocale: () => 'en-US',
+    onLocaleChange: () => () => {},
   },
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
@@ -130,6 +142,8 @@ describe('USDC withdrawal emergency policy', () => {
     mockDisplayCache = undefined;
     mockModeAddress = address;
     mockUsdc = undefined;
+    mockPartialUsdc = undefined;
+    mockMainDexUsdc = undefined;
     mockModeSource = 'live';
     mockMode = 'unifiedAccount';
     fetchUserAbstraction.mockReset().mockResolvedValue(undefined);
@@ -257,6 +271,7 @@ describe('USDC withdrawal emergency policy', () => {
           expect(send).not.toHaveBeenCalled();
           mockDisplayCache = source === 'spot' ? 'perp' : 'spot';
           mockWithdrawable = '3.01';
+          mockMainDexUsdc = mode === 'disabled' ? '3.01' : '0';
           await expect(service.withdraw(request)).rejects.toThrow();
           await service.withdraw({ ...request, amount: '3' });
           expect(send).toHaveBeenCalledTimes(1);
@@ -292,6 +307,7 @@ describe('USDC withdrawal emergency policy', () => {
         mockUsdc = null;
         await expect(service.withdraw(request)).rejects.toThrow();
         mockUsdc = '3.01';
+        mockMainDexUsdc = '3.01';
         await expect(service.withdraw(request)).rejects.toThrow();
         expect(send).not.toHaveBeenCalled();
         await service.withdraw({ ...request, amount: '3' });
@@ -299,7 +315,68 @@ describe('USDC withdrawal emergency policy', () => {
         expect(signingGuard).toBeDefined();
         expect(() => signingGuard?.()).not.toThrow();
         mockUsdc = '3';
+        mockMainDexUsdc = '3';
         expect(() => signingGuard?.()).toThrow();
+      });
+
+      it('keeps the main DEX limit when metadata completes during signing', async () => {
+        mockMode = 'disabled';
+        mockUsdc = null;
+        mockPartialUsdc = '100';
+        mockMainDexUsdc = '100';
+        await service.withdraw(request);
+        expect(signingGuard).toBeDefined();
+        expect(() => signingGuard?.()).not.toThrow();
+
+        mockPartialUsdc = undefined;
+        mockUsdc = '20';
+        mockMainDexUsdc = '0';
+        expect(() => signingGuard?.()).toThrow(
+          ETranslations.earn_insufficient_balance,
+        );
+        await expect(service.withdraw(request)).rejects.toThrow(
+          ETranslations.earn_insufficient_balance,
+        );
+        expect(send).toHaveBeenCalledTimes(1);
+        mockMainDexUsdc = '10.01';
+        mockUsdc = '30.01';
+        await service.withdraw(request);
+        expect(send).toHaveBeenCalledTimes(2);
+      });
+
+      it('reserves the fee against only the confirmed USDC in a partial summary', async () => {
+        mockMode = 'disabled';
+        mockUsdc = null;
+        mockPartialUsdc = '0';
+        mockMainDexUsdc = '0';
+        mockWithdrawable = '23';
+        await expect(service.withdraw(request)).rejects.toThrow(
+          ETranslations.earn_insufficient_balance,
+        );
+        mockPartialUsdc = '100';
+        mockMainDexUsdc = '100';
+        mockWithdrawable = '120';
+        mockDisplayCache = 'perp';
+        await expect(service.withdraw(request)).rejects.toThrow(
+          ETranslations.global_unknown_error_retry_message,
+        );
+        mockDisplayCache = undefined;
+        await expect(
+          service.withdraw({ ...request, amount: '99.990001' }),
+        ).rejects.toThrow(ETranslations.earn_insufficient_balance);
+        expect(send).not.toHaveBeenCalled();
+        await service.withdraw(request);
+        expect(send).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: '10', sourceDex: '' }),
+        );
+        mockPartialUsdc = '10.01';
+        mockMainDexUsdc = '10.01';
+        expect(() => signingGuard?.()).not.toThrow();
+        mockPartialUsdc = '10';
+        mockMainDexUsdc = '10';
+        expect(() => signingGuard?.()).toThrow(
+          ETranslations.earn_insufficient_balance,
+        );
       });
 
       it('retries an unconfirmed mode even if the previous attempt restored cached data', async () => {
@@ -321,7 +398,24 @@ describe('USDC withdrawal emergency policy', () => {
         expect(fetchUserAbstraction).toHaveBeenCalledTimes(3);
         expect(send).toHaveBeenCalledTimes(1);
         mockModeSource = 'cache';
-        expect(() => signingGuard?.()).toThrow();
+        expect(() => signingGuard?.()).toThrow(
+          ETranslations.global_unknown_error_retry_message,
+        );
+        mockActiveAccount.accountId = 'wallet-b';
+        expect(() => signingGuard?.()).toThrow(
+          ETranslations.active_trading_account_changed__msg,
+        );
+      });
+
+      it('asks for a retry when the same mode falls back to cache during the live check', async () => {
+        preTransferCheck.mockImplementationOnce(async () => {
+          mockModeSource = 'cache';
+          return { fee: '0', isSanctioned: false };
+        });
+        await expect(service.withdraw(request)).rejects.toThrow(
+          ETranslations.global_unknown_error_retry_message,
+        );
+        expect(send).not.toHaveBeenCalled();
       });
 
       it('rejects an unknown or changed source mode before signing', async () => {
@@ -333,7 +427,9 @@ describe('USDC withdrawal emergency policy', () => {
           mockMode = 'disabled';
           signingGuard?.();
         });
-        await expect(service.withdraw(request)).rejects.toThrow();
+        await expect(service.withdraw(request)).rejects.toThrow(
+          ETranslations.active_trading_account_changed__msg,
+        );
       });
 
       it('stops signing if the balance drops after dispatch', async () => {
@@ -348,6 +444,36 @@ describe('USDC withdrawal emergency policy', () => {
       });
     },
   );
+
+  it.each([false, true])(
+    'preserves the complete bridge balance (forced: %s)',
+    async (forced) => {
+      if (forced) policy.withdrawChannel = 'legacy';
+      jest.mocked(getLiveUsdcWithdrawRoute).mockResolvedValue('bridge');
+      mockMode = 'disabled';
+      mockUsdc = '20';
+      mockMainDexUsdc = '0';
+      await service.withdraw(params);
+      expect(withdraw3).toHaveBeenCalledTimes(1);
+      expect(() => signingGuard?.()).not.toThrow();
+    },
+  );
+
+  it('uses the confirmed partial balance without a gas reserve on the bridge', async () => {
+    policy.withdrawChannel = 'legacy';
+    mockMode = 'disabled';
+    mockUsdc = null;
+    mockPartialUsdc = '10';
+    await service.withdraw(params);
+    expect(withdraw3).toHaveBeenCalledWith({
+      amount: '10',
+      destination: address,
+    });
+    mockPartialUsdc = '9.99';
+    expect(() => signingGuard?.()).toThrow(
+      ETranslations.earn_insufficient_balance,
+    );
+  });
 
   it('waits for the same account mode on the legacy bridge and rechecks its balance', async () => {
     policy.withdrawChannel = 'legacy';

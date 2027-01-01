@@ -3106,6 +3106,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         withdrawable: webData2.clearinghouseState?.withdrawable,
         // webData2 reports only the default (USDC) clearinghouse.
         usdcWithdrawable: webData2.clearinghouseState?.withdrawable,
+        mainDexWithdrawable: webData2.clearinghouseState?.withdrawable,
         totalUnrealizedPnl,
       };
       await perpsActiveAccountSummaryAtom.set((prev) =>
@@ -3229,11 +3230,12 @@ export default class ServiceHyperliquid extends ServiceBase {
       },
     );
 
-    // Do not label collateral from another DEX as USDC. Unknown metadata
-    // keeps the USDC amount unavailable until the next metadata/WS update.
+    // Count each DEX once. A missing collateral mapping makes the total
+    // incomplete, but does not invalidate USDC identified in this frame.
+    const statesByDex = new Map(clearinghouseStates);
     let usdcWithdrawable = new BigNumber(0);
     let hasUnknownCollateral = false;
-    clearinghouseStates.forEach(([dex, state]) => {
+    statesByDex.forEach((state, dex) => {
       if (!state) return;
       const amount = new BigNumber(state.withdrawable || '0');
       const collateralToken = this.collateralTokensByDex.get(dex);
@@ -3242,11 +3244,17 @@ export default class ServiceHyperliquid extends ServiceBase {
       else if (collateralToken === undefined && !amount.isZero())
         hasUnknownCollateral = true;
     });
+    const mainDex = statesByDex.get('')?.withdrawable;
     const summary: IPerpsActiveAccountSummaryAtom = {
       accountAddress: activeAddress as IHex,
       usdcWithdrawable: hasUnknownCollateral
         ? undefined
         : usdcWithdrawable.toFixed(),
+      mainDexWithdrawable: mainDex,
+      partialUsdcWithdrawable:
+        hasUnknownCollateral && mainDex
+          ? usdcWithdrawable.toFixed()
+          : undefined,
       accountValue: aggregated.accountValue.toFixed(),
       totalMarginUsed: aggregated.totalMarginUsed.toFixed(),
       crossAccountValue: aggregated.crossAccountValue.toFixed(),

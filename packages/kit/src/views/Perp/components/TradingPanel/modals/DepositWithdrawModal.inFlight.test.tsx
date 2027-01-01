@@ -13,6 +13,7 @@ import {
   renderHook,
 } from '@testing-library/react';
 
+import { Toast } from '@onekeyhq/components';
 import type { AutoSizeAmountInput } from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
 import type {
   IPerpsDepositSending,
@@ -119,7 +120,15 @@ const mockService = (methods: object = {}) =>
 
 const mockAccount = mockStore(ACCOUNT_1);
 const mockWithdraw = jest.fn();
-let mockWithdrawReady = false;
+const mockWithdrawRoute = mockStore<'bridge' | 'cctp' | undefined>('bridge');
+const mockWithdrawDestination = mockStore('arbitrum');
+const mockRetryRoute = jest.fn(async () => true);
+let mockWithdrawReady: boolean | 'cache' = false;
+let mockWithdrawalBalance: {
+  availableUsdc?: string;
+  partialUsdcWithdrawable?: string;
+  mainDexWithdrawable?: string;
+};
 let mockPressKey: (key: string) => void;
 let mockAmountInput: ComponentProps<typeof AutoSizeAmountInput>;
 const mockFetchMode = jest.fn<Promise<string | undefined>, [string]>();
@@ -135,7 +144,9 @@ const mockSetFee = jest.fn(
   async (params: { unsignedTx: ITx; feeInfo: object }) => params.unsignedTx,
 );
 const mockSend = jest.fn<Promise<{ txid: string }>, [{ unsignedTx: ITx }]>();
-let mockRouteParams = { actionType: 'deposit' };
+let mockRouteParams: Parameters<typeof showDepositWithdrawDialog>[0] = {
+  actionType: 'deposit',
+};
 
 const mockQuoteTx = {
   to: '0x3333333333333333333333333333333333333333',
@@ -171,6 +182,18 @@ const mockNavigation = {
 const mockBackground = mockWithFallback(
   {
     serviceHyperliquid: mockService({ fetchUserAbstraction: mockFetchMode }),
+    serviceHyperliquidExchange: mockService({
+      getUsdcWithdrawFee: async () => ({
+        components: [
+          { kind: 'cctpForwarding', amount: '0.2', isEstimate: false },
+        ],
+      }),
+      getUsdcWithdrawReserve: async () => ({
+        accountAddress: mockAccount.get().accountAddress,
+        reserve: '0.01',
+        isEstimate: false,
+      }),
+    }),
     serviceAccount: mockService({
       getNetworkAccount: async (params: { indexedAccountId?: string }) => {
         const account = [ACCOUNT_1, ACCOUNT_2].find(
@@ -319,14 +342,14 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
       ? {
           accountAddress: mockAccount.get().accountAddress,
           mode: 'disabled',
-          source: 'live',
+          source: mockWithdrawReady === 'cache' ? 'cache' : 'live',
         }
       : undefined,
   ],
   usePerpsDepositTokensAtom: () => mockTokens.use(),
   usePerpsDepositSendingAtom: () => mockSending.use(),
   usePerpsDepositOrderAtom: () => [{ orders: [] }, jest.fn()],
-  usePerpsComputedAccountValueAtom: () => [{ availableUsdc: '500' }],
+  usePerpsComputedAccountValueAtom: () => [mockWithdrawalBalance],
   usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
   usePerpsCustomSettingsAtom: () => [{}, jest.fn()],
   useDevSettingsPersistAtom: () => [{ enabled: false, settings: {} }],
@@ -408,12 +431,14 @@ jest.mock('../inputs/TradingFormInput', () => ({}));
 jest.mock('./DepositTokenSelectionContent', () => ({}));
 jest.mock('./useUsdcWithdrawRouting', () => ({
   useUsdcWithdrawRouting: () => ({
-    withdrawRoute: 'bridge',
-    isWithdrawRouteReady: mockWithdrawReady,
-    withdrawDestinationId: 'arbitrum',
+    withdrawRoute: mockWithdrawRoute.use()[0] ?? 'cctp',
+    isWithdrawRouteReady:
+      mockRouteParams.actionType === 'withdraw' &&
+      Boolean(mockWithdrawRoute.get()),
+    withdrawDestinationId: mockWithdrawDestination.use()[0],
     withdrawDestinations: [],
     refreshWithdrawRoute: () => undefined,
-    retryWithdrawRoute: async () => true,
+    retryWithdrawRoute: mockRetryRoute,
   }),
 }));
 
@@ -438,7 +463,7 @@ async function openForm(entry: 'page' | 'dialog' = 'page') {
       return { close: async () => undefined };
     };
     await showDepositWithdrawDialog(
-      { actionType: 'deposit' },
+      mockRouteParams,
       { show } as unknown as Parameters<typeof showDepositWithdrawDialog>[1],
       mockIntl as unknown as Parameters<typeof showDepositWithdrawDialog>[2],
     );
@@ -458,10 +483,14 @@ async function openForm(entry: 'page' | 'dialog' = 'page') {
     fireEvent.change(form.getByTestId('amount'), { target: { value } });
     await settle();
   };
+  const shortcut = (percent: number) =>
+    form.getByTestId(`perp-dw-shortcut-${percent}`) as HTMLButtonElement;
   return {
     text: () => button()?.textContent,
+    maxButton: () => form.queryByTestId('perp-withdraw-max'),
+    shortcut,
     fillPercent: async (percent: number) => {
-      fireEvent.click(form.getByTestId(`perp-dw-shortcut-${percent}`));
+      fireEvent.click(shortcut(percent));
       await settle();
     },
     amount: () => (form.getByTestId('amount') as HTMLInputElement).value,
@@ -498,6 +527,24 @@ const refreshSelectedToken = (token: IPerpsDepositToken) =>
     })),
   );
 
+// Native mode recovery runs on the next idle frame, which jsdom lacks.
+const originalIdle = globalThis.requestIdleCallback;
+const originalCancelIdle = globalThis.cancelIdleCallback;
+beforeAll(() => {
+  globalThis.requestIdleCallback = (callback) =>
+    Number(
+      globalThis.setTimeout(
+        () => callback({ didTimeout: false, timeRemaining: () => 16 }),
+        16,
+      ),
+    );
+  globalThis.cancelIdleCallback = (id) => globalThis.clearTimeout(id);
+});
+afterAll(() => {
+  globalThis.requestIdleCallback = originalIdle;
+  globalThis.cancelIdleCallback = originalCancelIdle;
+});
+
 beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
@@ -505,6 +552,9 @@ beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
   mockRouteParams = { actionType: 'deposit' };
   mockWithdrawReady = false;
+  mockWithdrawRoute.set('bridge');
+  mockWithdrawDestination.set('arbitrum');
+  mockWithdrawalBalance = { availableUsdc: '500' };
   mockAccount.set(ACCOUNT_1);
   mockFetchMode.mockReset().mockResolvedValue(undefined);
   mockSending.set([]);
@@ -590,19 +640,263 @@ it('discards pending withdrawal keys when the account changes in the same render
   );
 });
 
-it('logs a failed withdrawal mode refresh without the account and lets the user retry', async () => {
+it.each(['page', 'dialog'] as const)(
+  'withdraws known USDC without crediting an unidentified market in the %s',
+  async (entry) => {
+    platformEnv.isNative = entry === 'page';
+    mockRouteParams = { actionType: 'withdraw' };
+    mockWithdrawReady = true;
+    mockWithdrawalBalance = { partialUsdcWithdrawable: '0' };
+    const form = await openForm(entry);
+    await form.enterAmount('10');
+    expect(form.text()).toBe(ETranslations.earn_insufficient_balance);
+    await form.press();
+    expect(mockWithdraw).not.toHaveBeenCalled();
+    mockWithdrawalBalance = { partialUsdcWithdrawable: '100' };
+    await form.enterAmount('101');
+    expect(form.text()).toBe(ETranslations.earn_insufficient_balance);
+    await form.press();
+    expect(mockWithdraw).not.toHaveBeenCalled();
+    await form.enterAmount('10');
+    expect(form.text()).toBe(ETranslations.perp_trade_withdraw);
+    await form.press();
+    expect(mockWithdraw).toHaveBeenCalledTimes(1);
+    expect(mockWithdraw).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: '10' }),
+    );
+  },
+);
+
+it('keeps a live main balance visible while rechecking a cached mode', async () => {
   mockRouteParams = { actionType: 'withdraw' };
-  mockFetchMode.mockRejectedValueOnce(new TypeError(ACCOUNT_1.accountAddress));
-  const form = await openForm();
-  expect(mockModeError.mock.calls).toEqual([
-    ['Perps withdrawal mode refresh failed (TypeError)'],
-  ]);
-  expect(form.text()).toBe(ETranslations.global_retry);
+  mockWithdrawReady = 'cache';
+  mockWithdrawRoute.set('cctp');
+  mockWithdrawalBalance = { availableUsdc: '120', mainDexWithdrawable: '100' };
+  const mode = createDeferred<string>();
+  mockFetchMode.mockReturnValueOnce(mode.promise);
+  const form = await openForm('dialog');
+  await form.enterAmount('10');
+  expect(form.maxButton()).not.toBeNull();
+  expect(form.text()).not.toBe(ETranslations.earn_insufficient_balance);
   await form.press();
-  expect(mockFetchMode).toHaveBeenCalledTimes(2);
-  expect(mockModeError).toHaveBeenCalledTimes(1);
-  expect(mockSend).not.toHaveBeenCalled();
+  expect(mockWithdraw).not.toHaveBeenCalled();
+  mockWithdrawReady = true;
+  mode.resolve('disabled');
+  await settle();
+  await form.press();
+  expect(mockWithdraw).toHaveBeenCalledTimes(1);
+  expect(Toast.error).not.toHaveBeenCalled();
 });
+
+it('does not treat a display-only total as zero or as spendable main DEX USDC', async () => {
+  mockRouteParams = { actionType: 'withdraw' };
+  mockWithdrawReady = true;
+  mockWithdrawRoute.set('cctp');
+  mockWithdrawalBalance = { availableUsdc: '120' };
+  const form = await openForm('dialog');
+  await form.enterAmount('10');
+  expect(form.maxButton()).toBeNull();
+  expect(form.text()).not.toBe(ETranslations.earn_insufficient_balance);
+  await form.press();
+  expect(mockWithdraw).not.toHaveBeenCalled();
+  expect(Toast.error).not.toHaveBeenCalled();
+
+  mockWithdrawalBalance = { availableUsdc: '20', mainDexWithdrawable: '0' };
+  await form.enterAmount('9');
+  expect(form.maxButton()).not.toBeNull();
+  expect(form.text()).toBe(ETranslations.earn_insufficient_balance);
+  mockWithdrawalBalance = { availableUsdc: '120', mainDexWithdrawable: '100' };
+  await form.enterAmount('11');
+  await form.press();
+  expect(mockWithdraw).toHaveBeenCalledTimes(1);
+});
+
+describe.each(['hyperevm', 'arbitrum'] as const)(
+  'native %s withdrawal shortcuts',
+  (destination) => {
+    beforeEach(() => {
+      platformEnv.isNative = true;
+      mockRouteParams = { actionType: 'withdraw' };
+      mockWithdrawReady = true;
+      mockWithdrawDestination.set(destination);
+      mockWithdrawRoute.set('cctp');
+      mockWithdrawalBalance = { availableUsdc: '120' };
+    });
+
+    const receiveBalance = async (mainDexWithdrawable: string) => {
+      mockWithdrawalBalance = { availableUsdc: '120', mainDexWithdrawable };
+      act(() => mockAccount.set({ ...ACCOUNT_1 }));
+      await settle();
+    };
+
+    it.each([
+      [25, '24.99'],
+      [50, '49.99'],
+      [100, '99.99'],
+    ] as const)(
+      'waits for the main DEX balance before filling %i%%',
+      async (percent, expected) => {
+        const form = await openForm();
+        expect(form.shortcut(percent).disabled).toBe(true);
+        await form.fillPercent(percent);
+        expect(form.amount()).toBe('');
+        await receiveBalance('100');
+        expect(form.amount()).toBe('');
+        expect(form.shortcut(percent).disabled).toBe(false);
+        await form.fillPercent(percent);
+        expect(form.amount()).toBe(expected);
+      },
+    );
+
+    it('preserves manual input while waiting and recognizes a confirmed zero', async () => {
+      const form = await openForm();
+      act(() => {
+        mockPressKey('1');
+        mockPressKey('0');
+      });
+      expect(form.amount()).toBe('10');
+      await receiveBalance('0');
+      expect(form.amount()).toBe('10');
+      expect(form.text()).toBe(ETranslations.earn_insufficient_balance);
+      await form.enterAmount('');
+      expect(form.shortcut(100).disabled).toBe(false);
+    });
+  },
+);
+
+it.each(['hyperevm', 'arbitrum'] as const)(
+  'uses only main DEX USDC for the %s amount and Max with complete metadata',
+  async (destination) => {
+    platformEnv.isNative = true;
+    mockRouteParams = { actionType: 'withdraw' };
+    mockWithdrawReady = true;
+    mockWithdrawDestination.set(destination);
+    mockWithdrawRoute.set('cctp');
+    mockWithdrawalBalance = {
+      availableUsdc: '120',
+      mainDexWithdrawable: '100',
+    };
+    const form = await openForm();
+    await form.fillPercent(100);
+    expect(form.amount()).toBe('99.99');
+    await form.enterAmount('100');
+    expect(form.text()).toBe(ETranslations.earn_insufficient_balance);
+    await form.press();
+    expect(mockWithdraw).not.toHaveBeenCalled();
+    await form.enterAmount('10');
+    await form.press();
+    expect(mockWithdraw).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each([true, false])(
+  'waits for mode retry when the initial bridge route arrives first (success: %s)',
+  async (success) => {
+    mockRouteParams = { actionType: 'withdraw' };
+    mockWithdrawRoute.set(undefined);
+    const form = await openForm();
+    const pending = createDeferred<string | undefined>();
+    mockFetchMode.mockReturnValueOnce(pending.promise);
+    await form.press();
+    expect(mockFetchMode).toHaveBeenCalledTimes(2);
+
+    act(() => mockWithdrawRoute.set('bridge'));
+    await settle();
+    expect(mockRetryRoute).not.toHaveBeenCalled();
+    expect(form.text()).toBe(ETranslations.global_retry);
+    expect(Toast.error).not.toHaveBeenCalled();
+
+    mockWithdrawReady = success;
+    pending.resolve(success ? 'disabled' : undefined);
+    await settle();
+    expect(mockRetryRoute).toHaveBeenCalledTimes(1);
+    expect(Toast.error).toHaveBeenCalledTimes(success ? 0 : 1);
+    expect(form.text()).toBe(
+      success ? ETranslations.perp_trade_withdraw : ETranslations.global_retry,
+    );
+    expect(mockWithdraw).not.toHaveBeenCalled();
+  },
+);
+
+it('reports one failed manual mode retry when Arbitrum switches to the bridge', async () => {
+  mockRouteParams = { actionType: 'withdraw' };
+  mockWithdrawRoute.set('cctp');
+  mockRetryRoute.mockImplementationOnce(async () => {
+    mockWithdrawRoute.set('bridge');
+    return false;
+  });
+  const form = await openForm();
+  expect(form.text()).toBe(ETranslations.global_retry);
+  expect(Toast.error).not.toHaveBeenCalled();
+  await form.press();
+  expect(mockRetryRoute).toHaveBeenCalledTimes(1);
+  expect(form.text()).toBe(ETranslations.global_retry);
+  expect(Toast.error).toHaveBeenCalledTimes(1);
+  expect(mockWithdraw).not.toHaveBeenCalled();
+});
+
+it.each(['account', 'destination'])(
+  'drops pending mode feedback after changing the %s',
+  async (change) => {
+    mockRouteParams = { actionType: 'withdraw' };
+    mockWithdrawRoute.set('cctp');
+    const pending = createDeferred<boolean>();
+    mockRetryRoute.mockReturnValueOnce(pending.promise);
+    const form = await openForm();
+    await form.press();
+    expect(mockRetryRoute).toHaveBeenCalledTimes(1);
+    act(() => {
+      if (change === 'account') mockAccount.set(ACCOUNT_2);
+      else mockWithdrawDestination.set('base');
+    });
+    await settle();
+    pending.resolve(false);
+    await settle();
+    expect(form.text()).toBe(ETranslations.global_retry);
+    expect(Toast.error).not.toHaveBeenCalled();
+    expect(mockWithdraw).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['page', 'dialog'] as const)(
+  'keeps a failed mode lookup silent until manual retry in the %s',
+  async (entry) => {
+    platformEnv.isNative = entry === 'page';
+    mockRouteParams = { actionType: 'withdraw' };
+    mockFetchMode.mockRejectedValueOnce(
+      new TypeError(ACCOUNT_1.accountAddress),
+    );
+    const form = await openForm(entry);
+    expect(mockModeError.mock.calls).toEqual([
+      ['Perps withdrawal mode refresh failed (TypeError)'],
+    ]);
+    expect(form.text()).toBe(ETranslations.global_retry);
+    await form.enterAmount('10');
+    // Native can also recover an empty result during the idle frame.
+    const automaticLookups = mockFetchMode.mock.calls.length;
+    expect(Toast.error).not.toHaveBeenCalled();
+    await form.press();
+    expect(mockFetchMode).toHaveBeenCalledTimes(automaticLookups + 1);
+    expect(Toast.error).toHaveBeenCalledTimes(1);
+    expect(Toast.error).toHaveBeenCalledWith({
+      title: ETranslations.global_unknown_error_retry_message,
+    });
+    expect(mockWithdraw).not.toHaveBeenCalled();
+    expect(mockModeError).toHaveBeenCalledTimes(1);
+    expect(mockSend).not.toHaveBeenCalled();
+    mockFetchMode.mockImplementationOnce(async () => {
+      mockWithdrawReady = true;
+      return 'disabled';
+    });
+    await form.press();
+    expect(Toast.error).toHaveBeenCalledTimes(1);
+    expect(form.amount()).toBe('10');
+    expect(form.text()).toBe(ETranslations.perp_trade_withdraw);
+    expect(mockWithdraw).not.toHaveBeenCalled();
+    await form.press();
+    expect(mockWithdraw).toHaveBeenCalledTimes(1);
+  },
+);
 
 describe('a deposit through a swap', () => {
   beforeEach(() => useToken(ETH));
