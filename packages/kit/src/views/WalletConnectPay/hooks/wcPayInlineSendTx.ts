@@ -427,6 +427,7 @@ export async function wcPayInlineSendTx({
         accountId,
         networkId,
         unsignedTxs: [updatedUnsignedTx],
+        feePayer: 'user',
       }),
   });
   if (!preActionsResult.ok) {

@@ -35,6 +35,7 @@ import type { IStakingConfig } from '@onekeyhq/shared/types/earn';
 import type {
   IFeeInfoUnit,
   IGasAccountUiState,
+  ISendFeePayment,
   ISendSelectedFeeInfo,
   ITronResourceRentalInfo,
 } from '@onekeyhq/shared/types/fee';
@@ -1043,12 +1044,12 @@ export interface IBatchSignTransactionParamsBase {
 export type IPreActionsBeforeSendingParams = Pick<
   IBatchSignTransactionParamsBase,
   | 'unsignedTxs'
-  | 'tronResourceRentalInfo'
   | 'signOnly'
   | 'beforeBroadcastAction'
   | 'wcPayPreBroadcastRecord'
   | 'reviewQuoteValidUntil'
->;
+> &
+  ISendFeePayment;
 
 // Background-only. Never pass callbacks or promises across the UI bridge.
 export interface IExternalSignGuard {

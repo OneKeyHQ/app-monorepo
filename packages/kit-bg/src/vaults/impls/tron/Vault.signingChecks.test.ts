@@ -15,6 +15,7 @@ import {
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   ETronResourceRentalPayType,
+  type ISendFeePayment,
   type ITronResourceRentalInfo,
 } from '@onekeyhq/shared/types/fee';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
@@ -150,6 +151,20 @@ const withOtherRawDataHex: ITamper = (tx) => ({
   ...tx,
   raw_data_hex: withValue({ owner_address: toHex(other) })(tx).raw_data_hex,
 });
+
+// As a site may write it: the same bytes, so the same transaction id
+const prefixed = (data: string) => `0x${data}`;
+const upperCase = (data: string) => data.toUpperCase();
+const prefixedUpperCase = (data: string) => `0x${data.toUpperCase()}`;
+
+const withPermission: ITamper = (tx) =>
+  seal({
+    ...tx,
+    raw_data: {
+      ...tx.raw_data,
+      contract: [{ ...tx.raw_data.contract[0], Permission_id: 2 }],
+    } as ITx['raw_data'],
+  });
 
 const tokenCallData = (method: string, address: string, amount: string) =>
   encodeTronContractCallData({
@@ -305,10 +320,46 @@ describe('energy rental payment', () => {
     const made = makeVault({ order });
     const result = made.vault.preActionsBeforeSending({
       unsignedTxs: [{ uuid: 'u1', encodedTx: trxPayment() } as never],
+      feePayer: 'user',
       tronResourceRentalInfo: info,
     });
     return { ...made, result };
   }
+
+  it.each<[string, ITx, ITronResourceRentalInfo]>([
+    ['TRX', trxPayment(), rentalInfo('TRX')],
+    ['a token', tokenPayment(), rentalInfo('USDT')],
+  ])(
+    'orders nothing in %s when the Gas Account pays the network fee',
+    async (_name, order, tronResourceRentalInfo) => {
+      const { vault, signTransaction, sendProxyRequestWithTrxRes } = makeVault({
+        order,
+      });
+      await expect(
+        vault.preActionsBeforeSending({
+          unsignedTxs: [{ uuid: 'u1', encodedTx: trxPayment() } as never],
+          // The types allow no such pair
+          ...({
+            feePayer: 'gasAccount',
+            tronResourceRentalInfo,
+          } as unknown as ISendFeePayment),
+        }),
+      ).rejects.toBeInstanceOf(OneKeyLocalError);
+      expect(sendProxyRequestWithTrxRes).not.toHaveBeenCalled();
+      expect(signTransaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it('has nothing to do before a send the Gas Account pays for', async () => {
+    const { vault, sendProxyRequestWithTrxRes } = makeVault();
+    await expect(
+      vault.preActionsBeforeSending({
+        unsignedTxs: [{ uuid: 'u1', encodedTx: trxPayment() } as never],
+        feePayer: 'gasAccount',
+      }),
+    ).resolves.toBeUndefined();
+    expect(sendProxyRequestWithTrxRes).not.toHaveBeenCalled();
+  });
 
   it.each<[string, ITx, ITronResourceRentalInfo]>([
     ['TRX', trxPayment(), rentalInfo('TRX')],
@@ -376,6 +427,28 @@ describe('energy rental payment', () => {
       (tx) => withValue({ data: `${valueOf(tx).data as string}00` })(tx),
     ],
     ['TRX sent along', withValue({ call_value: 1 })],
+    [
+      'a TRC-10 token sent along',
+      withValue({ call_token_value: 1, token_id: 1_000_001 }),
+    ],
+    ['a TRC-10 token named', withValue({ token_id: 1_000_001 })],
+    ['a TRC-10 amount', withValue({ call_token_value: 1 })],
+    [
+      'a recipient above 20 bytes',
+      (tx) =>
+        withValue({
+          data: (valueOf(tx).data as string).replace(/^a9059cbb0/, 'a9059cbb1'),
+        })(tx),
+    ],
+    [
+      'a recipient behind another address prefix',
+      (tx) => {
+        const data = valueOf(tx).data as string;
+        return withValue({ data: `${data.slice(0, 30)}ff${data.slice(32)}` })(
+          tx,
+        );
+      },
+    ],
     ['another transaction id', withOtherTxID],
     ['other raw bytes', withOtherRawDataHex],
     ['another currency', () => trxPayment(1)],
@@ -424,6 +497,7 @@ describe('energy rental payment', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [{ uuid: 'u1', encodedTx: trxPayment() } as never],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo('TRX'),
         reviewQuoteValidUntil: 150,
       }),
@@ -596,6 +670,95 @@ describe('token approval with another allowance', () => {
       data: tokenCallData('approve', spender, '10000000'),
     });
   });
+
+  describe.each([
+    ['with 0x', prefixed],
+    ['in upper case', upperCase],
+    ['with 0x in upper case', prefixedUpperCase],
+  ])('with call data written %s', (_format, write) => {
+    const written = () =>
+      withValue({ data: write(valueOf(shownTx()).data as string) })(shownTx());
+
+    it('is the same transaction', () => {
+      expect(written().txID).toBe(shownTx().txID);
+    });
+
+    it.each([
+      ['the app asked for', { approveInfo }],
+      ['a site asked for', {}],
+    ])('edits an approval %s', async (_name, unsignedTx) => {
+      const { vault, sign, signTransaction } = makeVault();
+      const tx = await edit(vault, { ...unsignedTx, encodedTx: written() });
+      await sign(tx);
+      expect(valueOf(tx).data).toBe(
+        tokenCallData('approve', spender, '10000000'),
+      );
+      expect(signTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['approve', 'transfer'])('reads the %s', async (method) => {
+      const { vault } = makeVault();
+      // The view of the action alone: the vault has no more of a backend here
+      jest
+        .spyOn(vault, 'buildTxTransferAssetAction')
+        .mockImplementation(
+          async ({ to, transfers }) => ({ to, transfers }) as never,
+        );
+      const plain = tokenCallData(method, spender, '99000000');
+      const read = (data: string) =>
+        vault._buildTxActionFromContract({
+          encodedTx: withValue({ data })(shownTx()),
+        });
+      const action = await read(write(plain));
+      expect(action?.action).toBeDefined();
+      expect(action).toEqual(await read(plain));
+    });
+  });
+
+  it.each<[string, ITamper]>([
+    [
+      'calls another method',
+      withValue({ data: tokenCallData('increaseApproval', spender, '1') }),
+    ],
+    ['has no call data', withValue({ data: undefined })],
+    [
+      // other bytes than the approval, see normalizeTronCallData
+      'starts with 0X',
+      (tx) => withValue({ data: `0X${valueOf(tx).data as string}` })(tx),
+    ],
+    ['is no contract call', withOtherType],
+    ['holds a second contract', withSecondContract],
+    [
+      'is paid for by another account',
+      withValue({ owner_address: toHex(other) }),
+    ],
+    ['names a permission', withPermission],
+  ])(
+    'refuses to edit the allowance of a transaction that %s',
+    async (_name, change) => {
+      const { vault, sign, signTransaction } = makeVault();
+      await expect(
+        edit(vault, { approveInfo, encodedTx: change(shownTx()) }).then(sign),
+      ).rejects.toMatchObject({
+        autoToast: true,
+        message: expect.stringContaining('cannot be edited') as string,
+      });
+      expect(signTransaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['abc', '', '-1', 'NaN'])(
+    'says so when the allowance is %p',
+    async (allowance) => {
+      const { vault } = makeVault();
+      await expect(
+        edit(vault, { approveInfo, allowance }),
+      ).rejects.toMatchObject({
+        autoToast: true,
+        message: 'Invalid token allowance',
+      });
+    },
+  );
 
   it.each([
     ['the proxy fails', undefined, '10'],

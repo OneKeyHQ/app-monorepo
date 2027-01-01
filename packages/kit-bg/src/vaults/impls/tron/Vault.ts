@@ -89,7 +89,9 @@ import {
   getTronBulkSendFeeLimit,
   getTronBulkSendMaxTransfersPerTx,
   getTronRentalPayment,
+  isSameTronAddress,
   isTronBulkSendLimitPerLink,
+  normalizeTronCallData,
 } from './bulkSendUtils';
 import { KeyringExternal } from './KeyringExternal';
 import { KeyringHardware } from './KeyringHardware';
@@ -148,14 +150,13 @@ function getTronTxContract(
 }
 
 function isTronApproveCall(tx: IEncodedTxTron): boolean {
-  const contract = tx.raw_data.contract[0];
-  if (contract?.type !== 'TriggerSmartContract') {
+  const { contract } = tx.raw_data;
+  if (contract.length !== 1 || contract[0].type !== 'TriggerSmartContract') {
     return false;
   }
-  const { data } = contract.parameter.value as Types.TriggerSmartContract;
-  return (
-    `0x${(data ?? '').slice(0, 8)}`.toLowerCase() ===
-    EErc20MethodSelectors.tokenApprove
+  const { data } = contract[0].parameter.value as Types.TriggerSmartContract;
+  return normalizeTronCallData(data).startsWith(
+    EErc20MethodSelectors.tokenApprove,
   );
 }
 
@@ -1075,10 +1076,11 @@ export default class Vault extends VaultBase {
   }) {
     const {
       contract_address: contractAddressHex,
-      data = '',
+      data: rawData,
       owner_address: fromAddressHex,
     } = encodedTx.raw_data.contract[0].parameter
       .value as Types.TriggerSmartContract;
+    const data = normalizeTronCallData(rawData);
 
     let action;
 
@@ -1094,12 +1096,12 @@ export default class Vault extends VaultBase {
 
       if (!token) return;
 
-      const methodSelector = `0x${data.slice(0, 8)}`;
+      const methodSelector = data.slice(0, 10);
 
       if (methodSelector === EErc20MethodSelectors.tokenTransfer) {
         const [toAddressHex, decodedAmount] = defaultAbiCoder.decode(
           ['address', 'uint256'],
-          `0x${data.slice(8)}`,
+          `0x${data.slice(10)}`,
         );
 
         const amountBN = new BigNumber(
@@ -1126,7 +1128,7 @@ export default class Vault extends VaultBase {
       if (methodSelector === EErc20MethodSelectors.tokenApprove) {
         const [spenderAddressHex, decodedAmount] = defaultAbiCoder.decode(
           ['address', 'uint256'],
-          `0x${data.slice(8)}`,
+          `0x${data.slice(10)}`,
         );
         const amountBN = new BigNumber(
           (decodedAmount as { _hex: string })._hex,
@@ -1236,10 +1238,23 @@ export default class Vault extends VaultBase {
     approveInfo: IApproveInfo | undefined;
   }): Promise<IEncodedTxTron> {
     const { encodedTx, tokenApproveInfo, approveInfo } = params;
-    if (!isTronApproveCall(encodedTx)) {
-      return encodedTx;
-    }
     try {
+      if (!isTronApproveCall(encodedTx)) {
+        throw new OneKeyLocalError(
+          'The allowance of this transaction cannot be edited',
+        );
+      }
+      // The approval is built for this account and its default permission, so
+      // one that names others would come back as a different request.
+      const owner = await this.getAccountAddress();
+      const [contract] = encodedTx.raw_data.contract;
+      const { owner_address: ownerAddress } = contract.parameter
+        .value as Types.TriggerSmartContract;
+      if (!isSameTronAddress(ownerAddress, owner) || contract.Permission_id) {
+        throw new OneKeyLocalError(
+          'The allowance of an approval made for another signer cannot be edited',
+        );
+      }
       const requested = approveInfo?.tokenInfo
         ? { spender: approveInfo.spender, tokenInfo: approveInfo.tokenInfo }
         : await this._getTokenApproveOfTx(encodedTx);
@@ -1250,7 +1265,7 @@ export default class Vault extends VaultBase {
       return await this._buildEncodedTxFromApprove({
         approveInfo: {
           ...requested,
-          owner: await this.getAccountAddress(),
+          owner,
           amount: allowance,
           isMax: isUnlimited,
         },
@@ -1913,8 +1928,12 @@ export default class Vault extends VaultBase {
   override async preActionsBeforeSending(
     params: IPreActionsBeforeSendingParams & { feeInfo?: IFeeInfoUnit },
   ) {
-    const { unsignedTxs, tronResourceRentalInfo, reviewQuoteValidUntil } =
-      params;
+    const {
+      unsignedTxs,
+      feePayer,
+      tronResourceRentalInfo,
+      reviewQuoteValidUntil,
+    } = params;
 
     const isReviewQuoteExpired = () =>
       reviewQuoteValidUntil !== undefined &&
@@ -1930,6 +1949,13 @@ export default class Vault extends VaultBase {
 
     if (!isResourceRentalNeeded || !isResourceRentalEnabled) {
       return;
+    }
+
+    // The types say the same, but the params come over the background bridge.
+    if (feePayer !== 'user') {
+      throw new OneKeyLocalError(
+        'Energy is only rented for a network fee the account pays itself',
+      );
     }
 
     if (await this._isRentalSettledByEarlierAttempts(params)) {

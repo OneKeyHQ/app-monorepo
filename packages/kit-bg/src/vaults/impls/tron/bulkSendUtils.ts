@@ -296,7 +296,14 @@ export function encodeTronContractCallData({
   return `${selector}${encoded.slice(2)}`;
 }
 
-const isSameTronAddress = (a: string | undefined, b: string) =>
+// The same bytes can be written with or without 0x and in either case. This is
+// the one form they are decoded in: 0x and lower case. TronWeb reads 0X as
+// bytes of the call, not as a prefix, so it is not taken for one here either.
+export function normalizeTronCallData(data: string | undefined): string {
+  return `0x${(data ?? '').replace(/^0x/, '').toLowerCase()}`;
+}
+
+export const isSameTronAddress = (a: string | undefined, b: string) =>
   Boolean(a) &&
   TronWeb.utils.address.toHex(a as string).toLowerCase() ===
     TronWeb.utils.address.toHex(b).toLowerCase();

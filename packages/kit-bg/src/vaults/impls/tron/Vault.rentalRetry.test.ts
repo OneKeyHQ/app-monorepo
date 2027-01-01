@@ -273,6 +273,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({
@@ -293,6 +294,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({ preActionsOutcome: 'unknown' });
@@ -313,6 +315,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({
@@ -339,6 +342,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
       await expect(
         vault.preActionsBeforeSending({
           unsignedTxs: [unsignedTxOf('aa11')],
+          feePayer: 'user',
           tronResourceRentalInfo: rentalInfo(),
         }),
       ).resolves.toEqual({ preActionsOutcome: 'unknown' });
@@ -354,6 +358,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({
@@ -376,6 +381,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
           unsignedTxOf('aa11', { uuid: 'u1' }),
           unsignedTxOf('bb22', { uuid: 'u2' }),
         ],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({
@@ -401,6 +407,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
           unsignedTxOf('aa11', { uuid: 'u1' }),
           unsignedTxOf('bb22', { uuid: 'u2' }),
         ],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({ preActionsOutcome: 'unknown' });
@@ -415,6 +422,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
         reviewQuoteValidUntil: 150,
       }),
@@ -434,6 +442,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
         reviewQuoteValidUntil: 150,
       }),
@@ -449,6 +458,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({
@@ -468,6 +478,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({
@@ -483,6 +494,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
 
     await vault.preActionsBeforeSending({
       unsignedTxs: [unsignedTx],
+      feePayer: 'user',
       tronResourceRentalInfo: rentalInfo(),
       signOnly: true,
       beforeBroadcastAction,
@@ -516,6 +528,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
       await expect(
         vault.preActionsBeforeSending({
           unsignedTxs: [unsignedTxOf('aa11')],
+          feePayer: 'user',
           tronResourceRentalInfo: rentalInfo(overrides),
         }),
       ).resolves.toBeUndefined();
