@@ -3,13 +3,24 @@ import { EDeviceType } from '@onekeyfe/hd-shared';
 import BigNumber from 'bignumber.js';
 import TronWeb from 'tronweb';
 
+import { isVerifiedTronTx } from '@onekeyhq/core/src/chains/tron/verifiedTx';
+import type { IVerifiedTronTx } from '@onekeyhq/core/src/chains/tron/verifiedTx';
 import {
   TRON_DEFAULT_FEE_LIMIT,
   TRON_MAX_FEE_LIMIT,
+  tronRentalRecipientsMainnet,
+  tronRentalRecipientsTestnet,
+  tronTokenAddressMainnet,
+  tronTokenAddressTestnet,
+  tronTokenDecimals,
 } from '@onekeyhq/shared/src/consts/chainConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { isProtocolV2ProductType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
+import {
+  ETronResourceRentalPayType,
+  type ITronResourceRentalInfo,
+} from '@onekeyhq/shared/types/fee';
 
 import type { IDeviceType } from '@onekeyfe/hd-core';
 import type { Types } from 'tronweb';
@@ -276,7 +287,7 @@ export function encodeTronContractCallData({
     return value;
   });
   const selector = TronWeb.utils.ethersUtils
-    .keccak256(Buffer.from(methodSignature, 'utf-8'))
+    .keccak256(Buffer.from(methodSignature.replace(/\s/g, ''), 'utf-8'))
     .slice(2, 10);
   const encoded = defaultAbiCoder.encode(
     parameters.map(({ type }) => type),
@@ -300,17 +311,6 @@ function getTronTxContract(transaction: Types.Transaction, type: string) {
   return contract?.type === type ? contract : undefined;
 }
 
-// The txID is the digest that gets signed: it has to be the hash of the
-// fields the tx shows.
-function isTxIDOfTronTx(transaction: Types.Transaction): boolean {
-  try {
-    return TronWeb.utils.transaction.txCheck(transaction);
-  } catch {
-    // A tx that cannot be serialized has no digest to stand for
-    return false;
-  }
-}
-
 function throwTronTxMismatch(mismatch: string | undefined) {
   if (mismatch) {
     throw new OneKeyLocalError(
@@ -322,14 +322,16 @@ function throwTronTxMismatch(mismatch: string | undefined) {
 type ITronContractCallRequest = {
   from: string;
   contractAddress: string;
-  methodSignature: string;
-  parameters: ITronContractCallParameter[];
   // sun
   callValue?: string;
   // sun; the limit the request named. Never read from the tx it is checked
   // against.
   feeLimit: number;
-};
+} & (
+  | { methodSignature: string; parameters: ITronContractCallParameter[] }
+  // A call that was asked for by its data: hex without 0x
+  | { data: string }
+);
 
 // What sets the tx apart from the contract call that was asked for, if
 // anything does.
@@ -337,10 +339,9 @@ function getTronContractCallTxMismatch({
   transaction,
   from,
   contractAddress,
-  methodSignature,
-  parameters,
   callValue,
   feeLimit,
+  ...request
 }: ITronContractCallRequest & {
   transaction: Types.Transaction;
 }): string | undefined {
@@ -363,10 +364,9 @@ function getTronContractCallTxMismatch({
   if (call?.call_token_value || call?.token_id) {
     return 'token amount';
   }
-  if (
-    (call?.data ?? '').toLowerCase() !==
-    encodeTronContractCallData({ methodSignature, parameters }).toLowerCase()
-  ) {
+  const data =
+    'data' in request ? request.data : encodeTronContractCallData(request);
+  if ((call?.data ?? '').toLowerCase() !== data.toLowerCase()) {
     return 'call data';
   }
   // A tx that runs out of time burns its whole fee limit, so a higher one
@@ -374,7 +374,7 @@ function getTronContractCallTxMismatch({
   if (Number(transaction.raw_data.fee_limit) !== feeLimit) {
     return 'fee limit';
   }
-  return isTxIDOfTronTx(transaction) ? undefined : 'transaction id';
+  return isVerifiedTronTx(transaction) ? undefined : 'transaction id';
 }
 
 // Throws unless the tx is the contract call that was asked for. The wallet
@@ -418,7 +418,7 @@ function getTronTransferTxMismatch({
   if (!new BigNumber(transfer?.amount ?? 0).isEqualTo(amount)) {
     return 'amount';
   }
-  return isTxIDOfTronTx(transaction) ? undefined : 'transaction id';
+  return isVerifiedTronTx(transaction) ? undefined : 'transaction id';
 }
 
 // The same check for a TRX transfer.
@@ -426,4 +426,139 @@ export function assertTronTransferTx(
   params: ITronTransferRequest & { transaction: Types.Transaction },
 ) {
   throwTronTxMismatch(getTronTransferTxMismatch(params));
+}
+
+export type ITronRentalPayment = {
+  from: string;
+  // The TRC-20 contract that is paid with, undefined for TRX
+  tokenAddress: string | undefined;
+  // In the smallest unit of the currency
+  maxAmount: string;
+  // Who may be paid, anyone when empty
+  recipients: string[];
+};
+
+// What a rental may cost and in which currency: what the confirm page showed
+// for it.
+export function getTronRentalPayment({
+  rentalInfo,
+  from,
+  isTestnet,
+}: {
+  rentalInfo: ITronResourceRentalInfo;
+  from: string;
+  isTestnet: boolean;
+}): ITronRentalPayment {
+  const { payType, payTokenInfo, isSwapTrxEnabled } = rentalInfo;
+  const symbol = payTokenInfo?.symbol ?? '';
+  const tokenAddress = (
+    isTestnet ? tronTokenAddressTestnet : tronTokenAddressMainnet
+  )[symbol];
+  const decimals = tronTokenDecimals[symbol];
+  const isPaidInTrx = tokenAddress === 'native';
+  if (
+    !payTokenInfo ||
+    !tokenAddress ||
+    decimals === undefined ||
+    isPaidInTrx !== (payType === ETronResourceRentalPayType.Native)
+  ) {
+    throw new OneKeyLocalError(
+      'The energy rental has no quote its payment can be checked against',
+    );
+  }
+  const quote =
+    payType === ETronResourceRentalPayType.Token && !isSwapTrxEnabled
+      ? payTokenInfo.payTxFeeAmount
+      : payTokenInfo.totalAmount;
+  return {
+    from,
+    tokenAddress: isPaidInTrx ? undefined : tokenAddress,
+    maxAmount: new BigNumber(quote).shiftedBy(decimals).toFixed(),
+    recipients: isTestnet
+      ? tronRentalRecipientsTestnet
+      : tronRentalRecipientsMainnet,
+  };
+}
+
+// transfer(address,uint256): the address takes the last 20 bytes of its word,
+// with or without the 41 that TRON puts in front.
+const TRC20_TRANSFER_DATA_PATTERN =
+  /^a9059cbb0{22}(?:00|41)([0-9a-f]{40})([0-9a-f]{64})$/i;
+
+// What sets the tx apart from a payment within the quote, if anything does.
+function getTronRentalPaymentTxMismatch(
+  transaction: Types.Transaction,
+  { from, tokenAddress, maxAmount, recipients }: ITronRentalPayment,
+): string | undefined {
+  const contract = getTronTxContract(
+    transaction,
+    tokenAddress ? 'TriggerSmartContract' : 'TransferContract',
+  );
+  if (!contract) {
+    return 'contract type';
+  }
+  let owner: string | undefined;
+  let recipient: string | undefined;
+  let amount: BigNumber;
+  if (tokenAddress) {
+    const call = contract.parameter?.value as
+      | Partial<Types.TriggerSmartContract>
+      | undefined;
+    if (!isSameTronAddress(call?.contract_address, tokenAddress)) {
+      return 'contract address';
+    }
+    if (call?.call_value || call?.call_token_value || call?.token_id) {
+      return 'token amount';
+    }
+    const [, to, value] =
+      TRC20_TRANSFER_DATA_PATTERN.exec(call?.data ?? '') ?? [];
+    if (!to) {
+      return 'call data';
+    }
+    owner = call?.owner_address;
+    recipient = `41${to}`;
+    amount = new BigNumber(value, 16);
+  } else {
+    const transfer = contract.parameter?.value as
+      | Partial<Types.TransferContract>
+      | undefined;
+    owner = transfer?.owner_address;
+    recipient = transfer?.to_address;
+    amount = new BigNumber(transfer?.amount ?? NaN);
+  }
+  if (!isSameTronAddress(owner, from)) {
+    return 'sender';
+  }
+  if (
+    recipients.length > 0 &&
+    !recipients.some((address) => isSameTronAddress(recipient, address))
+  ) {
+    return 'recipient';
+  }
+  // An amount or a quote that is no number is never within the other
+  if (!amount.lte(maxAmount)) {
+    return 'amount';
+  }
+  return isVerifiedTronTx(transaction) ? undefined : 'transaction id';
+}
+
+declare const tronRentalPaymentTx: unique symbol;
+
+// A payment that was held against its quote: the only tx a rental is signed
+// with.
+export type ITronRentalPaymentTx = IVerifiedTronTx & {
+  readonly [tronRentalPaymentTx]: true;
+};
+
+// Returns the tx as one that may be signed, throws unless it pays for the
+// rental within the quote.
+export function checkTronRentalPaymentTx({
+  transaction,
+  payment,
+}: {
+  transaction: Types.Transaction;
+  payment: ITronRentalPayment;
+}): ITronRentalPaymentTx {
+  throwTronTxMismatch(getTronRentalPaymentTxMismatch(transaction, payment));
+  return transaction as ITronRentalPaymentTx;
 }

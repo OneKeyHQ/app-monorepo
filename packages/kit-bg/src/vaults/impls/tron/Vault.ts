@@ -8,6 +8,7 @@ import type {
   IDecodedTxExtraTron,
   IEncodedTxTron,
 } from '@onekeyhq/core/src/chains/tron/types';
+import { isVerifiedTronTx } from '@onekeyhq/core/src/chains/tron/verifiedTx';
 import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { getBulkSendContractAddress } from '@onekeyhq/shared/src/consts/bulkSendContractAddress';
@@ -25,6 +26,7 @@ import {
   OneKeyInternalError,
   OneKeyLocalError,
 } from '@onekeyhq/shared/src/errors';
+import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -64,6 +66,7 @@ import {
 import { type IOnChainHistoryTx } from '@onekeyhq/shared/types/history';
 import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
+import type { IToken } from '@onekeyhq/shared/types/token';
 import type { ITronAccountResourcesRaw } from '@onekeyhq/shared/types/tron';
 import {
   EDecodedTxActionType,
@@ -82,8 +85,10 @@ import { EErc20MethodSelectors } from '../evm/decoder/abi';
 import {
   assertTronContractCallTx,
   assertTronTransferTx,
+  checkTronRentalPaymentTx,
   getTronBulkSendFeeLimit,
   getTronBulkSendMaxTransfersPerTx,
+  getTronRentalPayment,
   isTronBulkSendLimitPerLink,
 } from './bulkSendUtils';
 import { KeyringExternal } from './KeyringExternal';
@@ -96,6 +101,7 @@ import { KeyringImported } from './KeyringImported';
 import { KeyringWatching } from './KeyringWatching';
 import { KeyringQr } from './KeytringQr';
 
+import type { ITronRentalPaymentTx } from './bulkSendUtils';
 import type { IDBDevice } from '../../../dbs/local/types';
 import type { IKeyringMap } from '../../base/VaultBase';
 import type {
@@ -124,6 +130,9 @@ const TRON_RECIPIENT_LOOKUP_TIMEOUT_MS = 3000;
 // How long the confirm page waits to learn whether a guest can still be offered free energy.
 const TRON_FREE_ENERGY_INVENTORY_TIMEOUT_MS = 3000;
 
+// Fee limit (sun) of a swap call.
+const TRON_SWAP_FEE_LIMIT = 300_000_000;
+
 const INFINITE_AMOUNT_HEX =
   '0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
 // balanceOf(address)
@@ -136,6 +145,18 @@ function getTronTxContract(
 ): string | undefined {
   const contract = tx?.raw_data?.contract;
   return contract?.length ? stringUtils.stableStringify(contract) : undefined;
+}
+
+function isTronApproveCall(tx: IEncodedTxTron): boolean {
+  const contract = tx.raw_data.contract[0];
+  if (contract?.type !== 'TriggerSmartContract') {
+    return false;
+  }
+  const { data } = contract.parameter.value as Types.TriggerSmartContract;
+  return (
+    `0x${(data ?? '').slice(0, 8)}`.toLowerCase() ===
+    EErc20MethodSelectors.tokenApprove
+  );
 }
 
 // The contract of the payload that went on the wire, read from the payload
@@ -268,6 +289,15 @@ export default class Vault extends VaultBase {
         ? new BigNumber(2).pow(256).minus(1)
         : new BigNumber(amount).shiftedBy(tokenInfo.decimals),
     );
+    // As for a transfer: the tx comes built from the wallet proxy, so it is
+    // checked against this request before it is returned, on every build
+    // and rebuild of an approval or a revoke.
+    const methodSignature = 'approve(address,uint256)';
+    const feeLimit = TRON_DEFAULT_FEE_LIMIT;
+    const parameters = [
+      { type: 'address', value: spender },
+      { type: 'uint256', value: amountHex },
+    ];
 
     const [
       {
@@ -286,15 +316,9 @@ export default class Vault extends VaultBase {
             method: 'transactionBuilder.triggerSmartContract',
             params: [
               tokenInfo.address,
-              'approve(address,uint256)',
-              {},
-              [
-                { type: 'address', value: spender },
-                {
-                  type: 'uint256',
-                  value: amountHex,
-                },
-              ],
+              methodSignature,
+              { feeLimit },
+              parameters,
               owner,
             ],
           },
@@ -306,10 +330,19 @@ export default class Vault extends VaultBase {
         'Unable to build token approve transaction',
       );
     }
-    return this._extendTxExpiration({
+    const approveTx = await this._extendTxExpiration({
       transaction,
       expiration: TRON_TX_EXPIRATION_TIME,
     });
+    assertTronContractCallTx({
+      transaction: approveTx,
+      from: owner,
+      contractAddress: tokenInfo.address,
+      methodSignature,
+      parameters,
+      feeLimit,
+    });
+    return approveTx;
   }
 
   async _buildEncodedTxFromTransfer(
@@ -870,14 +903,7 @@ export default class Vault extends VaultBase {
   override async verifyUnsignedTxDigest(
     unsignedTx: IUnsignedTxPro,
   ): Promise<boolean> {
-    try {
-      return TronWeb.utils.transaction.txCheck(
-        unsignedTx.encodedTx as IEncodedTxTron,
-      );
-    } catch {
-      // A contract the library cannot re-encode is not confirmed.
-      return false;
-    }
+    return isVerifiedTronTx(unsignedTx.encodedTx as IEncodedTxTron);
   }
 
   override async buildDecodedTx(
@@ -1170,6 +1196,7 @@ export default class Vault extends VaultBase {
       encodedTxNew = await this._updateTokenApproveInfo({
         encodedTx: encodedTxNew,
         tokenApproveInfo,
+        approveInfo: unsignedTx.approveInfo,
       });
       updated = true;
     }
@@ -1199,79 +1226,62 @@ export default class Vault extends VaultBase {
     return unsignedTx;
   }
 
+  // Builds the approval again with the allowance the user picked. Everything
+  // else is the approval they were asked for: the request of the app, or the
+  // call itself when a site made it. Throws rather than hand back the approval
+  // it was meant to replace.
   async _updateTokenApproveInfo(params: {
     encodedTx: IEncodedTxTron;
     tokenApproveInfo: ITokenApproveInfo;
-  }) {
-    const { encodedTx, tokenApproveInfo } = params;
+    approveInfo: IApproveInfo | undefined;
+  }): Promise<IEncodedTxTron> {
+    const { encodedTx, tokenApproveInfo, approveInfo } = params;
+    if (!isTronApproveCall(encodedTx)) {
+      return encodedTx;
+    }
+    try {
+      const requested = approveInfo?.tokenInfo
+        ? { spender: approveInfo.spender, tokenInfo: approveInfo.tokenInfo }
+        : await this._getTokenApproveOfTx(encodedTx);
+      const { allowance, isUnlimited } = tokenApproveInfo;
+      if (!isUnlimited && !new BigNumber(allowance).gte(0)) {
+        throw new OneKeyLocalError('Invalid token allowance');
+      }
+      return await this._buildEncodedTxFromApprove({
+        approveInfo: {
+          ...requested,
+          owner: await this.getAccountAddress(),
+          amount: allowance,
+          isMax: isUnlimited,
+        },
+      });
+    } catch (e) {
+      // The editors that ask for this show no error of their own.
+      const error =
+        e && typeof e === 'object'
+          ? (e as IOneKeyError)
+          : new OneKeyLocalError(String(e));
+      error.autoToast = error.autoToast ?? true;
+      throw error;
+    }
+  }
+
+  // The approval a site asked for, read from its call.
+  async _getTokenApproveOfTx(
+    encodedTx: IEncodedTxTron,
+  ): Promise<{ spender: string; tokenInfo: IToken }> {
     const actionFromContract = await this._buildTxActionFromContract({
       encodedTx,
     });
-    if (
-      actionFromContract &&
-      actionFromContract.action &&
-      actionFromContract.action.type === EDecodedTxActionType.TOKEN_APPROVE &&
-      actionFromContract.action.tokenApprove
-    ) {
-      const accountAddress = await this.getAccountAddress();
-      const { allowance, isUnlimited } = tokenApproveInfo;
-      const { spender, decimals, tokenIdOnNetwork } =
-        actionFromContract.action.tokenApprove;
-
-      const amountHex = toBigIntHex(
-        isUnlimited
-          ? new BigNumber(2).pow(256).minus(1)
-          : new BigNumber(allowance).shiftedBy(decimals),
-      );
-
-      try {
-        const [
-          {
-            result: { result },
-            transaction,
-          },
-        ] = await this.backgroundApi.serviceAccountProfile.sendProxyRequest<{
-          result: { result: boolean };
-          transaction: Types.Transaction;
-        }>({
-          networkId: this.networkId,
-          body: [
-            {
-              route: 'tronweb',
-              params: {
-                method: 'transactionBuilder.triggerSmartContract',
-                params: [
-                  tokenIdOnNetwork,
-                  'approve(address,uint256)',
-                  {},
-                  [
-                    { type: 'address', value: spender },
-                    {
-                      type: 'uint256',
-                      value: amountHex,
-                    },
-                  ],
-                  accountAddress,
-                ],
-              },
-            },
-          ],
-        });
-        if (!result) {
-          throw new OneKeyInternalError(
-            'Unable to build token approve transaction',
-          );
-        }
-        return await this._extendTxExpiration({
-          transaction,
-          expiration: TRON_TX_EXPIRATION_TIME,
-        });
-      } catch (e) {
-        console.error('updateTokenApproveInfo ERROR:', e);
-        return encodedTx;
-      }
+    const tokenApprove = actionFromContract?.action?.tokenApprove;
+    if (!tokenApprove) {
+      throw new OneKeyLocalError('Unable to read the token approval');
     }
-    return encodedTx;
+    const { spender, to, decimals, name, symbol } = tokenApprove;
+    return {
+      spender,
+      tokenInfo: { address: to, decimals, name, symbol, isNative: false },
+    };
   }
 
   // An approval's Wallet balance choice, read as the EVM vault reads it: the TRC-20 contract's balanceOf for the signer
@@ -1579,6 +1589,8 @@ export default class Vault extends VaultBase {
     );
 
     const isSwapBridge = type === ESwapTabSwitchType.BRIDGE;
+    const feeLimit = TRON_SWAP_FEE_LIMIT;
+    const callValue = new BigNumber(value).toFixed();
 
     let signatureDataHex = '';
 
@@ -1611,10 +1623,7 @@ export default class Vault extends VaultBase {
               params: [
                 to,
                 signatureDataHex,
-                {
-                  feeLimit: 300_000_000,
-                  callValue: new BigNumber(value).toFixed(),
-                },
+                { feeLimit, callValue },
                 buildTxParams,
                 from,
               ],
@@ -1644,10 +1653,21 @@ export default class Vault extends VaultBase {
       transaction.txID = txID.slice(2);
     }
 
-    return this._extendTxExpiration({
+    const swapTx = await this._extendTxExpiration({
       transaction,
       expiration: TRON_TX_EXPIRATION_TIME,
     });
+    assertTronContractCallTx({
+      transaction: swapTx,
+      from,
+      contractAddress: to,
+      callValue,
+      feeLimit,
+      ...(isSwapBridge
+        ? { methodSignature: signatureDataHex, parameters: buildTxParams }
+        : { data: data.slice(2) }),
+    });
+    return swapTx;
   }
 
   override async buildLiquidMeshSwapEncodedTx(
@@ -1671,6 +1691,8 @@ export default class Vault extends VaultBase {
       value.startsWith('0x') ? value : `0x${value}`,
     ).toFixed();
 
+    const feeLimit = TRON_SWAP_FEE_LIMIT;
+
     const functionSelector = data.slice(2, 10);
 
     const signatureDataHex = functionSelector;
@@ -1689,10 +1711,7 @@ export default class Vault extends VaultBase {
               params: [
                 contractAddress,
                 signatureDataHex,
-                {
-                  feeLimit: 300_000_000,
-                  callValue,
-                },
+                { feeLimit, callValue },
                 [],
                 ownerAddress,
               ],
@@ -1719,10 +1738,19 @@ export default class Vault extends VaultBase {
     transaction.raw_data_hex = txRawDataHex;
     transaction.txID = txID.slice(2);
 
-    return this._extendTxExpiration({
+    const swapTx = await this._extendTxExpiration({
       transaction,
       expiration: TRON_TX_EXPIRATION_TIME,
     });
+    assertTronContractCallTx({
+      transaction: swapTx,
+      from: ownerAddress,
+      contractAddress,
+      data: data.slice(2),
+      callValue,
+      feeLimit,
+    });
+    return swapTx;
   }
 
   async _createResourceRentalOrder(params: {
@@ -1793,10 +1821,10 @@ export default class Vault extends VaultBase {
   }
 
   async _signRentalTx(params: {
-    unsignedTx: IUnsignedTxPro;
+    rentalTx: ITronRentalPaymentTx;
     reviewQuoteValidUntil?: number;
   }) {
-    const { unsignedTx, reviewQuoteValidUntil } = params;
+    const { rentalTx, reviewQuoteValidUntil } = params;
     const { password, deviceParams } =
       await this.backgroundApi.servicePassword.promptPasswordVerifyByAccount({
         accountId: this.accountId,
@@ -1820,7 +1848,7 @@ export default class Vault extends VaultBase {
             return undefined;
           }
           const signedTx = await this.signTransaction({
-            unsignedTx,
+            unsignedTx: { encodedTx: rentalTx },
             password,
             deviceParams,
             signOnly: true,
@@ -1912,6 +1940,14 @@ export default class Vault extends VaultBase {
       return { reviewQuoteExpiredBeforeSubmit: true };
     }
 
+    // Read before the order is placed: a rental without a quote to hold the
+    // payment against is not ordered.
+    const payment = getTronRentalPayment({
+      rentalInfo: tronResourceRentalInfo,
+      from: await this.getAccountAddress(),
+      isTestnet: (await this.getNetwork()).isTestnet,
+    });
+
     const rentalOrder = await this._createResourceRentalOrder({
       tronResourceRentalInfo,
     });
@@ -1924,9 +1960,10 @@ export default class Vault extends VaultBase {
     }
 
     const signedRentalTx = await this._signRentalTx({
-      unsignedTx: {
-        encodedTx: rentalOrder.transaction,
-      },
+      rentalTx: checkTronRentalPaymentTx({
+        transaction: rentalOrder.transaction,
+        payment,
+      }),
       reviewQuoteValidUntil,
     });
 

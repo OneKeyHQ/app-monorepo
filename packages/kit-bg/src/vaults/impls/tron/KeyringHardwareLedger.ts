@@ -1,4 +1,5 @@
-import type { IEncodedTxTron } from '@onekeyhq/core/src/chains/tron/types';
+import { verifyTronTx } from '@onekeyhq/core/src/chains/tron/verifiedTx';
+import type { IVerifiedTronTx } from '@onekeyhq/core/src/chains/tron/verifiedTx';
 import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type {
   ICoreApiGetAddressItem,
@@ -123,13 +124,25 @@ export class KeyringHardwareLedger extends KeyringHardwareBase {
     });
   }
 
-  override async signTransaction(
-    params: ISignTransactionParams,
-  ): Promise<ISignedTxPro> {
-    const { unsignedTx, deviceParams } = params;
+  override async signTransaction({
+    unsignedTx,
+    deviceParams,
+  }: ISignTransactionParams): Promise<ISignedTxPro> {
+    return this._signVerifiedTx({
+      encodedTx: verifyTronTx(unsignedTx.encodedTx),
+      deviceParams,
+    });
+  }
+
+  private async _signVerifiedTx({
+    encodedTx,
+    deviceParams,
+  }: {
+    encodedTx: IVerifiedTronTx;
+    deviceParams: ISignTransactionParams['deviceParams'];
+  }): Promise<ISignedTxPro> {
     const checkedDeviceParams = checkIsDefined(deviceParams);
     const { dbDevice } = checkedDeviceParams;
-    const encodedTx = unsignedTx.encodedTx as IEncodedTxTron;
 
     const adapter =
       await this.backgroundApi.serviceThirdPartyHardware.getAdapterForVendor(

@@ -13,6 +13,10 @@ import {
   TRON_MAX_FEE_LIMIT,
 } from '@onekeyhq/shared/src/consts/chainConsts';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
+import {
+  ETronResourceRentalPayType,
+  type ITronResourceRentalInfo,
+} from '@onekeyhq/shared/types/fee';
 
 import {
   assertTronContractCallTx,
@@ -20,6 +24,7 @@ import {
   encodeTronContractCallData,
   getTronBulkSendFeeLimit,
   getTronBulkSendMaxTransfersPerTx,
+  getTronRentalPayment,
 } from './bulkSendUtils';
 
 import type { Types } from 'tronweb';
@@ -581,6 +586,15 @@ describe('encodeTronContractCallData', () => {
   it('encodes a native batch as the node does', () => {
     expect(encodeTronContractCallData(nativeRequest)).toBe(nativeCallData);
   });
+
+  it('takes a signature written with spaces for the same method', () => {
+    expect(
+      encodeTronContractCallData({
+        ...nativeRequest,
+        methodSignature: nativeRequest.methodSignature.replace(',', ', '),
+      }),
+    ).toBe(nativeCallData);
+  });
 });
 
 describe('assertTronContractCallTx', () => {
@@ -879,5 +893,60 @@ describe('assertTronContractCallTx on a token transfer', () => {
     expect(() =>
       assertTronContractCallTx({ transaction, ...tokenTransferRequest }),
     ).toThrow(mismatch('contract address'));
+  });
+});
+
+describe('getTronRentalPayment', () => {
+  const from = 'THETLy2eXqwFekgKKVsVCDCFgaZc3iq9c7';
+  const paymentOf = ({
+    symbol,
+    payType = ETronResourceRentalPayType.Token,
+    isSwapTrxEnabled = false,
+    isTestnet = false,
+  }: {
+    symbol: string;
+    payType?: ETronResourceRentalPayType;
+    isSwapTrxEnabled?: boolean;
+    isTestnet?: boolean;
+  }) =>
+    getTronRentalPayment({
+      rentalInfo: {
+        payType,
+        isSwapTrxEnabled,
+        payTokenInfo: { symbol, payTxFeeAmount: '1.25', totalAmount: '3.5' },
+      } as unknown as ITronResourceRentalInfo,
+      from,
+      isTestnet,
+    });
+
+  it('reads the currency and the amount shown for it', () => {
+    expect(paymentOf({ symbol: 'USDT' })).toMatchObject({
+      from,
+      tokenAddress: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+      maxAmount: '1250000',
+    });
+    expect(
+      paymentOf({ symbol: 'USDD', isSwapTrxEnabled: true }).maxAmount,
+    ).toBe('3500000000000000000');
+    expect(
+      paymentOf({
+        symbol: 'TRX',
+        payType: ETronResourceRentalPayType.Native,
+      }),
+    ).toMatchObject({ tokenAddress: undefined, maxAmount: '3500000' });
+    expect(paymentOf({ symbol: 'USDD', isTestnet: true }).tokenAddress).toBe(
+      'TLSKhknqGdvLZyEocevYQ4FTygCVR7PB6F',
+    );
+  });
+
+  it.each([
+    ['a currency it does not know', { symbol: 'ABC' }],
+    ['a token named as TRX', { symbol: 'TRX' }],
+    [
+      'TRX named as a token',
+      { symbol: 'USDT', payType: ETronResourceRentalPayType.Native },
+    ],
+  ])('takes no quote in %s', (_name, params) => {
+    expect(() => paymentOf(params)).toThrow('has no quote');
   });
 });

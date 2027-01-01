@@ -21895,6 +21895,7 @@
     "packages/core/src/chains/tron/CoreChainImported.ts": 8910,
     "packages/core/src/chains/tron/CoreChainSoftware.ts": 7499,
     "packages/core/src/chains/tron/index.ts": 19373,
+    "packages/core/src/chains/tron/verifiedTx.ts": 11744,
     "packages/core/src/chains/xmr/CoreChainHd.ts": 18594,
     "packages/core/src/chains/xmr/CoreChainImported.ts": 24574,
     "packages/core/src/chains/xmr/CoreChainSoftware.ts": 7664,
