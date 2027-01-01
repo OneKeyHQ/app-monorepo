@@ -260,6 +260,26 @@ describe('canUseSearchText', () => {
     },
   );
 
+  it.each(['00', 'ed', 'ED'])(
+    'looks up hex of 33 bytes with %s as a token on Cardano only',
+    (firstByte) => {
+      const assetUnit = `${firstByte}${'ab'.repeat(32)}`;
+      const usesOn = (networkId?: string) =>
+        USES.filter((use) => canUseSearchText(assetUnit, use, networkId));
+      expect(usesOn('ada--0')).toEqual([Token]);
+      for (const networkId of [
+        undefined,
+        networkIds.onekeyall,
+        networkIds.eth,
+        networkIds.apt,
+        'near--0',
+      ]) {
+        expect([networkId, usesOn(networkId)]).toEqual([networkId, []]);
+      }
+      expect(canUseSearchText(`key ${assetUnit}`, Token, 'ada--0')).toBe(false);
+    },
+  );
+
   it.each([
     ['hex in groups', HEX_32.match(/.{8}/g)?.join(' ') ?? ''],
     ['hex in groups with 0x', `0x${HEX_32.match(/.{8}/g)?.join(' ') ?? ''}`],
@@ -268,6 +288,14 @@ describe('canUseSearchText', () => {
     ['a list of 32 bytes', JSON.stringify(BYTES.slice(0, 32))],
     ['a list of 64 bytes', JSON.stringify(BYTES)],
     ['a list of bytes on lines', JSON.stringify(BYTES, null, 2)],
+    [
+      'a list of bytes padded to two digits',
+      BYTES.map((byte) => String(byte % 100).padStart(2, '0')).join(' '),
+    ],
+    [
+      'a list of bytes padded to three digits',
+      BYTES.map((byte) => String(byte).padStart(3, '0')).join(' '),
+    ],
     ['bytes with a label', `secretKey: Uint8Array(64) [ ${BYTES.join(', ')} ]`],
     ['hex on two lines', `${HEX_32.slice(0, 32)}\n${HEX_32.slice(32)}`],
     [
@@ -277,6 +305,15 @@ describe('canUseSearchText', () => {
     ['a key in a link', `https://example.com/?k=xprv${'9s21ZrQH'.repeat(13)}`],
   ])('is true for %s', (_, text) => {
     expect(isUnsearchableInput(text)).toBe(true);
+  });
+
+  it.each([
+    ['numbers', `${'11 '.repeat(26)}${'Q'.repeat(65)}`],
+    ['digits', '1'.repeat(40_000)],
+  ])('checks a long text of %s in a short time', (_, text) => {
+    const startedAt = performance.now();
+    canUseSearchText(text, Token);
+    expect(performance.now() - startedAt).toBeLessThan(500);
   });
 
   it.each([

@@ -39,11 +39,11 @@ const SINGLE_HAN = /^[\u3400-\u9fff]$/;
 // up half of it or more. An address can have as many letters in a row.
 const MIN_JOINED_LENGTH = 36;
 // Numbers of a list, and dates and times: 2025年1月1日.
-const ORDINALS_AND_DATES = /\d+(?:(?:st|nd|rd|th)\b|[年月日号號时時点點分秒])/g;
+const ORDINALS_AND_DATES = /\d(?:(?:st|nd|rd|th)\b|[年月日号號时時点點分秒])/g;
 
 // 32 numbers or more that each fit in a byte.
 const BYTE_LIST =
-  /(?:\b(?:25[0-5]|2[0-4]\d|1?\d?\d)[^0-9a-z]+){31}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/i;
+  /(?:\b(?:25[0-5]|2[0-4]\d|[01]?\d\d|\d)[^0-9a-z]+){31}(?:25[0-5]|2[0-4]\d|[01]?\d\d|\d)\b/i;
 
 // Values with a prefix of their own, matched without regard to case. They are
 // longer than an address that happens to start the same way.
@@ -239,6 +239,14 @@ export function canUseSearchText(
       default:
         return false;
     }
+  }
+  // A Cardano asset unit of 33 bytes can start like a key with a type byte.
+  if (
+    use === ESearchTextUse.Token &&
+    networkId?.split(SEPERATOR)[0] === IMPL_ADA &&
+    /^(?:00|ed)[0-9a-f]{64}$/i.test(text)
+  ) {
+    return true;
   }
   // An invisible character can stand inside a word or between two.
   return !['', ' '].some((replacement) =>

@@ -1,7 +1,11 @@
 import { getNetworkIdsMap } from '../config/networkIds';
 
 import { memoFn } from './cacheUtils';
-import { ESearchTextUse, canUseSearchText } from './searchInputUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+  isLookedUpOnRequest,
+} from './searchInputUtils';
 
 import type { IServerNetwork } from '../../types';
 import type { IAccountToken } from '../../types/token';
@@ -185,8 +189,7 @@ export function extractCrossNetworkSearchQuery({
   networks: IServerNetwork[];
 }): { networkId?: string; keywords: string } {
   const words = tokenizeTokenSearchKeywords(keywords);
-  // Text that is no search stays whole, so the request check still sees it.
-  if (words.length < 2 || !canUseSearchText(keywords, ESearchTextUse.Local)) {
+  if (words.length < 2) {
     return { keywords };
   }
 
@@ -275,10 +278,13 @@ export function extractCrossNetworkSearchQuery({
     return { keywords };
   }
 
-  return {
-    networkId: Array.from(matchedNetworkIds)[0],
-    keywords: remainingWords.join(' '),
-  };
+  const [networkId] = Array.from(matchedNetworkIds);
+  const remaining = remainingWords.join(' ');
+  // Text that is no search stays whole, so the request check still sees it.
+  const canExtract = isLookedUpOnRequest(remaining)
+    ? canUseSearchText(remaining, ESearchTextUse.Token, networkId)
+    : canUseSearchText(keywords, ESearchTextUse.Local);
+  return canExtract ? { networkId, keywords: remaining } : { keywords };
 }
 
 // Splits a filtered & sorted flat token list into a current-network section and

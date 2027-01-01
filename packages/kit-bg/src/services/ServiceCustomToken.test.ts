@@ -103,6 +103,7 @@ describe('ServiceCustomToken contract search', () => {
     ['sol--101', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'],
     ['aptos--1', HEX_32],
     ['near--0', HEX_32.slice(2)],
+    ['ada--0', `00${'ab'.repeat(32)}`],
     ['sui--mainnet', `${HEX_32}::usdc::USDC`],
   ])('finds the token on %s by %s', async (networkId, contractAddress) => {
     await expect(search(networkId, contractAddress)).resolves.toHaveLength(1);

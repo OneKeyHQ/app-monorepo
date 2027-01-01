@@ -1,5 +1,6 @@
 import { getNetworkIdsMap } from '../config/networkIds';
 
+import { ESearchTextUse, canUseSearchText } from './searchInputUtils';
 import {
   ETokenSelectorSyntheticRowType,
   buildCrossNetworkSearchListData,
@@ -262,6 +263,48 @@ describe('extractCrossNetworkSearchQuery', () => {
     expect(extractCrossNetworkSearchQuery({ keywords, networks })).toEqual({
       keywords,
     });
+  });
+
+  test('a network name is taken from a 32-byte hex value only where a contract has that form', () => {
+    const hex = 'ab'.repeat(32);
+    const search = (keywords: string) => {
+      const query = extractCrossNetworkSearchQuery({
+        keywords,
+        networks: [
+          ...networks,
+          { id: 'aptos--1', name: 'Aptos', code: 'apt', shortname: 'Aptos' },
+          { id: 'near--0', name: 'Near', code: 'near', shortname: 'Near' },
+        ] as IServerNetwork[],
+      });
+      return {
+        ...query,
+        isSent: canUseSearchText(
+          query.keywords,
+          ESearchTextUse.Token,
+          query.networkId ?? getNetworkIdsMap().onekeyall,
+        ),
+      };
+    };
+    expect(search(`aptos 0x${hex}`)).toEqual({
+      networkId: 'aptos--1',
+      keywords: `0x${hex}`,
+      isSent: true,
+    });
+    expect(search(`${hex} near`)).toEqual({
+      networkId: 'near--0',
+      keywords: hex,
+      isSent: true,
+    });
+    for (const keywords of [
+      `ethereum 0x${hex}`,
+      `ethereum ${hex}`,
+      `solana ${hex}`,
+      `aptos ${hex}`,
+      `near 0x${hex}`,
+      `aptos key 0x${hex}`,
+    ]) {
+      expect(search(keywords)).toEqual({ keywords, isSent: false });
+    }
   });
 
   test('single-word queries are never extracted', () => {
