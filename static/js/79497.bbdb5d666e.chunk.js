@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[79497],{796784(e,t,r){let d;var s=r(785384);function getPrimeCardCheckoutMode(){return d||(d=(async()=>{try{let e=await s.default.serviceDevSetting.getDevSetting();if(e?.enabled&&e.settings?.usePrimeHostedCardCheckout)return"hostedLink"}catch{}return"embedded"})()),d}r.d(t,{},{getPrimeCardCheckoutMode:getPrimeCardCheckoutMode})}}]);
+//# sourceMappingURL=79497.bbdb5d666e.chunk.js.map

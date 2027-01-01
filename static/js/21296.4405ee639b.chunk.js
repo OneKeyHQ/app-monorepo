@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[21296],{45363(a,t,e){e.r(t);var r=e(361047),s=e(922876);e.d(t,{},{default:async(a,t)=>{let e=t?.urlResult;if(e?.data?.urlParamList){let a=e?.data?.origin;if([r.rq,r.$U,r.km].includes(a)&&e?.data?.pathname==="/send/protection")return{type:s.Wb.SEND_PROTECTION,data:{}}}return null}})}}]);
+//# sourceMappingURL=21296.4405ee639b.chunk.js.map

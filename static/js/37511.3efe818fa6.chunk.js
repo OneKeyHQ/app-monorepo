@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[37511],{778586(s,e,t){var r=t(595838);let a=class SimpleDbEntitySwapNetworksSort extends r.t{constructor(...s){super(...s),this.entityName="swapNetworksSort",this.enableCache=!1}};t.d(e,{},{SimpleDbEntitySwapNetworksSort:a})}}]);
+//# sourceMappingURL=37511.3efe818fa6.chunk.js.map

@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[21476],{210511(o,e,t){var a=t(261061);let n=class NetworkDoctor{constructor(o){throw new a.pYd("NetworkDoctor is only available on native platforms (iOS/Android). This functionality requires native modules that are not available on web/desktop/extension.")}async run(){throw new a.pYd("NetworkDoctor is only available on native platforms (iOS/Android).")}};t.d(e,{},{NetworkDoctor:n})}}]);
+//# sourceMappingURL=21476.e4d832fe80.chunk.js.map

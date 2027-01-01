@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[67775],{729474(t,e,a){a.r(e);var r=a(361047),u=a(922876);a.d(e,{},{default:async(t,e)=>{let a=e?.urlResult;if(a?.data?.urlPathList?.[1]==="url-account"){let t=a?.data?.origin;if([r.rq,r.$U,r.km].includes(t)){let[r,l]=a?.data?.urlPathList?.slice(2)||[];if(await e?.backgroundApi?.serviceNetwork.getNetworkSafe({networkId:r,code:r}))return{type:u.Wb.URL_ACCOUNT,data:{origin:t,networkId:r,address:l}}}}return null}})}}]);
+//# sourceMappingURL=67775.12e5cf3ffb.chunk.js.map

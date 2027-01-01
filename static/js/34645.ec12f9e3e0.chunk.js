@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[34645],{685460(a,e,r){r.r(e);var t=r(361047),u=r(922876);r.d(e,{},{default:async(a,e)=>{let r=e?.urlResult;if(r?.data?.urlParamList){let a=r?.data?.origin;if([t.rq,t.$U,t.km].includes(a)&&r?.data?.pathname==="/reward-center")return{type:u.Wb.REWARD_CENTER,data:{}}}return null}})}}]);
+//# sourceMappingURL=34645.ec12f9e3e0.chunk.js.map

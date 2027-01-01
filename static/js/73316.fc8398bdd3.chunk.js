@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[73316],{709775(e,s,t){var p=t(595838);let a=class SimpleDbEntityAppCleanup extends p.t{constructor(...e){super(...e),this.entityName="appCleanup",this.enableCache=!0}};t.d(s,{},{SimpleDbEntityAppCleanup:a})}}]);
+//# sourceMappingURL=73316.fc8398bdd3.chunk.js.map
