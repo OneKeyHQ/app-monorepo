@@ -51,9 +51,10 @@ function lookUpWord(rawWord: string) {
 }
 
 // The label of each word in serialized data: `{"index":1,"word":"…"}`.
-const JSON_KEY = /\\*["'][\w$-]{1,40}\\*["']\s*:/g;
+// The limit on backslashes keeps the time linear.
+const JSON_KEY = /\\{0,16}["'][\w$-]{1,40}\\{0,16}["']\s*:/g;
 // A line break or tab written as an escape would join the word after it.
-const ESCAPED_WHITESPACE = /\\+[nrt]/g;
+const ESCAPED_WHITESPACE = /\\{1,16}[nrt]/g;
 
 export function isPhraseWord(word: string): boolean {
   const { isBip39, isSlip39 } = lookUpWord(word);

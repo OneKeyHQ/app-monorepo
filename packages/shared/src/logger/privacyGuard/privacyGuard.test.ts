@@ -364,6 +364,46 @@ describe('recovery phrases', () => {
     expect(WORDS_12.filter((word) => text.includes(word))).toEqual([]);
   });
 
+  it('counts the name of an error once', () => {
+    const fields = { name: 'Network Error', code: 42 };
+    const text = 'Please check account balance';
+    const plain = Object.assign(new Error(text), fields);
+    const withToJson = Object.assign(new Error(text), {
+      toJSON: () => fields,
+    });
+    withToJson.name = fields.name;
+    for (const error of [plain, withToJson]) {
+      for (const destination of ['local', 'server'] as const) {
+        expect(kindsIn([error], destination)).toEqual([]);
+        expect(kindsIn([{ error }], destination)).toEqual([]);
+      }
+      expect(maskedText([error])).toContain(text);
+      expect(maskedText([{ error }], 'server')).toContain('"code":42');
+    }
+  });
+
+  it('masks a phrase split over the JSON fields of an error, name included', () => {
+    const [details, name] = splitWords(WORDS_12, [6, 6]).map((half) =>
+      half.join(' '),
+    );
+    const error = Object.assign(new Error('n/a'), { details, name });
+    for (const destination of ['local', 'server'] as const) {
+      const text = maskedText([{ error }], destination);
+      expect(WORDS_12.filter((word) => text.includes(word))).toEqual([]);
+    }
+  });
+
+  it('masks a phrase split over two errors with names of their own', () => {
+    const errors = splitWords(WORDS_12, [6, 6]).map((half) =>
+      Object.assign(new Error(half.join(' ')), { name: 'Transport Exception' }),
+    );
+    for (const payload of [errors, [{ errors }]]) {
+      const text = maskedText(payload);
+      expect(WORDS_12.filter((word) => text.includes(word))).toEqual([]);
+    }
+    expect(maskedText(errors)).toContain('"name":"Transport Exception"');
+  });
+
   it('leaves no half of a phrase beside text that is left out', () => {
     const halves = splitWords(WORDS_12, [6, 6]).map((half) => half.join(' '));
     const filler = Array.from({ length: 12 }, () => '- '.repeat(4000));
@@ -1110,6 +1150,19 @@ describe('guardLogPayload', () => {
     );
     expect(performance.now() - start).toBeLessThan(500);
   });
+
+  it.each([2000, 4000, 8000])(
+    'reads a quote and %i backslashes in linear time',
+    (size) => {
+      const text = `"${'\\'.repeat(size)}`;
+      const start = performance.now();
+      // The same number of characters for each size.
+      for (let run = 0; run < 160_000 / size; run += 1) {
+        guardLogText(text, 'server');
+      }
+      expect(performance.now() - start).toBeLessThan(200);
+    },
+  );
 
   it('reads long hostile text in linear time', () => {
     for (const text of [

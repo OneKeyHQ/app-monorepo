@@ -48,6 +48,9 @@ export type ILogPrivacyFinding = {
   kind: ELogPrivacyKind;
 };
 
+// The form of an error in which its name is read.
+type IErrorForm = 'printed' | 'json';
+
 type IState = {
   destination: ILogPrivacyDestination;
   event: string;
@@ -60,7 +63,15 @@ type IState = {
   // of its field. `splitTexts` has the texts that are such parts, with what to
   // log instead, and `lastSplit` the last of them that was replaced.
   textCount: number;
-  words: { word: string; text: number; name: string }[];
+  words: {
+    word: string;
+    text: number;
+    name: string;
+    // Set for the name of an error.
+    errorForm?: IErrorForm;
+  }[];
+  // The name of the error that is read now.
+  errorName?: { value: unknown; form: IErrorForm };
   splitTexts: ReadonlyMap<number, string>;
   splitCount: number;
   lastSplit: string;
@@ -155,16 +166,20 @@ function omit(state: IState): string {
 }
 
 function addWords(text: string, field: string | undefined, state: IState) {
+  const errorForm =
+    field === 'name' && text === state.errorName?.value
+      ? state.errorName.form
+      : undefined;
   if (text.length <= MAX_WORDS_TEXT && WORDS_ONLY.test(text)) {
     // `word1`, `word2` and so on are one name.
     const name =
       field && field.length <= MAX_FIELD_NAME ? field.replace(/\d+$/, '') : '';
     for (const word of text.match(/[A-Za-z]+/g) ?? []) {
-      state.words.push({ word, text: state.textCount, name });
+      state.words.push({ word, text: state.textCount, name, errorForm });
     }
   } else if (!/^[\d\s]*$/.test(text)) {
     // Any other text ends a run of words.
-    state.words.push({ word: '', text: -1, name: '' });
+    state.words.push({ word: '', text: -1, name: '', errorForm });
   }
 }
 
@@ -262,7 +277,8 @@ function sanitizeError(
   // and does not stand between two parts of one. Any other name is read as text.
   const isClassName = typeof name === 'string' && /^[\w$]{1,100}$/.test(name);
   const printed = isClassName ? others : { name, ...others };
-  const { splitCount } = state;
+  const { splitCount, errorName } = state;
+  state.errorName = { value: name, form: 'printed' };
   const { cause, errors, toJSON } = error as {
     cause?: unknown;
     errors?: unknown;
@@ -282,6 +298,7 @@ function sanitizeError(
     typeof stack === 'string'
       ? sanitizeText(stack, 'stack', `${path}.stack`, state)
       : undefined;
+  state.errorName = { value: name, form: 'json' };
   const ownJson: unknown =
     typeof toJSON === 'function' ? toJSON.call(error) : error;
   let json =
@@ -293,6 +310,7 @@ function sanitizeError(
           state,
         )
       : sanitizeValue(ownJson, field, path, state);
+  state.errorName = errorName;
   const isSplit = state.splitCount > splitCount;
   if (state.destination === 'server') {
     return isSplit ? state.lastSplit : json;
@@ -445,16 +463,28 @@ function sanitizeValue(
 // [{ index, word }, …], and those that can hold half of one.
 function findSplitTexts({ words }: IState): Map<number, string> {
   const found = new Map<number, string>();
-  // What is left out between two parts does not separate them.
-  const kept = words.filter(({ word }) => word !== OMITTED);
-  const phraseWords = findPhraseWords(
-    kept.map(({ word }) => word),
-    (index, neighbor) =>
-      kept[index].text === kept[neighbor].text ||
-      (kept[index].name !== '' && kept[index].name === kept[neighbor].name),
-  );
-  for (const index of phraseWords) {
-    found.set(kept[index].text, mask(ELogPrivacyKind.recoveryPhrase));
+  const addPhrases = (skippedForms: IErrorForm[]) => {
+    // What is left out between two parts does not separate them.
+    const kept = words.filter(
+      ({ word, errorForm }) =>
+        word !== OMITTED && !(errorForm && skippedForms.includes(errorForm)),
+    );
+    const phraseWords = findPhraseWords(
+      kept.map(({ word }) => word),
+      (index, neighbor) =>
+        kept[index].text === kept[neighbor].text ||
+        (kept[index].name !== '' && kept[index].name === kept[neighbor].name),
+    );
+    for (const index of phraseWords) {
+      found.set(kept[index].text, mask(ELogPrivacyKind.recoveryPhrase));
+    }
+  };
+  // The name of an error is in both of its forms, and counts once. It can be a
+  // part of a phrase, or stand between two parts in the messages of two errors.
+  addPhrases(['json']);
+  if (words.some(({ errorForm }) => errorForm)) {
+    addPhrases(['printed']);
+    addPhrases(['printed', 'json']);
   }
   words.forEach(({ word }, omitted) => {
     if (word !== OMITTED) {
