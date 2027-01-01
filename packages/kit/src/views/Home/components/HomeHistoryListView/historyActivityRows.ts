@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 
 import { estimateTextWidthPx } from '@onekeyhq/components/src/forms/AutoSizeInput/amountInputTextUtils';
+import { BRAND_FONT_SOURCE } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
 import { getNativeListTokenFallback } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
 import type { INativeListTokenFallbackTheme } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
 import { TOKEN_ROW_CONTAINER_STYLE } from '@onekeyhq/kit/src/components/TokenListView/tokenListRowLayout';
@@ -200,6 +201,65 @@ function foldSecondaryAmount(amounts: IHistoryAmount[]): IHistoryAmount[] {
       secondaryTextSegments: secondary.textSegments,
     },
   ];
+}
+
+// NativeList uses BrandSans Regular 14 for descriptions and Medium 16 with
+// tabular digits for amounts. Group the larger of the two font advances,
+// rounded up to the next 1/25 em. Keep the bundled Inter fallback separate.
+const receiptGlyphWidths = new Map<string, number>();
+
+function iosReceiptTextWidth(text: string, fontSize: number) {
+  if (!receiptGlyphWidths.size) {
+    const groups: Record<number, string> =
+      BRAND_FONT_SOURCE === 'fallback'
+        ? {
+            7: 'ijlI',
+            8: ' :.,',
+            10: 'frt',
+            12: '1',
+            14: 'ksxzJ¥₹',
+            15: '7acenuvyFL•',
+            16: '0235689bdghopqEPZ',
+            17: '+4BKRSTX$€£₿',
+            18: 'AVY',
+            19: 'CDGHNU',
+            20: 'OQ',
+            21: 'w…',
+            23: 'mM',
+            25: 'W',
+          }
+        : {
+            6: ' :.,ijl',
+            7: 'I',
+            9: '1J',
+            10: 'frt•',
+            12: 's',
+            13: 'vxyz',
+            14: '7ackFL',
+            15: '2358ehnouETXZ$£',
+            16: '+0469bdgpqBPRSY…¥₹₿',
+            17: 'AKV',
+            18: 'DHNU€',
+            19: 'wCG',
+            20: 'OQ',
+            22: 'M',
+            23: 'm',
+            25: 'W',
+          };
+    for (const [units, glyphs] of Object.entries(groups)) {
+      for (const glyph of glyphs) receiptGlyphWidths.set(glyph, Number(units));
+    }
+  }
+  const tabularDigit = BRAND_FONT_SOURCE === 'fallback' ? 17 : 16;
+  let units = 0;
+  for (const glyph of text) {
+    // Unknown symbols may use a wider system font, including emoji.
+    units +=
+      fontSize === 16 && glyph >= '0' && glyph <= '9'
+        ? tabularDigit
+        : (receiptGlyphWidths.get(glyph) ?? 50);
+  }
+  return Math.ceil((units * fontSize) / 25);
 }
 
 function buildHistoryActivityRowUnchecked({
@@ -710,39 +770,35 @@ function buildHistoryActivityRowUnchecked({
   let separateAddress = false;
   const androidReceipt =
     receiveHistory && platformEnv.isNativeAndroid && !tableLayout;
+  const iosReceipt =
+    receiveHistory && compactReceipt && platformEnv.isNativeIOS && !tableLayout;
+  const width = receiptWidth || 350;
+  const contentWidth = width - 2 * 20;
+  const measureWidth = iosReceipt ? iosReceiptTextWidth : estimateTextWidthPx;
+  // The native stacked list caps the amount column at half the content
+  // width, even when the identity column only contains a short time.
+  const primaryWidth =
+    receiveHistory && compactReceipt
+      ? measureWidth(amounts[0]?.text ?? '', 16)
+      : 0;
+  const wrapAmount = iosReceipt && primaryWidth > contentWidth / 2;
   if (receiveHistory && compactReceipt && address) {
     const body = address.slice(accountUtils.getAddressPrefix(address).length);
     // NativeListScale shrinks the default 40dp icon and both 12dp gaps
     // below 400dp on Android. Explicit padding and font sizes stay unscaled.
-    const width = receiptWidth || 350;
     const leadingWidth =
       (40 + 2 * 12) * (androidReceipt && width < 400 ? 0.9 : 1);
-    const primaryText = amounts[0]?.text ?? '';
-    let primaryWidth = estimateTextWidthPx(primaryText, 16);
-    if (platformEnv.isNativeIOS && !tableLayout) {
-      // In BrandSans Medium, capitals other than M and W average 0.6203em,
-      // matching the 0.62em estimate. Round up only the wider glyphs' deficit.
-      for (const glyph of primaryText) {
-        if (glyph === 'M' || glyph === 'W') {
-          const advanceEm = glyph === 'M' ? 0.862 : 0.994;
-          primaryWidth += Math.ceil(
-            advanceEm * 16 - estimateTextWidthPx(glyph, 16),
-          );
-        }
-      }
-    }
     const available =
-      width -
-      2 * 20 -
+      contentWidth -
       leadingWidth -
-      18 - // Allow for font differences and tabular digits in the time.
-      Math.max(primaryWidth, estimateTextWidthPx(amounts[1]?.text ?? '', 14));
+      (iosReceipt ? 0 : 18) -
+      Math.max(primaryWidth, measureWidth(amounts[1]?.text ?? '', 14));
     const shorten = (head: number) =>
       body.length > head + 4
         ? `${body.slice(0, head)}…${body.slice(-4)}`
         : body;
     const fits = (id: string) =>
-      estimateTextWidthPx(`${timeText} • ${id}`, 14) <= available;
+      measureWidth(`${timeText} • ${id}`, 14) <= available;
     shortAddress = width > 350 && fits(shorten(6)) ? shorten(6) : shorten(4);
     // The description is a single actionable line. Keep the complete time
     // in the multiline title slot when the address needs its own line.
@@ -784,14 +840,14 @@ function buildHistoryActivityRowUnchecked({
           ? 0.5
           : 1,
       separator: false,
-      // Android's default fixed height scales down on narrow screens. Use
-      // the same density as the explicit line heights and padding instead.
-      ...(androidReceipt && compactReceipt
+      // Android scales automatic heights on narrow screens. On iOS the
+      // left column may stay short while the amount needs a second line.
+      ...((androidReceipt && compactReceipt) || (wrapAmount && !separateAddress)
         ? {
             heightRounding: 'nearest',
             height:
               verticalPadding * 2 +
-              titleLines * titleLineHeight +
+              Math.max(titleLines, wrapAmount ? 2 : 1) * titleLineHeight +
               descriptionLineHeight,
           }
         : {}),
@@ -821,12 +877,13 @@ function buildHistoryActivityRowUnchecked({
           ? {
               // Android scales unspecified font sizes with system text size.
               // Match the explicit sizes on the other side of a receipt.
-              primaryAmount: separateAddress
-                ? { lineHeight: 24, fontSize: 14, lines: 2 }
-                : {
-                    lineHeight: 24,
-                    ...(androidReceipt ? { fontSize: 16 } : {}),
-                  },
+              primaryAmount:
+                separateAddress || wrapAmount
+                  ? { lineHeight: 24, fontSize: 14, lines: 2 }
+                  : {
+                      lineHeight: 24,
+                      ...(androidReceipt ? { fontSize: 16 } : {}),
+                    },
               secondaryAmount: {
                 lineHeight: 20,
                 ...(androidReceipt ? { fontSize: 14 } : {}),

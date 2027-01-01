@@ -18,6 +18,14 @@ import { buildHistoryActivityRow } from '../../Home/components/HomeHistoryListVi
 
 import { filterReceiveHistory } from './receiveHistory';
 
+// The screenshot and Core Text fixtures below use the shipping font.
+// Jest normally substitutes Inter regardless of the installed font files.
+jest.mock('@onekeyhq/components/src/hocs/Provider/fonts/brandFont', () => ({
+  ...jest.requireActual<object>(
+    '@onekeyhq/components/src/hocs/Provider/fonts/brandFont',
+  ),
+  BRAND_FONT_SOURCE: 'private',
+}));
 jest.mock('@onekeyhq/kit/src/components/AddressInfo', () => ({}));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({}));
 jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({}));
@@ -681,12 +689,133 @@ describe('iOS receive history layout', () => {
   });
 
   it.each([
+    // iPhone SE and iPhone 17. A long Base58 payer may only fit after
+    // shortening the prefix, even when the same amount fits next to hex.
+    [375, '09:16:45', '72.6647', 'USDC', payer],
+    [375, '09:09:48', '219.6488', 'ETH', payer],
+    [375, '08:59:48', '72.6647', 'USDC', 'WenV2m012345678901234567890S2mY'],
+    [375, '08:57:46', '485.7659', 'SOL', '3ukWHc012345678901234567890MWtu'],
+    [402, '17:05:44', '342.5478', 'USDC', 'uWmWGd0123456789012345678904WWN'],
+    [402, '17:06:45', '454.0372', 'USDC', '3hKW5d012345678901234567890SWdn'],
+    [402, '09:14:43', '12.3456', 'wmWETH', payer],
+    [402, '09:14:43', '12.3456', 'mmBTC', payer],
+    [402, '09:14:43', '219.6488', '马斯克', payer],
+    [402, '09:14:43', '76.8109', '🚀MOON', payer],
+    [402, '09:14:43', '219.6488', '🐸PEPE', payer],
+  ] as const)(
+    'keeps the full symbol on %ipt at %s for +%s %s',
+    (width, time, amount, symbol, from) => {
+      const tx = incoming(symbol, { from, amount, symbol });
+      tx.decodedTx.updatedAt = new Date(`2027-01-01T${time}`).getTime();
+      const receipt = row(tx, true, true, width);
+      expect(receipt.amounts[0].text).toBe(`+${amount} ${symbol}`);
+      expect(receipt.description?.endsWith(from.slice(-4))).toBe(true);
+      if (receipt.style?.title?.lines === 1) {
+        expect(amount === '454.0372' || symbol === 'mmBTC').toBe(true);
+        expect(receipt.description).toMatch(/ • .{4}….{4}$/);
+      } else {
+        expect(receipt.title).toContain(`\n${time}`);
+        expect(receipt.style?.primaryAmount).toMatchObject({
+          fontSize: 14,
+          lines: 2,
+        });
+      }
+    },
+  );
+
+  it.each([
+    ['1234567.1234', 'USDC'],
+    ['10344533.7835', 'CMD'],
+    ['31226.2234', 'wstETH'],
+  ])(
+    'uses the existing two-line amount if +%s %s exceeds half a row with no payer',
+    (amount, symbol) => {
+      const tx = incoming(symbol, { from: '', amount, symbol });
+      const receipt = row(tx, true, true, 375);
+      expect(receipt.style?.primaryAmount).toMatchObject({
+        fontSize: 14,
+        lines: 2,
+      });
+      expect(receipt.height).toBeGreaterThanOrEqual(2 * 8 + 2 * 24 + 20);
+      expect(receipt.description).toMatch(/^\d\d:\d\d:\d\d$/);
+      for (const normal of [row(tx, false), row(tx, true, false)]) {
+        expect(normal.style?.primaryAmount?.lines).toBeUndefined();
+        expect(normal.height).toBeUndefined();
+      }
+    },
+  );
+
+  it('fits both columns in compact rows at common iPhone widths', () => {
+    // Independent Core Text measurements of the app font, in points.
+    // Left: Regular 14, including the time and the 4/6-character address.
+    const payers = [
+      ['09:09:48', '0x7b0d13', 'a044', 145.18, 157.906],
+      ['09:16:45', '0xff75aB', '0123', 127.344, 143.682],
+      ['12:34:56', '0xBEef04', '93fa', 129.64, 147.574],
+      ['17:06:45', '3hKW5d', 'SWdn', 147.63, 165.312],
+      ['17:05:44', 'uWmWGd', '4WWN', 162.624, 182.49],
+      ['08:57:46', '3ukWHc', 'MWtu', 150.85, 169.708],
+      ['08:59:48', 'WenV2m', 'S2mY', 148.316, 169.834],
+      ['03:08:19', 'TQfacG', 'J49Z', 133.826, 151.942],
+      ['11:11:11', 'TRnmcb', 'Bx3w', 123.998, 140.098],
+      ['23:55:59', 'TMTb4Y', '7MaC', 146.79, 162.162],
+    ] as const;
+    // Right: "+1 SYMBOL" in Medium 16, plus the extra width of
+    // each formatted number relative to "1" with tabular digits.
+    const symbols = {
+      USDC: 67.152,
+      USDT: 63.952,
+      ETH: 53.568,
+      SOL: 54.56,
+      TRX: 52.336,
+      CMD: 60.336,
+      wstETH: 79.104,
+    };
+    const values = [
+      ['1', 0],
+      ['12.34', 33.84],
+      ['72.6647', 54],
+      ['454.0372', 64.08],
+      ['1234.5678', 77.6],
+      ['12345.6789', 87.68],
+    ] as const;
+    const clipped: string[] = [];
+    for (const [time, head, tail, short, long] of payers) {
+      const from = `${head}123456789ABCDEFGHJKLMNPQ${tail}`;
+      for (const [symbol, base] of Object.entries(symbols)) {
+        for (const [amount, extra] of values) {
+          const tx = incoming(symbol, { from, amount, symbol });
+          tx.decodedTx.updatedAt = new Date(`2027-01-01T${time}`).getTime();
+          for (const width of [375, 390, 393, 402, 430]) {
+            const receipt = row(tx, true, true, width);
+            const space = width - 2 * 20 - 40 - 2 * 12;
+            const right = Math.ceil(base + extra);
+            if (amount === '1') expect(receipt.style?.title?.lines).toBe(1);
+            if (receipt.style?.title?.lines === 1) {
+              const left = receipt.description?.includes(head.slice(-6))
+                ? long
+                : short;
+              if (Math.ceil(left) + right > space)
+                clipped.push(
+                  `${width} ${receipt.description} ${receipt.amounts[0].text}`,
+                );
+            }
+          }
+        }
+      }
+    }
+    expect(clipped).toEqual([]);
+  });
+
+  it.each([
     // Number of title lines at 375, 390 and 402pt. The extra line holds
     // the time so the payer can move below it without clipping the symbol.
     ['219.6488', 'CMD', [2, 1, 1]],
     ['176.9172', 'CMD', [2, 1, 1]],
     ['21.6488', 'WMMW', [2, 2, 1]],
-    ['219.6488', 'ETH', [1, 1, 1]],
+    ['219.6488', 'ETH', [2, 1, 1]],
+    ['1.25', 'ETH', [1, 1, 1]],
+    ['5', 'USDC', [1, 1, 1]],
     ['12.345', 'USDC', [1, 1, 1]],
     ['10344533.7835', 'CMD', [2, 2, 2]],
   ] as const)(
@@ -698,6 +827,7 @@ describe('iOS receive history layout', () => {
         symbol,
         price: symbol === 'CMD' ? undefined : '1',
       });
+      history.decodedTx.updatedAt = new Date(2027, 0, 1, 9, 9, 48).getTime();
       [375, 390, 402].forEach((receiptWidth, i) => {
         const receipt = buildHistoryActivityRow({
           history,
