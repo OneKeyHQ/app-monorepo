@@ -343,6 +343,7 @@ export default function ScanQrCodeModal() {
         onResultDismiss: () => {
           if (!canDispatch()) return false;
           session.phase = 'result';
+          if (platformEnv.isNative) scannerRef.current?.dispose();
           return true;
         },
       });
@@ -392,6 +393,7 @@ export default function ScanQrCodeModal() {
 
     clearPickedImageSelection();
     isPhotoScanInProgress.current = true;
+    scannerRef.current?.turnOffTorch?.();
     try {
       const result = await PhotoLibrary.pickImage().catch(() => {
         Toast.error({

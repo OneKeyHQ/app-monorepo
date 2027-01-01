@@ -37,6 +37,7 @@ export type IScanCameraProps = ViewProps & {
 
 export type IScanCameraRef = {
   dispose: () => void;
+  turnOffTorch?: () => void;
 };
 
 export type IScanCameraInfo = QrCameraInfo;
