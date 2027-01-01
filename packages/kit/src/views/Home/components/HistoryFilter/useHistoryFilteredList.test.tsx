@@ -1,5 +1,6 @@
 import { renderHook } from '@testing-library/react-native';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 
 import { useHistoryFilteredList } from './useHistoryFilteredList';
@@ -36,6 +37,11 @@ const mockServer = {
 };
 
 jest.mock('react-intl', () => ({ useIntl: () => ({}) }));
+
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isNativeIOS26Plus: false },
+}));
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -77,7 +83,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
 
 jest.mock('./HistoryFilterContext', () => ({
   useHistoryFilterConditions: () => ({
-    conditions: mockConditions,
+    conditions: { ...mockConditions },
     setConditions: jest.fn(),
     listOwnerRef: { current: 'account|evm--1' },
   }),
@@ -111,14 +117,16 @@ jest.mock('./useHistoryServerQuery', () => ({
 const tx = { id: 'a', decodedTx: { status: 'Confirmed' } } as IAccountHistoryTx;
 
 function renderList() {
-  return renderHook(() =>
-    useHistoryFilteredList([tx], 'list', true, {
-      hasMore: true,
-      isAllNetworks: false,
-      accountId: 'account',
-      networkId: 'evm--1',
-      loadMore: jest.fn(),
-    }),
+  return renderHook(
+    (identityKey: string) =>
+      useHistoryFilteredList([tx], identityKey, true, {
+        hasMore: true,
+        isAllNetworks: false,
+        accountId: 'account',
+        networkId: 'evm--1',
+        loadMore: jest.fn(),
+      }),
+    { initialProps: 'list' },
   );
 }
 
@@ -133,6 +141,41 @@ describe('useHistoryFilteredList', () => {
     mockServer.txs = [tx];
     mockServer.hasMore = false;
     mockServer.failed = false;
+  });
+
+  afterEach(() => {
+    Object.assign(platformEnv, { isNativeIOS26Plus: false });
+    mockConditions.category = 'all';
+    mockConditions.tokenKey = ETH.key;
+    mockConditions.range = undefined;
+  });
+
+  it('keeps the iOS 26 pager scroll host across filters while updating results', () => {
+    Object.assign(platformEnv, { isNativeIOS26Plus: true });
+    mockConditions.category = 'swap';
+    const { result, rerender } = renderList();
+    const key = result.current.identityKey;
+    expect(result.current.data).toEqual([tx]);
+    mockConditions.category = 'send';
+    mockFilterHistory.mockImplementation(() => []);
+    rerender('list');
+    expect(result.current.identityKey).toBe(key);
+    expect(result.current.data).toEqual([]);
+    mockConditions.category = 'all';
+    mockConditions.tokenKey = undefined;
+    mockConditions.range = { start: new Date(2026, 0, 1), end: null };
+    rerender('list');
+    expect(result.current.identityKey).toBe(key);
+    rerender('another-account');
+    expect(result.current.identityKey).not.toBe(key);
+  });
+
+  it('still remounts after a category change on other platforms', () => {
+    const { result, rerender } = renderList();
+    const key = result.current.identityKey;
+    mockConditions.category = 'send';
+    rerender('list');
+    expect(result.current.identityKey).not.toBe(key);
   });
 
   // OK-69403: a whole answer ends like the unfiltered list, with the block
