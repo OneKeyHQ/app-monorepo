@@ -1,3 +1,4 @@
+import type { IEncodedTxBtc } from '@onekeyhq/core/src/chains/btc/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
@@ -238,14 +239,26 @@ function createMockBackgroundApi(overrides?: Record<string, unknown>) {
 
   return {
     serviceAccount: {
+      getWallets: jest.fn(async () => ({
+        wallets: [
+          'hd-2',
+          'hd-3',
+          'hw-2',
+          'hd-keyless-2',
+          'watching',
+          'bot-1',
+        ].map((id) => ({ id })),
+      })),
       getAccountAddressForApi: jest.fn(async () => '0xSourceAddress'),
       getWallet: jest.fn(async ({ walletId }: { walletId: string }) => ({
         id: walletId,
         name: walletId === 'hd-keyless-1' ? 'My Keyless' : 'My HD Wallet',
       })),
-      getIndexedAccountsOfWallet: jest.fn(async () => ({
-        accounts: [{ id: 'hd-2--0', name: 'Account #1' }],
-      })),
+      getIndexedAccountsOfWallet: jest.fn(
+        async ({ walletId }: { walletId: string }) => ({
+          accounts: [{ id: `${walletId}--0`, name: 'Account #1' }],
+        }),
+      ),
       getNetworkAccount: jest.fn(
         async ({ networkId }: { networkId: string }) => ({
           id: `hd-2--${networkId}`,
@@ -293,6 +306,64 @@ function createMockBackgroundApi(overrides?: Record<string, unknown>) {
     },
     ...overrides,
   };
+}
+
+function createBtcSweepFixture() {
+  const btcNetworkId = 'btc--0';
+  const btcApi = createMockBackgroundApi({
+    serviceGas: {
+      estimateFee: jest.fn(async () => ({
+        common: {
+          feeDecimals: 0,
+          feeSymbol: 'sat',
+          nativeDecimals: 8,
+          nativeSymbol: 'BTC',
+          nativeTokenPrice: 60_000,
+        },
+        feeUTXO: [{ feeRate: '10' }, { feeRate: '20' }],
+        payer: 'user',
+      })),
+    },
+  });
+  btcApi.serviceToken.fetchAccountTokens.mockResolvedValue({
+    tokens: {
+      data: [{ isNative: true, address: '', symbol: 'BTC', decimals: 8 }],
+      map: {
+        '': { balance: '0.01', balanceParsed: '0.01', fiatValue: '600' },
+      },
+    },
+  });
+  const encodedTx: IEncodedTxBtc = {
+    txSize: 141,
+    fee: '2820',
+    inputsForCoinSelect: [],
+    outputsForCoinSelect: [],
+    inputs: [
+      {
+        txid: 'utxo1',
+        vout: 0,
+        value: '1000000',
+        address: 'source',
+        path: '',
+      },
+    ],
+    outputs: [{ address: '0xTarget_btc--0', value: '997180' }],
+  };
+  Object.assign(btcApi.serviceSend, {
+    buildUnsignedTx: jest.fn(async () => ({
+      txSize: encodedTx.txSize,
+      encodedTx,
+    })),
+  });
+  const btcAsset = makeAsset({
+    id: 'BTC',
+    networkId: btcNetworkId,
+    symbol: 'BTC',
+    decimals: 8,
+    balanceParsed: '0.01',
+    fiatValue: '600',
+  });
+  return { btcApi, btcAsset, btcNetworkId, encodedTx };
 }
 
 // Drive the same two explicit actions as a user. The service never dispatches
@@ -1799,8 +1870,9 @@ describe('ServiceKeylessMigration', () => {
     });
 
     async function checkChangeInput(networkId: string, decimals: number) {
-      const coin = { ...native, networkId, decimals };
-      const api = createMockBackgroundApi();
+      const btc = networkId === 'btc--0' ? createBtcSweepFixture() : undefined;
+      const coin = btc?.btcAsset ?? { ...native, networkId, decimals };
+      const api = btc?.btcApi ?? createMockBackgroundApi();
       Object.assign(api.serviceSend, {
         buildDecodedTx: async () => ({
           nativeAmount: '0.499',
@@ -2596,12 +2668,12 @@ describe('ServiceKeylessMigration', () => {
       },
     );
 
-    it.each(['gasAccount', 'tronEnergy'])(
-      'requires a successful token receipt even with %s sponsorship',
+    it.each(['gasAccount', 'tronRentalOffer'])(
+      'requires a successful token receipt before sweeping with %s',
       async (kind) => {
         const api = createMockBackgroundApi();
         const fees = await api.serviceGas.estimateFee();
-        const tron = kind === 'tronEnergy';
+        const tron = kind === 'tronRentalOffer';
         const networkId = tron ? 'tron--0x2b6653dc' : native.networkId;
         api.serviceGas.estimateFee.mockImplementation(async () =>
           tron
@@ -2615,7 +2687,7 @@ describe('ServiceKeylessMigration', () => {
                   feeSymbol: 'TRX',
                 },
                 gas: [],
-                feeTron: [{ originalFee: 13_500_000 }],
+                feeTron: [{ originalFee: 100_000 }],
                 tronResourceRental: {},
               }
             : {
@@ -2646,7 +2718,9 @@ describe('ServiceKeylessMigration', () => {
           ]);
         const result = await approveSelection(service, params);
         expect(result.items[0]).toMatchObject(
-          tron ? { usesTronEnergySubsidy: true } : { payer: 'gasAccount' },
+          tron
+            ? { payer: 'user', estimatedFeeNative: '0.1' }
+            : { payer: 'gasAccount' },
         );
         expect(tron ? history : rpc).toHaveBeenCalledTimes(1);
         expect(result.retainedNative).toMatchObject([
@@ -4159,6 +4233,49 @@ describe('ServiceKeylessMigration', () => {
     },
   );
 
+  it('lists only visible targets and rechecks a newly hidden wallet before deriving recipients', async () => {
+    const api = createMockBackgroundApi();
+    const visible = { id: 'hd-2', isTemp: false };
+    const wallets = [
+      { id: 'hw-1', isTemp: true },
+      { id: 'hw-2', isMocked: true },
+      { id: 'hw-3', deprecated: true },
+      { id: 'hw-4', hideImmediately: true },
+      visible,
+    ];
+    Object.assign(api.serviceAccount, {
+      getAllWallets: async () => ({ wallets }),
+    });
+    api.serviceAccount.getWallets.mockResolvedValue({ wallets });
+    const service = new ServiceKeylessMigration({ backgroundApi: api });
+    expect(await service.getEligibleTargetWallets()).toEqual([visible]);
+    expect(api.serviceAccount.getWallets).toHaveBeenCalledWith({
+      ignoreEmptySingletonWalletAccounts: true,
+    });
+    visible.isTemp = true;
+    await expect(
+      service.resolveTargetRecipients({
+        targetWalletId: visible.id,
+        sourceAssets: [makeAsset({})],
+      }),
+    ).rejects.toThrow(/Invalid target wallet/);
+    expect(api.serviceAccount.getNetworkAccount).not.toHaveBeenCalled();
+  });
+
+  it('rejects a foreign indexed account before resolving the target address', async () => {
+    const api = createMockBackgroundApi();
+    const service = new ServiceKeylessMigration({ backgroundApi: api });
+    await expect(
+      service.prepareScannedAssetPreview({
+        sourceWalletId: 'hd-keyless-1',
+        targetWalletId: 'hd-2',
+        targetIndexedAccountId: 'hw-1--0',
+        sourceAssets: [makeAsset({})],
+      }),
+    ).rejects.toThrow(OneKeyLocalError);
+    expect(api.serviceAccount.getNetworkAccount).not.toHaveBeenCalled();
+  });
+
   it('rejects Keyless, Watching, and Bot wallets as migration targets', async () => {
     const bgApi = createMockBackgroundApi();
     const service = new ServiceKeylessMigration({ backgroundApi: bgApi });
@@ -4883,7 +5000,12 @@ describe('ServiceKeylessMigration', () => {
 
     const bgApi = createMockBackgroundApi({
       serviceAccount: {
-        getWallet: jest.fn(async () => ({ id: 'hd-2', name: 'Target HD' })),
+        getWallets: async () => ({
+          wallets: [{ id: 'hd-2', name: 'Target HD' }],
+        }),
+        getIndexedAccountsOfWallet: async () => ({
+          accounts: [{ id: 'hd-2--1' }],
+        }),
         getNetworkAccount: jest.fn(
           async ({
             indexedAccountId,
@@ -6994,6 +7116,7 @@ describe('ServiceKeylessMigration', () => {
     let loggedIn = false;
     const bgApi = createMockBackgroundApi({
       serviceAccount: {
+        getWallets: async () => ({ wallets: [{ id: 'hd-2' }] }),
         getWallet: jest.fn(async ({ walletId }: { walletId: string }) => ({
           id: walletId,
           name: walletId === 'hd-keyless-1' ? 'My Keyless' : 'My HD Wallet',
@@ -8143,84 +8266,118 @@ describe('ServiceKeylessMigration', () => {
       );
     });
 
-    it('does not treat a paid TRON resource offer as a subsidy', async () => {
+    const tronOffer = {
+      common: {
+        baseFee: '0',
+        feeDecimals: 6,
+        feeSymbol: 'TRX',
+        nativeDecimals: 6,
+        nativeSymbol: 'TRX',
+        nativeTokenPrice: 0.2,
+      },
+      feeTron: [{ originalFee: 13_500_000 }],
+      tronResourceRental: { free: true },
+    };
+    const tronAssets = [
+      token,
+      { ...native, symbol: 'TRX', balanceParsed: '20' },
+    ].map((row) => ({ ...row, networkId: 'tron--0x2b6653dc', decimals: 6 }));
+
+    it('uses the higher of the quoted TRX fee and the full burn cost for a TRON resource offer', async () => {
+      let baseFee = '3';
       const api = createMockBackgroundApi({
         serviceGas: {
           estimateFee: async () => ({
-            common: {
-              baseFee: '3',
-              feeDecimals: 6,
-              feeSymbol: 'TRX',
-              nativeDecimals: 6,
-              nativeSymbol: 'TRX',
-              nativeTokenPrice: 0.2,
-            },
-            feeTron: [{ originalFee: 13_500_000 }],
-            tronResourceRental: {},
+            ...tronOffer,
+            common: { ...tronOffer.common, baseFee },
           }),
         },
       });
       const service = new ServiceKeylessMigration({ backgroundApi: api });
-      const plan = await service.buildMigrationPlan({
-        ...wallets,
-        sourceAssets: [{ ...token, networkId: 'tron--0x2b6653dc' }],
-      });
+      const params = { ...wallets, sourceAssets: [tronAssets[0]] };
+      const plan = await service.buildMigrationPlan(params);
       expect(plan.items[0].usesTronEnergySubsidy).not.toBe(true);
-      expect(plan.chains[0].estimatedTotalGasNative).toBe('3');
+      expect(plan.chains[0].estimatedTotalGasNative).toBe('13.5');
       expect(plan.items[0].status).toBe(
         EKeylessMigrationItemStatus.InsufficientGas,
       );
+      baseFee = '15';
+      const higher = await service.buildMigrationPlan(params);
+      expect(higher.chains[0].estimatedTotalGasNative).toBe('15');
     });
-    it('keeps the pre-subsidy TRON quote separate from the fee charged to the wallet', async () => {
+
+    it('quotes the TRX burn cost for an unconfirmed zero-fee rental offer', async () => {
       const api = createMockBackgroundApi({
-        serviceGas: {
-          estimateFee: async () => ({
-            common: {
-              baseFee: '0',
-              feeDecimals: 6,
-              feeSymbol: 'TRX',
-              nativeDecimals: 6,
-              nativeSymbol: 'TRX',
-              nativeTokenPrice: 0.2,
-            },
-            feeTron: [{ originalFee: 13_500_000 }],
-            tronResourceRental: {},
-          }),
-        },
+        serviceGas: { estimateFee: async () => tronOffer },
       });
       const service = new ServiceKeylessMigration({ backgroundApi: api });
       const plan = await service.buildMigrationPlan({
         ...wallets,
-        sourceAssets: [{ ...token, networkId: 'tron--0x2b6653dc' }],
+        sourceAssets: tronAssets,
       });
       expect(plan.items[0]).toMatchObject({
-        usesTronEnergySubsidy: true,
+        payer: 'user',
         status: EKeylessMigrationItemStatus.Ready,
-        estimatedFeeNative: '0',
-        sponsoredFee: { native: '13.5', fiat: '2.7' },
+        estimatedFeeNative: '13.5',
+        estimatedFeeFiat: '2.7',
+        approvedMaxFeeNative: '16.875',
       });
-      expect(plan.chains[0].estimatedTotalGasNative).toBe('0');
+      expect(plan.items[0].usesTronEnergySubsidy).toBeFalsy();
+      expect(plan.items[0].sponsoredFee).toBeUndefined();
+      expect(plan.chains[0]).toMatchObject({
+        estimatedTotalGasNative: '13.5',
+        usesSubsidy: false,
+      });
     });
+
+    it.each([
+      { baseFee: '0', cap: '0', reason: 'subsidy' },
+      { baseFee: '3', cap: '3.75', reason: 'higher' },
+    ])(
+      'blocks a TRON rental offer after $baseFee TRX approval on both send and retry',
+      async ({ baseFee, cap, reason }) => {
+        const offer = {
+          ...tronOffer,
+          common: { ...tronOffer.common, baseFee },
+        };
+        const estimateFee = jest
+          .fn()
+          .mockResolvedValue({ ...offer, tronResourceRental: undefined });
+        const api = createMockBackgroundApi({ serviceGas: { estimateFee } });
+        const service = new ServiceKeylessMigration({ backgroundApi: api });
+        const plan = await service.buildMigrationPlan({
+          ...wallets,
+          sourceAssets: tronAssets,
+        });
+        expect(plan.items[0].approvedMaxFeeNative).toBe(cap);
+        estimateFee.mockResolvedValue(offer);
+        const request = {
+          planId: plan.planId,
+          selectedItemIds: [token.id],
+          includeNativeGasSweep: false,
+          signOnly: false,
+        };
+        const result = await service.executeMigrationPlan(request);
+        expect(result.items[0].failureReason).toBe(reason);
+        const retry = await service.retryFailedItems(request);
+        expect(retry.items[0].failureReason).toBe(reason);
+        expect(api.serviceSend.signAndSendTransaction).not.toHaveBeenCalled();
+      },
+    );
 
     it('accepts a free TRON transfer when the original fee was nonzero', async () => {
       const api = createMockBackgroundApi({
         serviceGas: {
           estimateFee: async () => ({
-            common: {
-              baseFee: '0',
-              feeDecimals: 6,
-              feeSymbol: 'TRX',
-              nativeDecimals: 6,
-              nativeSymbol: 'TRX',
-            },
-            feeTron: [{ originalFee: 13.5 }],
+            ...tronOffer,
+            tronResourceRental: undefined,
           }),
         },
       });
       const service = new ServiceKeylessMigration({ backgroundApi: api });
       const plan = await service.buildMigrationPlan({
         ...wallets,
-        sourceAssets: [{ ...token, networkId: 'tron--0x2b6653dc' }],
+        sourceAssets: [tronAssets[0]],
         skipSubsidy: true,
       });
       expect(plan.items[0]).toMatchObject({
@@ -8820,6 +8977,7 @@ describe('ServiceKeylessMigration', () => {
       serviceGas: { estimateFee },
       serviceToken: { fetchAccountTokens },
       serviceAccount: {
+        getWallets: async () => ({ wallets: [{ id: 'hd-2' }] }),
         getWallet: jest.fn(async ({ walletId }: { walletId: string }) => ({
           id: walletId,
           name: walletId === 'hd-keyless-1' ? 'Keyless Wallet' : 'Target HD',
@@ -9270,6 +9428,56 @@ describe('migration session safety', () => {
       },
     );
   });
+
+  it('reviews and sweeps retained coins across two scans without losing earlier omitted tokens', async () => {
+    const { service, estimate, request, send } = await preview();
+    const first = { ...request, selectedItemIds: ['A', 'ETH'] };
+    await estimate(first.selectedItemIds);
+    await service.executeMigrationPlan(first);
+
+    const { planId } = await service.prepareScannedAssetPreview({
+      sourceWalletId: 'hd-keyless-1',
+      targetWalletId: 'hd-2',
+      sourceAssets: [asset('C'), makeAsset({ id: 'OP' })].map((row) => ({
+        ...row,
+        networkId: 'evm--10',
+      })),
+    });
+    const second = { ...request, planId, selectedItemIds: ['C', 'OP'] };
+    await service.estimateMigrationPlanFees({ planId });
+    const result = await approveSelection(service, second);
+    const selectedItemIds = ['ETH', 'OP'];
+    expect(result.retainedNative?.map((row) => row.id)).toEqual(
+      selectedItemIds,
+    );
+    const selection = { planId, signOnly: false, selectedItemIds };
+    const review = await service.prepareMigrationNativeReview({
+      ...selection,
+      risksOnly: true,
+    });
+    const inventory = await service.getMigrationPlan({
+      planId,
+      nativeReviewId: review.id,
+    });
+    expect(inventory?.items.map((row) => row.id).toSorted()).toEqual(
+      selectedItemIds,
+    );
+    expect(review.omitted.map((row) => row.id)).toEqual(['B']);
+    expect(review.required).toContain('omitted');
+    const sweep = {
+      ...selection,
+      includeNativeGasSweep: true,
+      nativeConfirmation: { reviewId: review.id, checks: review.required },
+    };
+    await service.selectMigrationItems(sweep);
+    await service.estimateMigrationPlanFees({ planId });
+    const refreshed = await service.refreshMigrationPlanQuotes({ planId });
+    expect(refreshed?.readyItemCount).toBe(2);
+    const sent = await service.executeMigrationPlan(sweep);
+    expect(sent.retainedNative).toEqual([]);
+    expect(send).toHaveBeenCalledTimes(4);
+  });
+
   it('keeps native review separate from the full preview and signs only the final checked subset', async () => {
     const api = createMockBackgroundApi();
     const service = new ServiceKeylessMigration({ backgroundApi: api });
@@ -11396,51 +11604,26 @@ describe('migration session safety', () => {
       }),
     ).toBe('0.000006'); // 600 sats >= 546 sats
 
-    const btcNetworkId = 'btc--0';
-    const btcApi = createMockBackgroundApi({
-      serviceGas: {
-        estimateFee: jest.fn(async () => ({
-          common: {
-            feeDecimals: 0,
-            feeSymbol: 'sat',
-            nativeDecimals: 8,
-            nativeSymbol: 'BTC',
-            nativeTokenPrice: 60_000,
-          },
-          feeUTXO: [{ feeRate: '10' }, { feeRate: '20' }],
-          payer: 'user',
-        })),
-      },
-    });
-    btcApi.serviceToken.fetchAccountTokens.mockResolvedValue({
-      tokens: {
-        data: [{ isNative: true, address: '', symbol: 'BTC', decimals: 8 }],
-        map: {
-          '': { balance: '0.01', balanceParsed: '0.01', fiatValue: '600' },
-        },
-      },
-    });
-    btcApi.serviceSend.buildUnsignedTx.mockImplementation(
-      async ({ transfersInfo }) =>
-        ({
-          txSize: 141,
-          encodedTx: {
-            inputs: [{ txid: 'utxo1', vout: 0, value: '1000000' }],
-            outputs: [
-              { address: 'bc1target', value: transfersInfo?.[0]?.amount },
-            ],
-          },
-        }) as never,
+    const { btcApi, btcNetworkId, sweep } = await prepareBtcSweep();
+    const btcExec = await sweep();
+    expect(btcExec.succeededCount).toBe(1);
+    expect(btcApi.serviceSend.buildUnsignedTx).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        transfersInfo: [expect.objectContaining({ amount: '0.01' })],
+      }),
     );
+    expect(btcApi.serviceSend.updateUnsignedTx).toHaveBeenCalledWith(
+      expect.objectContaining({
+        networkId: btcNetworkId,
+        feeInfo: expect.objectContaining({ feeUTXO: { feeRate: '20' } }),
+      }),
+    );
+  });
+
+  async function prepareBtcSweep() {
+    const { btcApi, btcAsset, btcNetworkId, encodedTx } =
+      createBtcSweepFixture();
     const btcService = new ServiceKeylessMigration({ backgroundApi: btcApi });
-    const btcAsset = makeAsset({
-      id: 'BTC',
-      networkId: btcNetworkId,
-      symbol: 'BTC',
-      decimals: 8,
-      balanceParsed: '0.01',
-      fiatValue: '600',
-    });
     const btcPlan = await btcService.buildMigrationPlan({
       sourceWalletId: 'hd-keyless-1',
       targetWalletId: 'hd-2',
@@ -11454,29 +11637,55 @@ describe('migration session safety', () => {
       signOnly: false,
       selectedItemIds: ['BTC'],
     });
-    const btcExec = await btcService.executeMigrationPlan({
-      planId: btcPlan.planId,
-      signOnly: false,
-      includeNativeGasSweep: true,
-      selectedItemIds: ['BTC'],
-      nativeConfirmation: {
-        reviewId: btcReview.id,
-        checks: btcReview.required,
-      },
+    const sweep = () =>
+      btcService.executeMigrationPlan({
+        planId: btcPlan.planId,
+        signOnly: false,
+        includeNativeGasSweep: true,
+        selectedItemIds: ['BTC'],
+        nativeConfirmation: {
+          reviewId: btcReview.id,
+          checks: btcReview.required,
+        },
+      });
+    return { btcApi, btcNetworkId, encodedTx, sweep };
+  }
+
+  it('rejects the final BTC SendMax debit when a new UTXO turns Max into a fixed payment', async () => {
+    const { btcApi, encodedTx, sweep } = await prepareBtcSweep();
+    // The pre-sign quote is unchanged. The final selector pays the gross
+    // amount and charges another 2,820 sats after returning change.
+    btcApi.serviceSend.updateUnsignedTx
+      .mockImplementationOnce(async ({ unsignedTx }) => unsignedTx)
+      .mockResolvedValueOnce({
+        encodedTx: {
+          ...encodedTx,
+          inputs: [
+            ...encodedTx.inputs,
+            { ...encodedTx.inputs[0], txid: 'utxo2', value: '10000' },
+          ],
+          outputs: [
+            { ...encodedTx.outputs[0], value: '1000000' },
+            { address: 'change', value: '7180', payload: { isChange: true } },
+          ],
+        },
+      });
+    const result = await sweep();
+    expect(btcApi.serviceSend.signAndSendTransaction).not.toHaveBeenCalled();
+    expect(result.retainedNative?.[0]?.failureReason).toBe('amountChanged');
+  });
+
+  it('rejects a BTC sweep with only a base fee at signing', async () => {
+    const { btcApi, sweep } = await prepareBtcSweep();
+    const { common } = await btcApi.serviceGas.estimateFee();
+    btcApi.serviceGas.estimateFee.mockResolvedValue({
+      common: { ...common, baseFee: '2820' },
+      payer: 'user',
+      gas: [],
     });
-    expect(btcExec.succeededCount).toBe(1);
-    // Final buildMigrationUnsignedTx passes gross '0.01' so BtcVault triggers SendMax (no change output) and attaches Fast feeRate '20' via updateUnsignedTx.
-    expect(btcApi.serviceSend.buildUnsignedTx).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        transfersInfo: [expect.objectContaining({ amount: '0.01' })],
-      }),
-    );
-    expect(btcApi.serviceSend.updateUnsignedTx).toHaveBeenCalledWith(
-      expect.objectContaining({
-        networkId: btcNetworkId,
-        feeInfo: expect.objectContaining({ feeUTXO: { feeRate: '20' } }),
-      }),
-    );
+    const result = await sweep();
+    expect(btcApi.serviceSend.signAndSendTransaction).not.toHaveBeenCalled();
+    expect(result.retainedNative?.[0]?.failureReason).toBe('quote');
   });
 
   it('publishes live estimate progress for a user-requested refresh of just the specified items', async () => {

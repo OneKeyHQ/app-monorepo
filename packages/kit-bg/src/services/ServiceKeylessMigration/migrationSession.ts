@@ -13,6 +13,7 @@ import { migrationNativeRisks } from '@onekeyhq/shared/src/utils/keylessMigratio
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import {
   type IKeylessMigrationAssetItem as IAsset,
+  type IKeylessMigrationChainPlan,
   type IKeylessMigrationPlan,
   type IMigrationExecutionRequest,
   type IMigrationNativeReview,
@@ -128,6 +129,7 @@ export class MigrationSession {
   readonly history = new Map<string, IAsset>();
   readonly currentTokenIds = new Set<string>();
   readonly retained = new Map<string, IAsset>();
+  private retainedChains: IKeylessMigrationChainPlan[] = [];
   readonly lastNonceByGroup = new Map<string, number>();
   private readonly attempts = new Map<string, IAttempt>();
   private readonly paid = new Map<
@@ -137,6 +139,37 @@ export class MigrationSession {
 
   get submitted() {
     return [...this.history.values()].filter(isMigrationSubmitted);
+  }
+
+  // A follow-up scan can cover only the remaining networks. Carry the
+  // original, unpriced rows for retained coins and their sibling tokens.
+  keepRetainedChains(preview: IKeylessMigrationPlan) {
+    this.retainedChains = this.retained.size
+      ? this.nativeChains(preview).filter((chain) =>
+          chain.items.some((row) => row.isNative && this.retained.has(row.id)),
+        )
+      : [];
+  }
+
+  nativeChains(preview: IKeylessMigrationPlan) {
+    if (!this.retainedChains.length) return preview.chains;
+    const chains = new Map(
+      this.retainedChains.map((chain) => [chain.groupKey, chain]),
+    );
+    for (const chain of preview.chains) chains.set(chain.groupKey, chain);
+    return [...chains.values()];
+  }
+
+  nativeAssets({
+    preview,
+    sourceAssets,
+  }: {
+    preview?: IKeylessMigrationPlan;
+    sourceAssets: IAsset[];
+  }) {
+    if (!preview || !this.retainedChains.length)
+      return preview?.items ?? sourceAssets;
+    return this.nativeChains(preview).flatMap((chain) => chain.items);
   }
 
   previousNonce(item: IAsset) {
@@ -422,7 +455,12 @@ export function createMigrationHistory() {
     ].join('|');
   return {
     freshSessions,
-    keep(plan: IFlowPlan, { sessions, previewSignOnly }: IFlowHistory) {
+    keep(
+      plan: IKeylessMigrationPlan,
+      { sessions, previewSignOnly }: IFlowHistory,
+    ) {
+      for (const session of Object.values(sessions))
+        session.keepRetainedChains(plan);
       byTarget.set(key(plan), { sessions, previewSignOnly });
     },
     restore(plan: IFlowPlan): IFlowHistory {

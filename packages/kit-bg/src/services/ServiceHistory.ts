@@ -3606,7 +3606,17 @@ class ServiceHistory extends ServiceBase {
     } catch (e) {
       // A polling caller can report one sanitized summary instead of logging
       // the transport error (which may include the account) on every attempt.
-      if (!params.suppressErrorLog) console.log(e);
+      if (!params.suppressErrorLog) {
+        defaultLogger.transaction.history.consoleError(
+          'Failed to fetch transaction details',
+          {
+            errorType:
+              e instanceof OneKeyLocalError
+                ? 'OneKeyLocalError'
+                : 'UnknownError',
+          },
+        );
+      }
       return null;
     }
   }

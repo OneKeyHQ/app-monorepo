@@ -6,6 +6,8 @@ broadcast, including ordinary and Gas Account retry attempts.
 */
 /* cspell:ignore Infini */
 
+import axios from 'axios';
+
 // No browser wallet discovery in the provider boundary tests.
 jest.mock('@wagmi/core', () => ({}));
 
@@ -68,7 +70,13 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
     GasAccountSubmitRetryCleared: 'GasAccountSubmitRetryCleared',
     GasAccountSubmitRetryScheduled: 'GasAccountSubmitRetryScheduled',
   },
-  appEventBus: { emit: jest.fn() },
+  appEventBus: { emit: jest.fn(), on: jest.fn() },
+}));
+
+jest.mock('@onekeyhq/shared/src/request/Interceptor', () => ({
+  HEADER_REQUEST_ID_KEY: 'x-onekey-request-id',
+  checkRequestIsOneKeyDomain: async () => true,
+  getRequestHeaders: jest.fn(),
 }));
 
 jest.mock('./ServiceBase', () => ({
@@ -1829,35 +1837,73 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
     },
   );
 
-  test.each([1, 2])(
-    'stops migration during header lookup on attempt %i and keeps only a potentially dispatched payload',
-    async (stopOnAttempt) => {
+  test.each([
+    ['pause during Axios headers', 'first attempt'],
+    ['pause during Axios headers', 'after timeout'],
+    ['RPC settings failure', 'first attempt'],
+    ['RPC settings failure', 'after 90212'],
+    ['Axios header failure', 'first attempt'],
+  ] as const)(
+    'keeps only unresolved EVM migration payloads on %s (%s)',
+    async (reason, stage) => {
       const { service, vault, backgroundApi, broadcastRecords } =
         makeServiceWithBroadcastRecords();
       const uuid = 'migration-transport-stop';
       const onUncertain = jest.fn();
-      const post = jest.fn().mockRejectedValue(new OneKeyLocalError('timeout'));
-      let attempt = 0;
-      Object.assign(service, { getClient: async () => ({ post }) });
-      Object.assign(backgroundApi, {
-        serviceGas: {
-          getGasAccountRequestHeaders: async () => {
-            attempt += 1;
-            return {};
-          },
-        },
+      const adapter = jest
+        .fn()
+        .mockRejectedValue(new OneKeyLocalError('timeout'));
+      const paused = reason === 'pause during Axios headers';
+      const sponsored = stage === 'after 90212';
+      const dispatches = stage === 'first attempt' ? 0 : 1;
+      const { getCustomRpcForNetwork } = backgroundApi.serviceCustomRpc;
+      if (sponsored) {
+        getCustomRpcForNetwork.mockResolvedValueOnce(undefined);
+        adapter.mockRejectedValueOnce(
+          Object.assign(new OneKeyServerApiError({ code: 90_212 }), {
+            retryAfterSec: 1,
+          }),
+        );
+      }
+      if (reason === 'RPC settings failure') {
+        getCustomRpcForNetwork.mockRejectedValueOnce(
+          new OneKeyLocalError(reason),
+        );
+      }
+      // Use the app's async request interceptor and count only adapter calls.
+      await import('@onekeyhq/shared/src/request/axiosInterceptor');
+      const { getRequestHeaders } =
+        await import('@onekeyhq/shared/src/request/Interceptor');
+      let headerReads = 0;
+      jest.mocked(getRequestHeaders).mockImplementation(async () => {
+        if (reason === 'Axios header failure')
+          throw new OneKeyLocalError(reason);
+        headerReads += 1;
+        return {};
       });
-      vault.checkShouldRetryBroadcastTx.mockResolvedValue(true);
+      const client = axios.create({ adapter });
+      Object.assign(service, { getClient: async () => client });
+      Object.assign(backgroundApi, {
+        serviceSend: service,
+        serviceGas: { getGasAccountRequestHeaders: async () => ({}) },
+      });
+      const evm = new EvmVault({
+        accountId,
+        networkId,
+        backgroundApi: service.backgroundApi,
+      });
       vault.broadcastTransaction.mockImplementation(
-        async (params: Parameters<ServiceSend['broadcastTransaction']>[0]) => ({
-          txid: await service.broadcastTransaction(params),
-        }),
+        evm.broadcastTransaction.bind(evm),
       );
+      vault.isSignedTxRejectedByBroadcast.mockImplementation(
+        evm.isSignedTxRejectedByBroadcast.bind(evm),
+      );
+      vault.checkShouldRetryBroadcastTx.mockResolvedValue(paused);
 
       await expect(
         withMigrationGuard(
           {
-            isStopped: () => attempt >= stopOnAttempt,
+            isStopped: () => paused && headerReads > dispatches,
             beforeBroadcast: async () => {},
             onUncertain,
           },
@@ -1868,19 +1914,28 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
               unsignedTx: { ...unsignedTx, uuid },
               signOnly: false,
               migrationRunId,
+              preserveBroadcastTxIdOnError: true,
+              useDefaultRpc: sponsored,
+              gasAccountUiState: sponsored
+                ? ({
+                    selectedPayer: 'gasAccount',
+                    gasAccountQuote: { quoteId: 'quote-1' },
+                  } as IGasAccountUiState)
+                : undefined,
             }),
         ),
-      ).rejects.toThrow('Migration authorization');
+      ).rejects.toThrow(paused ? 'Migration authorization' : reason);
 
       expect(vault.signTransaction).toHaveBeenCalledTimes(1);
-      expect(vault.broadcastTransaction).toHaveBeenCalledTimes(stopOnAttempt);
-      expect(post).toHaveBeenCalledTimes(stopOnAttempt - 1);
-      expect(onUncertain).toHaveBeenCalledTimes(stopOnAttempt - 1);
+      expect(vault.broadcastTransaction).toHaveBeenCalledTimes(dispatches + 1);
+      expect(adapter).toHaveBeenCalledTimes(dispatches);
+      const lostResponse = stage === 'after timeout';
+      expect(onUncertain).toHaveBeenCalledTimes(lostResponse ? 1 : 0);
       const record = await broadcastRecords.getRecord(uuid);
-      if (stopOnAttempt === 1) {
-        expect(record).toBeUndefined();
-      } else {
+      if (lostResponse) {
         expect(record).toMatchObject({ signedTx, isBroadcast: false });
+      } else {
+        expect(record).toBeUndefined();
       }
     },
   );

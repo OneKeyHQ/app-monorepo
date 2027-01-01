@@ -6630,6 +6630,14 @@ class ServiceAccount extends ServiceBase {
         'getHDAccountMnemonic ERROR: Not a HD account',
       );
     }
+    if (
+      accountUtils.isKeylessWallet({ walletId }) ||
+      (await localDb.getWallet({ walletId, withoutRefill: true })).isKeyless
+    ) {
+      throw new OneKeyLocalError(
+        'Exporting the mnemonic from a Keyless wallet is disabled',
+      );
+    }
     // Block mnemonic export for deactivated Bot wallets
     if (accountUtils.isBotWallet({ walletId })) {
       const meta = await simpleDb.botWallet.getMetadata(walletId);

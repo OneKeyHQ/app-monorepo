@@ -1,4 +1,5 @@
 /* cspell:ignore Infini */
+import axios from 'axios';
 import BigNumber from 'bignumber.js';
 import { cloneDeep, isEqual, isNil, isNumber, max, uniqBy } from 'lodash';
 import pLimit from 'p-limit';
@@ -324,6 +325,12 @@ type ISendSubmission = {
   diagnosticState: ISolanaSendDiagnosticState;
   twapWrapDispatch?: IBroadcastTransactionParams['twapWrapDispatch'];
   recordTwapCancel?: (txId: string) => Promise<void>;
+};
+
+// Request-local in the background. A vault that sends independently leaves
+// this unset, so its failure still needs a chain verdict.
+export type IMigrationBroadcastContext = {
+  migrationAttempt?: { dispatched?: boolean };
 };
 
 @backgroundClass()
@@ -1518,7 +1525,9 @@ class ServiceSend extends ServiceBase {
   }
 
   @backgroundMethod()
-  public async broadcastTransaction(params: IBroadcastTransactionParams) {
+  public async broadcastTransaction(
+    params: IBroadcastTransactionParams & IMigrationBroadcastContext,
+  ) {
     const {
       accountId,
       networkId,
@@ -1531,13 +1540,15 @@ class ServiceSend extends ServiceBase {
       gasAccountSubmitId,
       isPrivateSend,
       useDefaultRpc,
+      migrationAttempt,
     } = params;
+    if (migrationAttempt) migrationAttempt.dispatched = false;
     // The retry loop reads the cancel before it calls the vault, and this
     // method then awaits (the custom RPC lookup, the client, the request
     // headers) before the signed payload leaves. A cancel that lands in
     // between is read again as the last step before each dispatch. A request
     // already on its way is left to finish: its outcome is still recorded.
-    const throwIfGasAccountSubmitCancelled = () => {
+    const beforeDispatch = () => {
       checkMigrationSend(params.migrationRunId);
       if (
         gasAccountSubmitId &&
@@ -1545,6 +1556,7 @@ class ServiceSend extends ServiceBase {
       ) {
         throw new GasAccountSubmitCancelledError();
       }
+      if (migrationAttempt) migrationAttempt.dispatched = true;
     };
 
     let disableBroadcast: boolean | undefined;
@@ -1578,7 +1590,7 @@ class ServiceSend extends ServiceBase {
       const vault = await vaultFactory
         .getVault({ accountId, networkId })
         .catch(failBeforeDispatch);
-      throwIfGasAccountSubmitCancelled();
+      beforeDispatch();
       disableBroadcast = true;
       const result = await vault.broadcastTransactionFromCustomRpc({
         ...params,
@@ -1619,10 +1631,14 @@ class ServiceSend extends ServiceBase {
       reportingOnly: Boolean(disableBroadcast),
       rpcMode: disableBroadcast ? ('custom' as const) : ('default' as const),
     };
-    // With a custom RPC the payload is already out, and this request only
-    // reports it.
-    if (!disableBroadcast) {
-      throwIfGasAccountSubmitCancelled();
+    // Axios prepares headers asynchronously after post(). For a migration,
+    // guard the handoff to this client's adapter, never a custom RPC report.
+    const migrationAdapter =
+      !disableBroadcast && params.migrationRunId
+        ? client.defaults?.adapter
+        : undefined;
+    if (!disableBroadcast && !migrationAdapter) {
+      beforeDispatch();
     }
     logSolanaTxDiagnostic(signedTx.solanaTxDiagnostic, {
       ...requestDiagnostic,
@@ -1655,6 +1671,13 @@ class ServiceSend extends ServiceBase {
         {
           timeout: timerUtils.getTimeDurationMs({ seconds: 10 }),
           headers: requestHeaders,
+          ...(migrationAdapter && {
+            adapter: (config) => {
+              const dispatch = axios.getAdapter(migrationAdapter);
+              beforeDispatch();
+              return dispatch(config);
+            },
+          }),
         },
       )
       .then(
@@ -2946,6 +2969,11 @@ class ServiceSend extends ServiceBase {
       const isSponsoredReview =
         isGasAccountSubmit && reviewQuoteValidUntil !== undefined;
       const broadcastOnce = async () => {
+        // A refused migration (e.g. Gas Account 90212) cannot land. Only a
+        // request with a lost response must survive a local retry failure.
+        if (params.migrationRunId) {
+          hasAttemptedBroadcast = hasAmbiguousAttemptThisSubmit;
+        }
         checkMigrationSend(params.migrationRunId);
         ensureBroadcastDeadline();
         if (isSwapReviewQuoteExpired()) {
@@ -2977,7 +3005,8 @@ class ServiceSend extends ServiceBase {
         }
         const { twapWrapDispatch } = submission;
         submission.twapWrapDispatch = undefined;
-        hasAttemptedBroadcast = true;
+        const migrationAttempt: IMigrationBroadcastContext['migrationAttempt'] =
+          params.migrationRunId ? {} : undefined;
         diagnosticState.attempts += 1;
         const broadcastStartedAt = Date.now();
         logSolanaTxDiagnostic(diagnosticState.context, {
@@ -2988,7 +3017,7 @@ class ServiceSend extends ServiceBase {
         try {
           const result = await vault.broadcastTransaction({
             ...(params.migrationRunId
-              ? { migrationRunId: params.migrationRunId }
+              ? { migrationRunId: params.migrationRunId, migrationAttempt }
               : {}),
             ...(twapWrapDispatch && { twapWrapDispatch }),
             accountId,
@@ -3015,7 +3044,12 @@ class ServiceSend extends ServiceBase {
           });
           return result;
         } catch (error) {
-          if (error instanceof MigrationInterrupted) throw error;
+          if (
+            error instanceof MigrationInterrupted ||
+            migrationAttempt?.dispatched === false
+          ) {
+            throw error;
+          }
           // A wrap uses the actual dispatch route above. The generic rejection
           // check can observe changed RPC settings or a consumed nonce.
           if (isTwapWrap || submission.recordTwapCancel) throw error;
@@ -3032,7 +3066,7 @@ class ServiceSend extends ServiceBase {
               !hasEarlierAmbiguousAttempt && !hasAmbiguousAttemptThisSubmit,
             );
           }
-          if (preserveBroadcastTxIdOnError) {
+          if (preserveBroadcastTxIdOnError && !isGasAccountSubmit) {
             // Provider-side fallback attempts are not exposed; use the reported rejection.
             const serverCode = getSendServerErrorCode(error);
             const isRejected =
@@ -3068,6 +3102,9 @@ class ServiceSend extends ServiceBase {
             markMigrationUncertain(params.migrationRunId);
           }
           throw error;
+        } finally {
+          // Only a transport that observed its own preparation can rule out dispatch.
+          hasAttemptedBroadcast ||= migrationAttempt?.dispatched !== false;
         }
       };
 
@@ -3232,14 +3269,15 @@ class ServiceSend extends ServiceBase {
         }
         // Undo only a local failure or cancellation before dispatch.
         // A generic rejection may clear a record only if no earlier send can land.
-        const cancelledBeforeSend =
-          (error instanceof MigrationInterrupted ||
+        const failedBeforeSend =
+          ((params.migrationRunId && !hasAttemptedBroadcast) ||
+            error instanceof MigrationInterrupted ||
             (isGasAccountSubmit &&
               error instanceof GasAccountSubmitCancelledError)) &&
           !hasAmbiguousAttemptThisSubmit;
         const mayHaveLanded =
           hasEarlierAmbiguousAttempt || hasAmbiguousAttemptThisSubmit;
-        if (isTwapWrap || submission.recordTwapCancel || cancelledBeforeSend) {
+        if (isTwapWrap || submission.recordTwapCancel || failedBeforeSend) {
           await undoAttempt?.();
         } else if (unsignedTx.uuid && !mayHaveLanded) {
           const expiredBeforeSend =

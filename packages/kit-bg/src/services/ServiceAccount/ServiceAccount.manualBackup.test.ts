@@ -81,11 +81,32 @@ function createService() {
 describe('manual HD mnemonic export', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(localDb.getWallet).mockResolvedValue({
+      id: 'hd-1',
+      type: 'hd',
+    } as Awaited<ReturnType<typeof localDb.getWallet>>);
     jest.mocked(localDb.getCredentialInner).mockResolvedValue({
       id: 'hd-1',
       credential: 'opaque-test-credential',
     });
     jest.mocked(mnemonicFromEntropy).mockResolvedValue('test-result');
+  });
+
+  it('blocks Keyless mnemonic export by wallet ID or stored flag before password verification', async () => {
+    const { service, promptPasswordVerifyByWallet } = createService();
+    await expect(
+      service.getHDAccountMnemonic({ walletId: 'hd-keyless-1' }),
+    ).rejects.toThrow('Keyless');
+    expect(localDb.getWallet).not.toHaveBeenCalled();
+    jest.mocked(localDb.getWallet).mockResolvedValueOnce({
+      id: 'hd-1',
+      isKeyless: true,
+    } as Awaited<ReturnType<typeof localDb.getWallet>>);
+    await expect(
+      service.getHDAccountMnemonic({ walletId: 'hd-1' }),
+    ).rejects.toThrow('Keyless');
+    expect(promptPasswordVerifyByWallet).not.toHaveBeenCalled();
+    expect(localDb.getCredentialInner).not.toHaveBeenCalled();
   });
 
   it('waits for password verification and reads only the wallet credential', async () => {
@@ -102,6 +123,7 @@ describe('manual HD mnemonic export', () => {
       walletId: 'hd-1',
       reason: EReasonForNeedPassword.Security,
     });
+    await Promise.resolve(); // Allow the wallet metadata check to complete.
     expect(promptPasswordVerifyByWallet).toHaveBeenCalledWith({
       walletId: 'hd-1',
       reason: EReasonForNeedPassword.Security,

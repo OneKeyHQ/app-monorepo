@@ -83,7 +83,9 @@ import {
   estimateNativeFeeFromUnit,
   extractDefaultFeeInfoUnit,
   flattenChainPlans,
+  isUtxoMigrationNetwork,
   prepareMigrationChains,
+  readBtcSweepAmounts,
   sumTotalFiatValue,
   summarizeProgressCounts,
 } from './keylessMigrationHelpers';
@@ -139,6 +141,14 @@ type IMissingNetworkDeriveTarget = {
   deriveType: IAccountDeriveTypes;
   indexes: Set<number>;
 };
+
+type IMigrationTargetParams = Pick<
+  IMigrationPlanInput,
+  | 'sourceAssets'
+  | 'targetWalletId'
+  | 'targetIndexedAccountId'
+  | 'skipAutoCreateMissingAccounts'
+>;
 
 function buildNetworkDeriveKey(
   networkId: string,
@@ -311,6 +321,10 @@ function nativeSweepImpl(item: IKeylessMigrationAssetItem) {
     : undefined;
 }
 
+function isBtcMaxSweep(item: IKeylessMigrationAssetItem) {
+  return item.isNativeMaxSweep && isUtxoMigrationNetwork(item.networkId);
+}
+
 function setNativeQuoteBalance(
   item: IKeylessMigrationAssetItem,
   balance: BigNumber,
@@ -345,7 +359,6 @@ function buildMigrationTransferInfo(
   };
 }
 
-const TRON_NETWORK_PREFIX = 'tron--';
 const SLOW_OPERATION_WARNING_MS = 20_000;
 const SCAN_ENTRY_FAIL_LOG_CAP = 8;
 const VARIANT_SHARED_PUB_IMPLS = new Set(['cosmos', 'dot']);
@@ -485,12 +498,16 @@ function getValidatedMigrationAssets(params: {
   );
 }
 
-function isAllowedMigrationTargetWallet(params: {
-  walletId: string;
-  deprecated?: boolean;
-}): boolean {
-  const { walletId, deprecated } = params;
-  if (!walletId || deprecated) return false;
+function isAllowedMigrationTargetWallet(wallet: IDBWallet): boolean {
+  const { id: walletId } = wallet;
+  if (
+    !walletId ||
+    wallet.isTemp ||
+    wallet.isMocked ||
+    wallet.deprecated ||
+    ('hideImmediately' in wallet && wallet.hideImmediately)
+  )
+    return false;
   if (accountUtils.isKeylessWallet({ walletId })) return false;
   if (accountUtils.isBotWallet({ walletId })) return false;
   if (accountUtils.isOthersWallet({ walletId })) return false;
@@ -595,15 +612,10 @@ export default class ServiceKeylessMigration extends ServiceBase {
 
   @backgroundMethod()
   async getEligibleTargetWallets(): Promise<IDBWallet[]> {
-    const { wallets } = await this.backgroundApi.serviceAccount.getAllWallets({
-      refillWalletInfo: true,
+    const { wallets } = await this.backgroundApi.serviceAccount.getWallets({
+      ignoreEmptySingletonWalletAccounts: true,
     });
-    return (wallets ?? []).filter((w) =>
-      isAllowedMigrationTargetWallet({
-        walletId: w.id,
-        deprecated: w.deprecated,
-      }),
-    );
+    return wallets.filter(isAllowedMigrationTargetWallet);
   }
 
   private async getIndexedSourceAccounts(
@@ -3427,12 +3439,15 @@ export default class ServiceKeylessMigration extends ServiceBase {
    * address for each chain present in `sourceAssets`.
    */
   @backgroundMethod()
-  async resolveTargetRecipients(params: {
-    sourceAssets: IKeylessMigrationAssetItem[];
-    targetWalletId: string;
-    targetIndexedAccountId?: string;
-    skipAutoCreateMissingAccounts?: boolean;
-  }): Promise<Record<string, IKeylessMigrationTargetRecipient>> {
+  async resolveTargetRecipients(params: IMigrationTargetParams) {
+    const { recipients } = await this.resolveMigrationTarget(params);
+    return recipients;
+  }
+
+  private async resolveMigrationTarget(
+    params: IMigrationTargetParams,
+    cachedRecipients?: Record<string, IKeylessMigrationTargetRecipient>,
+  ) {
     const {
       sourceAssets,
       targetWalletId,
@@ -3440,18 +3455,40 @@ export default class ServiceKeylessMigration extends ServiceBase {
       skipAutoCreateMissingAccounts = false,
     } = params;
 
-    if (!isAllowedMigrationTargetWallet({ walletId: targetWalletId })) {
-      throw new OneKeyLocalError(
-        'Invalid target wallet: Keyless, Watching, External, and Bot wallets cannot be used as migration targets.',
-      );
-    }
+    // The selected wallet may have been hidden since the picker opened.
+    const targets = await this.getEligibleTargetWallets();
+    const wallet = targets.find((w) => w.id === targetWalletId);
+    if (!wallet) throw new OneKeyLocalError('Invalid target wallet');
 
-    const targetWallet = await this.backgroundApi.serviceAccount.getWallet({
+    // Derive addresses and plan metadata from the same wallet-scoped lookup.
+    const isImported = accountUtils.isImportedWallet({
       walletId: targetWalletId,
     });
-    if (!targetWallet) {
-      throw new OneKeyLocalError(`Target wallet not found: ${targetWalletId}`);
-    }
+    const { accounts: indexedAccounts } = isImported
+      ? { accounts: [] }
+      : await this.backgroundApi.serviceAccount.getIndexedAccountsOfWallet({
+          walletId: targetWalletId,
+        });
+    const account =
+      targetIndexedAccountId === undefined
+        ? indexedAccounts[0]
+        : indexedAccounts.find((a) => a.id === targetIndexedAccountId);
+    if (targetIndexedAccountId !== undefined && !account)
+      throw new OneKeyLocalError('Invalid target wallet');
+    const resolvedIndexedAccountId = account?.id;
+    const targetIndex = account
+      ? this.resolveIndexedAccountIndex(account)
+      : undefined;
+    const target = {
+      targetWalletName: wallet.name || 'Target Wallet',
+      targetIndexedAccountId: resolvedIndexedAccountId,
+      targetAccountId: resolvedIndexedAccountId,
+      targetAccountName:
+        account?.name ||
+        (targetIndex !== undefined ? `Account #${targetIndex + 1}` : undefined),
+      targetAccountIdHash: account?.idHash,
+    };
+    if (cachedRecipients) return { target, recipients: cachedRecipients };
 
     const uniqueNetworkIds = Array.from(
       new Set(
@@ -3461,19 +3498,6 @@ export default class ServiceKeylessMigration extends ServiceBase {
       ),
     );
     const recipients: Record<string, IKeylessMigrationTargetRecipient> = {};
-
-    const isImported = accountUtils.isImportedWallet({
-      walletId: targetWalletId,
-    });
-
-    let resolvedIndexedAccountId = targetIndexedAccountId;
-    if (!isImported && !resolvedIndexedAccountId) {
-      const { accounts: indexedAccounts } =
-        await this.backgroundApi.serviceAccount.getIndexedAccountsOfWallet({
-          walletId: targetWalletId,
-        });
-      resolvedIndexedAccountId = indexedAccounts[0]?.id;
-    }
 
     const targetWalletType = resolveMigrationWalletType(targetWalletId);
     const missingTargetNetworkIds: string[] = [];
@@ -3550,10 +3574,6 @@ export default class ServiceKeylessMigration extends ServiceBase {
       missingTargetNetworkIds.length > 0 &&
       !skipAutoCreateMissingAccounts
     ) {
-      const targetIndex = this.resolveIndexedAccountIndex({
-        id: resolvedIndexedAccountId,
-        index: Number.NaN,
-      });
       if (targetIndex !== undefined) {
         const missingByNetwork = new Map<string, IMissingNetworkDeriveTarget>();
         for (const networkId of missingTargetNetworkIds) {
@@ -3642,7 +3662,7 @@ export default class ServiceKeylessMigration extends ServiceBase {
         }
       }
     }
-    return recipients;
+    return { target, recipients };
   }
 
   /**
@@ -3685,40 +3705,12 @@ export default class ServiceKeylessMigration extends ServiceBase {
     });
     const sourceWallet = await this.getMigrationSourceWallet(sourceWalletId);
 
-    const recipients = await this.resolveTargetRecipients({
+    const { target, recipients } = await this.resolveMigrationTarget({
       sourceAssets,
       targetWalletId,
       targetIndexedAccountId,
       skipAutoCreateMissingAccounts,
     });
-
-    const [targetWallet, targetIndexedAccountsRes] = await Promise.all([
-      this.backgroundApi.serviceAccount.getWallet({
-        walletId: targetWalletId,
-      }),
-      accountUtils.isImportedWallet({ walletId: targetWalletId })
-        ? Promise.resolve({ accounts: [] as IDBIndexedAccount[] })
-        : this.backgroundApi.serviceAccount
-            .getIndexedAccountsOfWallet({ walletId: targetWalletId })
-            .catch(() => ({ accounts: [] as IDBIndexedAccount[] })),
-    ]);
-
-    const targetIndexedAccounts = targetIndexedAccountsRes?.accounts ?? [];
-    const matchedTargetAccount = targetIndexedAccountId
-      ? targetIndexedAccounts.find((acc) => acc.id === targetIndexedAccountId)
-      : targetIndexedAccounts[0];
-    const resolvedTargetAccountId =
-      matchedTargetAccount?.id ?? targetIndexedAccountId;
-    const resolvedTargetAccountIndex = matchedTargetAccount
-      ? this.resolveIndexedAccountIndex(matchedTargetAccount)
-      : undefined;
-    const resolvedTargetAccountName = matchedTargetAccount
-      ? matchedTargetAccount.name ||
-        (resolvedTargetAccountIndex !== undefined
-          ? `Account #${resolvedTargetAccountIndex + 1}`
-          : undefined)
-      : undefined;
-    const resolvedTargetAccountIdHash = matchedTargetAccount?.idHash;
 
     const derivedSourceAccountCount =
       params.sourceAccountCount ??
@@ -3745,11 +3737,7 @@ export default class ServiceKeylessMigration extends ServiceBase {
         defaultMigrationSourceName(sourceWalletId),
       sourceAccountCount: derivedSourceAccountCount,
       targetWalletId,
-      targetWalletName: targetWallet?.name || 'Target Wallet',
-      targetIndexedAccountId: resolvedTargetAccountId,
-      targetAccountId: resolvedTargetAccountId,
-      targetAccountName: resolvedTargetAccountName,
-      targetAccountIdHash: resolvedTargetAccountIdHash,
+      ...target,
       chains: chainPlans,
       items: allItems,
       nonDirectHoldings,
@@ -4075,16 +4063,13 @@ export default class ServiceKeylessMigration extends ServiceBase {
     if (feeResp?.payer === 'gasAccount' && !quote?.quoteId) {
       throw new OneKeyLocalError('Missing migration subsidy quote');
     }
-    const rentalOffered =
-      trySubsidy &&
-      item.networkId.startsWith(TRON_NETWORK_PREFIX) &&
-      Boolean(
-        (feeResp as { tronResourceRental?: unknown } | undefined)
-          ?.tronResourceRental,
-      );
     const feeInfoUnit = extractDefaultFeeInfoUnit(feeResp, {
       sponsored: Boolean(quote),
     });
+    // The BTC vault needs the rate to apply the approved fee during selection.
+    if (isBtcMaxSweep(item) && !feeInfoUnit?.feeUTXO?.feeRate) {
+      throw new OneKeyLocalError('Missing migration fee quote');
+    }
     // Use the network's APT precision even if the gas quote reports a different scale.
     if (feeInfoUnit && networkUtils.getNetworkImpl(item) === IMPL_APTOS) {
       feeInfoUnit.common = {
@@ -4134,23 +4119,9 @@ export default class ServiceKeylessMigration extends ServiceBase {
     item.estimatedFeeSymbol = feeInfoUnit?.common.nativeSymbol;
     item.fixedFeeNative = fixedFeeNative;
     item.feeEstimatedAt = Date.now();
-    // The presence of a rental offer alone does not pay for a transfer.
-    const tronSubsidy = rentalOffered && new BigNumber(feeNative).isZero();
-    // TRON returns its full burn cost in base units, even when the energy
-    // subsidy reduces the charge to zero. Keep execution on the quoted fee.
-    const originalNative =
-      tronSubsidy && feeInfoUnit?.feeTron?.originalFee
-        ? new BigNumber(feeInfoUnit.feeTron.originalFee)
-            .shiftedBy(-feeInfoUnit.common.feeDecimals)
-            .toFixed()
-        : feeNative;
-    const feeFiat = migrationFeeFiat(originalNative, feeInfoUnit);
-    if (quote || tronSubsidy) {
-      item.sponsoredFee = { native: originalNative, fiat: feeFiat };
-    } else {
-      item.estimatedFeeFiat = feeFiat;
-    }
+    const feeFiat = migrationFeeFiat(feeNative, feeInfoUnit);
     if (quote) {
+      item.sponsoredFee = { native: feeNative, fiat: feeFiat };
       item.payer = 'gasAccount';
       item.gasAccountQuote = quote;
       execution.gasAccountUiState = {
@@ -4161,8 +4132,8 @@ export default class ServiceKeylessMigration extends ServiceBase {
         lockedUserNonce: subsidyNonce,
         idempotencyKey: `gas-account:${quote.quoteId}`,
       };
-    } else if (tronSubsidy) {
-      item.usesTronEnergySubsidy = true;
+    } else {
+      item.estimatedFeeFiat = feeFiat;
     }
     const approvedCap = computeApprovedMaxFee(item, {
       fixedFeeNative,
@@ -4264,9 +4235,15 @@ export default class ServiceKeylessMigration extends ServiceBase {
     const sessions =
       previousState?.sessions ?? this.migrationHistory.freshSessions();
     const session = signOnly ? sessions.simulation : sessions.live;
+    // A native review can span multiple scans. Quote the unpriced inventory
+    // and keep the ordinary scan intact for Back and token funding.
+    const feeAssets =
+      approvedScope && previousState
+        ? session.nativeAssets(previousState)
+        : sourceAssets;
     const selectedAssets = selectedItemIds
-      ? sourceAssets.filter((item) => selectedItemIds.has(item.id))
-      : sourceAssets;
+      ? feeAssets.filter((item) => selectedItemIds.has(item.id))
+      : feeAssets;
     const assertCurrentEstimate = () => {
       if (
         this.activeFeeEstimate !== estimate ||
@@ -4315,42 +4292,15 @@ export default class ServiceKeylessMigration extends ServiceBase {
     const planBuildStartedAt = Date.now();
     const feeEstimateFailedNetworkSet = new Set<string>();
 
-    const recipients =
-      refresh?.recipients ??
-      (await this.resolveTargetRecipients({
+    const { target, recipients } = await this.resolveMigrationTarget(
+      {
         sourceAssets: selectedAssets,
         targetWalletId,
         targetIndexedAccountId,
         skipAutoCreateMissingAccounts,
-      }));
-
-    const [targetWallet, targetIndexedAccountsRes] = await Promise.all([
-      this.backgroundApi.serviceAccount.getWallet({
-        walletId: targetWalletId,
-      }),
-      accountUtils.isImportedWallet({ walletId: targetWalletId })
-        ? Promise.resolve({ accounts: [] as IDBIndexedAccount[] })
-        : this.backgroundApi.serviceAccount
-            .getIndexedAccountsOfWallet({ walletId: targetWalletId })
-            .catch(() => ({ accounts: [] as IDBIndexedAccount[] })),
-    ]);
-
-    const targetIndexedAccounts = targetIndexedAccountsRes?.accounts ?? [];
-    const matchedTargetAccount = targetIndexedAccountId
-      ? targetIndexedAccounts.find((acc) => acc.id === targetIndexedAccountId)
-      : targetIndexedAccounts[0];
-    const resolvedTargetAccountId =
-      matchedTargetAccount?.id ?? targetIndexedAccountId;
-    const resolvedTargetAccountIndex = matchedTargetAccount
-      ? this.resolveIndexedAccountIndex(matchedTargetAccount)
-      : undefined;
-    const resolvedTargetAccountName = matchedTargetAccount
-      ? matchedTargetAccount.name ||
-        (resolvedTargetAccountIndex !== undefined
-          ? `Account #${resolvedTargetAccountIndex + 1}`
-          : undefined)
-      : undefined;
-    const resolvedTargetAccountIdHash = matchedTargetAccount?.idHash;
+      },
+      refresh?.recipients,
+    );
 
     const derivedSourceAccountCount =
       params.sourceAccountCount ??
@@ -4362,7 +4312,7 @@ export default class ServiceKeylessMigration extends ServiceBase {
         undefined);
 
     const { chains: chainPlans, nativeDecimals } = prepareMigrationChains({
-      sourceAssets,
+      sourceAssets: feeAssets,
       targetWalletId,
       recipients,
       selectedItemIds,
@@ -4534,11 +4484,7 @@ export default class ServiceKeylessMigration extends ServiceBase {
         defaultMigrationSourceName(sourceWalletId),
       sourceAccountCount: derivedSourceAccountCount,
       targetWalletId,
-      targetWalletName: targetWallet?.name || 'Target Wallet',
-      targetIndexedAccountId: resolvedTargetAccountId,
-      targetAccountId: resolvedTargetAccountId,
-      targetAccountName: resolvedTargetAccountName,
-      targetAccountIdHash: resolvedTargetAccountIdHash,
+      ...target,
       chains: chainPlans,
       items: allItems,
       nonDirectHoldings,
@@ -4722,7 +4668,7 @@ export default class ServiceKeylessMigration extends ServiceBase {
   }
 
   /**
-   * Re-evaluates Gas Account / TRON energy subsidy quotes on an existing
+   * Re-evaluates Gas Account subsidy quotes on an existing
    * migration plan using its already-scanned assets (e.g. right after OneKey
    * ID sign-in on Step 7) without re-scanning on-chain balances.
    */
@@ -4833,7 +4779,9 @@ export default class ServiceKeylessMigration extends ServiceBase {
       const refresh = migrationFeeRefresh(existing, targetIds);
       const selectedItemIds = new Set(existing.items.map((item) => item.id));
       const { chains: chainPlans, nativeDecimals } = prepareMigrationChains({
-        sourceAssets,
+        sourceAssets: approvedScope
+          ? session.nativeAssets(state)
+          : sourceAssets,
         targetWalletId: existing.targetWalletId,
         recipients: refresh.recipients,
         selectedItemIds,
@@ -5200,7 +5148,7 @@ export default class ServiceKeylessMigration extends ServiceBase {
         throw new OneKeyLocalError('Migration selection changed');
     };
     try {
-      const assets = state.preview?.items ?? state.sourceAssets;
+      const assets = session.nativeAssets(state);
       const sources = signOnly
         ? { allowed: selected, blocked: [], reconciled: [] }
         : await reviewSweepSources(
@@ -5543,9 +5491,12 @@ export default class ServiceKeylessMigration extends ServiceBase {
         : undefined),
     });
     assertCurrent();
-    if (impl === IMPL_ADA || impl === IMPL_ZCASH) {
+    const btcSweep = isBtcMaxSweep(item);
+    if (btcSweep || impl === IMPL_ADA || impl === IMPL_ZCASH) {
       // Max selects inputs again. A changed proposal needs a fresh quote.
-      const actual = await this.getMigrationFeeAmount(item, updated, feeInfo);
+      const actual = btcSweep
+        ? readBtcSweepAmounts(item, updated.encodedTx)
+        : await this.getMigrationFeeAmount(item, updated, feeInfo);
       assertCurrent();
       const amount = new BigNumber(actual?.maxSendAmount ?? '');
       const fee = new BigNumber(actual?.feeNative ?? '');

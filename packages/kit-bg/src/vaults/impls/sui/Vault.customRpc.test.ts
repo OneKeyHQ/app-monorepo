@@ -1,6 +1,8 @@
 import { Transaction, coinWithBalance } from '@mysten/sui/transactions';
 import { SUI_TYPE_ARG, normalizeSuiAddress, toBase64 } from '@mysten/sui/utils';
 
+import { MigrationInterrupted } from '../../../services/ServiceKeylessMigration/migrationSendGuard';
+
 import Vault from './Vault';
 
 import type { IOneKeySuiClient } from './sdkSui/ClientSui';
@@ -57,6 +59,21 @@ function mockServiceInfo(
   } as unknown as SuiGrpcClient);
   return getServiceInfo;
 }
+
+it('preserves a migration interruption during Sui broadcast preparation', async () => {
+  const vault = createVault();
+  const interruption = new MigrationInterrupted();
+  Object.assign(vault, {
+    backgroundApi: {
+      serviceSend: {
+        broadcastTransaction: jest.fn().mockRejectedValue(interruption),
+      },
+    },
+  });
+  await expect(vault.broadcastTransaction(broadcastRequest)).rejects.toBe(
+    interruption,
+  );
+});
 
 describe('Sui Vault custom RPC (gRPC)', () => {
   it('measures custom RPC status using gRPC ledgerService.getServiceInfo', async () => {

@@ -1,5 +1,7 @@
 import BigNumber from 'bignumber.js';
 
+import type { IEncodedTxBtc } from '@onekeyhq/core/src/chains/btc/types';
+import type { IEncodedTx } from '@onekeyhq/core/src/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import type {
@@ -34,6 +36,43 @@ export function isUtxoMigrationNetwork(networkId?: string, hasFeeUtxo = false) {
     networkId.startsWith(DOGE_NETWORK_PREFIX) ||
     UTXO_NETWORK_PREFIXES.some((prefix) => networkId.startsWith(prefix))
   );
+}
+
+// BTC selects inputs again when attaching the fee. Count change in the
+// output sum for the miner fee, and only the payment for the recipient.
+export function readBtcSweepAmounts(
+  item: IKeylessMigrationAssetItem,
+  encodedTx: IEncodedTx,
+) {
+  const { inputs, outputs } = encodedTx as IEncodedTxBtc;
+  const payments = Array.isArray(outputs)
+    ? outputs.filter((output) => output.payload?.isChange !== true)
+    : [];
+  if (
+    !Array.isArray(inputs) ||
+    !inputs.length ||
+    payments.length !== 1 ||
+    payments[0].address !== item.targetAddress ||
+    ![...inputs, ...outputs].every(
+      ({ value }) => typeof value === 'string' && /^\d+$/.test(value),
+    )
+  ) {
+    throw new OneKeyLocalError({
+      message: 'Review the available balance and network fee again.',
+      data: { failureReason: 'amountChanged' },
+    });
+  }
+  const sum = (rows: { value: string }[]) =>
+    rows.reduce((total, row) => total.plus(row.value), new BigNumber(0));
+  return {
+    maxSendAmount: new BigNumber(payments[0].value)
+      .shiftedBy(-item.decimals)
+      .toFixed(),
+    feeNative: sum(inputs)
+      .minus(sum(outputs))
+      .shiftedBy(-item.decimals)
+      .toFixed(),
+  };
 }
 
 // Read only the original preview for this plan. A newer scan of the same
@@ -219,6 +258,7 @@ export function extractDefaultFeeInfoUnit(
         gasEIP1559?: IFeeInfoUnit['gasEIP1559'][];
         feeUTXO?: IFeeInfoUnit['feeUTXO'][];
         feeTron?: IFeeInfoUnit['feeTron'][];
+        tronResourceRental?: unknown;
         feeSol?: IFeeInfoUnit['feeSol'][];
         feeCkb?: IFeeInfoUnit['feeCkb'][];
         feeAlgo?: IFeeInfoUnit['feeAlgo'][];
@@ -234,6 +274,26 @@ export function extractDefaultFeeInfoUnit(
     return undefined;
   }
   const sponsored = Boolean(options?.sponsored);
+  const feeTron = feeResult.feeTron?.[0];
+  let { common } = feeResult;
+  // Migration never places a rental order. Compare the full burn cost in SUN
+  // with the quoted base fee in the same unit before review or signing.
+  if (
+    !sponsored &&
+    (feeResult.tronResourceRental || feeTron?.createOrderParams)
+  ) {
+    const burn = new BigNumber(feeTron?.originalFee ?? '');
+    const baseFee = common.baseFee ?? '0';
+    if (!burn.isInteger() || !burn.gt(0) || !validFeeAmount(baseFee))
+      throw new OneKeyLocalError('Missing or invalid migration fee quote');
+    common = {
+      ...common,
+      baseFee: BigNumber.max(
+        baseFee,
+        burn.shiftedBy(-common.feeDecimals),
+      ).toFixed(),
+    };
+  }
   const pick = <T>(arr?: T[]): T | undefined => {
     if (!arr?.length) return undefined;
     if (sponsored) {
@@ -251,11 +311,11 @@ export function extractDefaultFeeInfoUnit(
     return arr[Math.min(arr.length, 3) - 1];
   };
   return {
-    common: feeResult.common,
+    common,
     gas: pick(feeResult.gas),
     gasEIP1559: pickEip1559(feeResult.gasEIP1559),
     feeUTXO: pick(feeResult.feeUTXO),
-    feeTron: feeResult.feeTron?.[0],
+    feeTron,
     feeSol: pick(feeResult.feeSol),
     feeCkb: pick(feeResult.feeCkb),
     feeAlgo: pick(feeResult.feeAlgo),

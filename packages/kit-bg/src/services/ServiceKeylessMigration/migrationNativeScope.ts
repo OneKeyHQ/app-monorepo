@@ -38,7 +38,11 @@ export function nativePreview(
 ): IKeylessMigrationPlan | undefined {
   const { preview, nativeScope: scope } = state;
   if (!scope || scope.id !== reviewId || !preview) return;
-  const chains = preview.chains
+  const session = scope.signOnly
+    ? state.sessions.simulation
+    : state.sessions.live;
+  const chains = session
+    .nativeChains(preview)
     .map((chain) => ({
       ...chain,
       items: chain.items.filter((row) => {
@@ -117,7 +121,7 @@ export function confirmedNativeItems(
   );
   const { required } = migrationNativeRisks(
     selected,
-    state.preview?.items ?? state.sourceAssets,
+    session.nativeAssets(state),
     session.history,
   );
   // A new failure holds only its own sweep in the execution queue.

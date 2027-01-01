@@ -501,7 +501,7 @@ export function getBatchSnapshot(
   if (retainedNative.length) {
     const left = migrationNativeRisks(
       retainedNative,
-      state.preview?.items ?? state.sourceAssets,
+      session.nativeAssets(state),
       session.history,
       session.currentTokenIds,
     );

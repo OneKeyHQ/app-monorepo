@@ -650,7 +650,7 @@ export class MigrationExecution {
         {
           api,
           session: this.session,
-          assets: state.preview?.items ?? state.sourceAssets,
+          assets: this.session.nativeAssets(state),
           signal: controller.signal,
           planId: this.planId,
           stage: 'execution',

@@ -61,6 +61,10 @@ import {
 } from '@onekeyhq/shared/types/tx';
 
 import { getEndpointInfo } from '../../../endpoints';
+import {
+  MigrationInterrupted,
+  checkMigrationSend,
+} from '../../../services/ServiceKeylessMigration/migrationSendGuard';
 import { VaultBase } from '../../base/VaultBase';
 
 import { KeyringExternal } from './KeyringExternal';
@@ -81,6 +85,7 @@ import {
 } from './sdkSui/utils';
 
 import type { IDBWalletType } from '../../../dbs/local/types';
+import type { IMigrationBroadcastContext } from '../../../services/ServiceSend';
 import type { KeyringBase } from '../../base/KeyringBase';
 import type {
   IBroadcastTransactionByCustomRpcParams,
@@ -717,8 +722,10 @@ export default class Vault extends VaultBase {
   }
 
   override async broadcastTransaction(
-    params: IBroadcastTransactionParams,
+    params: IBroadcastTransactionParams & IMigrationBroadcastContext,
   ): Promise<ISignedTxPro> {
+    const { migrationAttempt } = params;
+    if (migrationAttempt) migrationAttempt.dispatched = false;
     try {
       const { signature, publicKey, rawTx, encodedTx } = params.signedTx;
 
@@ -748,6 +755,7 @@ export default class Vault extends VaultBase {
         txid,
       };
     } catch (error: any) {
+      if (error instanceof MigrationInterrupted) throw error;
       const { errorCode, message = '' }: { errorCode?: any; message?: string } =
         error || {};
 
@@ -835,8 +843,10 @@ export default class Vault extends VaultBase {
   }
 
   override async broadcastTransactionFromCustomRpc(
-    params: IBroadcastTransactionByCustomRpcParams,
+    params: IBroadcastTransactionByCustomRpcParams & IMigrationBroadcastContext,
   ): Promise<ISignedTxPro> {
+    const { migrationAttempt } = params;
+    if (migrationAttempt) migrationAttempt.dispatched = false;
     try {
       const { customRpcInfo, signedTx } = params;
       const { signature, publicKey, rawTx } = signedTx;
@@ -854,9 +864,11 @@ export default class Vault extends VaultBase {
       }
 
       const client = await this.getCustomRpcClient(rpcUrl);
-
+      const transaction = fromBase64(rawTx);
+      checkMigrationSend(params.migrationRunId);
+      if (migrationAttempt) migrationAttempt.dispatched = true;
       const response = await client.executeTransaction({
-        transaction: fromBase64(rawTx),
+        transaction,
         signatures: [signature],
         include: { effects: true },
       });
@@ -883,6 +895,7 @@ export default class Vault extends VaultBase {
         txid,
       };
     } catch (error: any) {
+      if (error instanceof MigrationInterrupted) throw error;
       const { errorCode, message = '' }: { errorCode?: any; message?: string } =
         error || {};
 
