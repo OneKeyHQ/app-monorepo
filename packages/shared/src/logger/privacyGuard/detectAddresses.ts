@@ -104,6 +104,10 @@ const TON_ADDRESS = /(?:^|--|[^\w-])([EUk0]Q[\w-]{46})(?=--|[^\w-]|$)/g;
 
 // The page or explorer link of a token: `/market/token/eth/0x…`, `/token/0x…`.
 const TOKEN_PATH = /\/tokens?\/(?:[\w-]{1,30}\/)?$/i;
+// The account of an account page: `/url-account/eth/<account>`. It is private by
+// its place, also when it is a name. `--` stands for no account.
+const ACCOUNT_PATH =
+  /\/url-account\/[^\s/?#"'<>\\]+\/(?!--(?:[\s/?#"'<>\\]|$)|\[redacted )([^\s/?#"'<>\\]+)/g;
 // A Sui or Aptos coin type: 0x…::module::NAME.
 const MOVE_TYPE = /^::[A-Za-z_]/;
 
@@ -128,6 +132,9 @@ export function findWalletAddresses(
     if (isAddress(match[0])) {
       add(match.index, match[0]);
     }
+  }
+  for (const match of text.matchAll(ACCOUNT_PATH)) {
+    add(match.index + match[0].length - match[1].length, match[1]);
   }
   for (const match of text.matchAll(TON_ADDRESS)) {
     add(match.index + match[0].length - match[1].length, match[1]);

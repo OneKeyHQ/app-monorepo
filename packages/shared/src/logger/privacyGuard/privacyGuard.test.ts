@@ -549,6 +549,26 @@ describe('wallet addresses', () => {
     ).toEqual(['wallet address']);
   });
 
+  it.each(['alice.near', 'alice.eth', `0x${'0'.repeat(30)}${'12'.repeat(5)}`])(
+    'masks the account of an account page by its place: %s',
+    (account) => {
+      const page = 'https://app.example.com/url-account/eth';
+      for (const url of [
+        `${page}/${account}?tab=1`,
+        encodeURIComponent(`${page}/${account}`),
+      ]) {
+        const payload = { properties: { $referrer: url } };
+        expect(kindsIn(payload, 'server')).toEqual(['wallet address']);
+        expect(maskedText(payload, 'server')).not.toContain(account);
+        expect(kindsIn(payload, 'local')).toEqual([]);
+      }
+      const masked = guardLogText(`${page}/${account}?tab=1`, 'server');
+      expect(masked).toBe(`${page}/[redacted wallet address]?tab=1`);
+      expect(guardLogText(masked, 'server')).toBe(masked);
+      expect(guardLogText(`${page}/--`, 'server')).toBe(`${page}/--`);
+    },
+  );
+
   it('still masks a key in a listed field', () => {
     expect(kindsIn({ tokenAddress: XPUB }, 'server')).toEqual([
       'extended public key',
