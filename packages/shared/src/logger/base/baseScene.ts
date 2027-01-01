@@ -65,7 +65,6 @@ export abstract class BaseScene {
       sceneName: this.sceneName,
       methodName,
       args,
-      rawArgs: args,
       metadataList,
       durationInfo,
       timestamp,

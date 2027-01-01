@@ -1,5 +1,6 @@
 import posthog from 'posthog-js';
 
+import { guardLogPayload } from '@onekeyhq/shared/src/logger/privacyGuard';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 const POSTHOG_API_KEY = 'phc_HxZGSxQodUZfWnQQWiGX0AjrMIOOIpp7oEwmKlkzhVg';
@@ -29,5 +30,9 @@ export function initPosthog({
     disable_session_recording: true,
     advanced_disable_flags: true,
     disable_surveys: true,
+    // These events do not pass through Analytics. They hold page URLs.
+    before_send: (event) =>
+      event &&
+      guardLogPayload(event, { destination: 'server', event: event.event }),
   });
 }

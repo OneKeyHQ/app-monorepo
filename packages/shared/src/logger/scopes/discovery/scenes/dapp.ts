@@ -1,12 +1,12 @@
 import { IInjectedProviderNames } from '@onekeyfe/cross-inpage-provider-types';
 
 import { getErrorLabel } from '@onekeyhq/shared/src/errors/utils/errorUtils';
-import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type { EHostSecurityLevel } from '@onekeyhq/shared/types/discovery';
 
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
 import { NO_LOG_OUTPUT } from '../../../types';
+import { getDappTitleForLog, getDappUrlForLog } from '../dappLogText';
 
 import type { IJsBridgeMessagePayload } from '@onekeyfe/cross-inpage-provider-types';
 
@@ -62,11 +62,8 @@ export class DappScene extends BaseScene {
   }) {
     return {
       ...params,
-      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
-      dappName: uriUtils.sanitizeTextForTelemetry(
-        params.dappName,
-        params.dappDomain,
-      ),
+      dappDomain: getDappUrlForLog(params.dappDomain),
+      dappName: getDappTitleForLog(params.dappName, params.dappDomain),
     };
   }
 
@@ -81,11 +78,8 @@ export class DappScene extends BaseScene {
   }) {
     return {
       ...params,
-      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
-      dappName: uriUtils.sanitizeTextForTelemetry(
-        params.dappName,
-        params.dappDomain,
-      ),
+      dappDomain: getDappUrlForLog(params.dappDomain),
+      dappName: getDappTitleForLog(params.dappName, params.dappDomain),
     };
   }
 
@@ -182,7 +176,7 @@ export class DappScene extends BaseScene {
   }) {
     return {
       ...params,
-      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
+      dappDomain: getDappUrlForLog(params.dappDomain),
     };
   }
 

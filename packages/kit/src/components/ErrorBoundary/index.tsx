@@ -3,6 +3,7 @@ import { PureComponent } from 'react';
 
 import { StyleSheet, Text, View } from 'react-native';
 
+import { guardLogText } from '@onekeyhq/shared/src/logger/privacyGuard';
 import {
   LogLevel,
   NativeLogger,
@@ -48,7 +49,10 @@ class ErrorBoundaryBase extends PureComponent<
     );
     NativeLogger.write(
       LogLevel.Error,
-      `[ErrorBoundary] ${error?.message || error}\n${errorInfo?.componentStack?.slice(0, 500) || ''}`,
+      guardLogText(
+        `[ErrorBoundary] ${error?.message || error}\n${errorInfo?.componentStack?.slice(0, 500) || ''}`,
+        'local',
+      ),
     );
   }
 
