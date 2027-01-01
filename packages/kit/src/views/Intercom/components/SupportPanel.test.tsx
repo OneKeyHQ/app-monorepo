@@ -19,6 +19,10 @@ import {
 } from '@onekeyhq/shared/src/routes/intercom';
 
 import {
+  openSupportContext,
+  updateSupportContext,
+} from '../client/supportContextStore';
+import {
   closeSupportPanel,
   getSupportPanel,
   isSupportPanelFocused,
@@ -191,12 +195,13 @@ jest.mock('../router', () => {
       params: IIntercomSupportRoute;
     };
     const navigation = useSupportNavigation();
-    const id = `${name}${params.conversationId ?? ''}`;
+    const id = `${name}${params.conversationId ?? params.composeId ?? ''}`;
     return (
       <section
         data-testid={id}
         data-visible={useSupportIsFocused()}
         data-request={params.requestId}
+        data-compose={params.composeId}
       >
         <textarea data-testid={`text-${id}`} />
         <button
@@ -446,6 +451,66 @@ it('finds a conversation that got its number in the panel', () => {
   expect(front()).toBe('IntercomConversation12');
   expect(field('IntercomConversation12').value).toBe('next question');
   expect(pages()).toHaveLength(2);
+});
+
+it('keeps a conversation that starts with something to send apart and whole', () => {
+  const compose = (composeId?: string, conversationId?: string) =>
+    act(() => {
+      openSupportPanel({
+        screen: EIntercomRoutes.Conversation,
+        params: { userId: null, composeId, conversationId },
+      });
+    });
+  compose('order-1');
+  fireEvent.change(field('IntercomConversationorder-1'), {
+    target: { value: 'about the order' },
+  });
+  // An ordinary new conversation is another page.
+  compose();
+  expect(front()).toBe('IntercomConversation');
+  compose('order-1');
+  expect(front()).toBe('IntercomConversationorder-1');
+  expect(pages()).toHaveLength(2);
+  // A typed message gave the page a number that whoever asks does not know.
+  press('created-IntercomConversationorder-1');
+  expect(front()).toBe('IntercomConversation12');
+  compose('order-1');
+  expect(front()).toBe('IntercomConversation12');
+  // From the message list: only the number is known.
+  show('12');
+  expect(pages()).toHaveLength(2);
+  expect(page('IntercomConversation12').dataset.compose).toBe('order-1');
+  expect(field('IntercomConversation12').value).toBe('about the order');
+});
+
+it('hands something new to the conversation that is open', () => {
+  const compose = (orderId: string) => {
+    const opened = openSupportContext(
+      { key: orderId, title: 'buyOrder', fields: [] },
+      '6.9.0',
+    );
+    act(() => {
+      openSupportPanel({
+        screen: EIntercomRoutes.Conversation,
+        params: { userId: null, ...opened },
+      });
+    });
+    return opened.composeId;
+  };
+  show('7');
+  fireEvent.change(field('IntercomConversation7'), {
+    target: { value: 'half a sentence' },
+  });
+  const first = compose('order-1');
+  expect(pages()).toHaveLength(1);
+  expect(page('IntercomConversation7').dataset.compose).toBe(first);
+  const second = compose('order-2');
+  expect(page('IntercomConversation7').dataset.compose).toBe(second);
+  expect(field('IntercomConversation7').value).toBe('half a sentence');
+  // It may already have started a conversation: only its own page finds that.
+  updateSupportContext(first, { attempted: true, status: 'failed' });
+  expect(compose('order-1')).toBe(first);
+  expect(front()).toBe(`IntercomConversation${first}`);
 });
 
 it('stays where the user is when support is only opened again', () => {

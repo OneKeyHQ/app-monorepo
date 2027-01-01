@@ -67,6 +67,13 @@ it('respects ended conversations independently of composer visibility', () => {
   ).toMatchObject({ canReply: false, repliesBlocked: true });
 });
 
+it('tells a conversation that support has closed, which still takes replies', () => {
+  expect(
+    parseIntercomConversation({ ...conversation, state: 'state_closed' }),
+  ).toMatchObject({ canReply: true, closed: true });
+  expect(parseIntercomConversation(conversation).closed).toBe(false);
+});
+
 it('keeps quick replies available while a bot step hides the composer', () => {
   expect(
     parseIntercomConversation({

@@ -426,6 +426,12 @@ export function formatTime(date: Date | string, options?: IFormatDateOptions) {
   );
 }
 
+// "2026-12-24 14:32 GMT+8", the same for every reader: for text that leaves the
+// app, where the user's date format and time zone are unknown.
+export function formatDateWithTimeZone(date: Date | number) {
+  return fnsFormat(date, 'yyyy-MM-dd HH:mm O');
+}
+
 export function formatMillisecondsToDays(milliseconds: number): number {
   const duration = intervalToDuration({ start: 0, end: milliseconds });
   return duration.days ?? 0;

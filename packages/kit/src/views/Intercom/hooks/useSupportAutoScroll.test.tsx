@@ -101,3 +101,29 @@ it('cancels queued scrolling when a native drag starts or the screen is disabled
   act(() => jest.advanceTimersByTime(32));
   expect(scrollToEnd).not.toHaveBeenCalled();
 });
+
+it('stays at the row it was asked to show while the list draws the rest', () => {
+  const scrollToEnd = jest.fn();
+  const scrollToIndex = jest.fn();
+  const ref = { current: { scrollToEnd, scrollToIndex } };
+  const { result } = renderHook(() => useSupportAutoScroll(ref, true));
+  act(() => {
+    result.current.locate(4);
+    result.current.scrollProps.onLayout(layout);
+    result.current.scrollProps.onContentSizeChange(400, 700);
+    jest.advanceTimersByTime(32);
+    // The first rows are hardly longer than the screen: near the end so far.
+    result.current.scrollProps.onScroll(scroll(200, 700));
+    result.current.scrollProps.onContentSizeChange(400, 2300);
+    jest.advanceTimersByTime(32);
+    result.current.scrollProps.onScroll(scroll(400, 2300));
+    jest.advanceTimersByTime(1000);
+  });
+  expect(scrollToIndex).toHaveBeenCalledTimes(2);
+  act(() => {
+    result.current.scrollProps.onContentSizeChange(400, 2400);
+    jest.advanceTimersByTime(32);
+  });
+  expect(scrollToIndex).toHaveBeenCalledTimes(2);
+  expect(scrollToEnd).not.toHaveBeenCalled();
+});
