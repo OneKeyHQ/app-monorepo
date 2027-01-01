@@ -222,6 +222,107 @@ describe('Receive history', () => {
   );
 });
 
+describe('Unpriced receipts in network history', () => {
+  const confirmed = enCatalog.prime_payment_confirmed__label;
+  const networkRow = (history: IAccountHistoryTx) =>
+    buildHistoryActivityRow({
+      history,
+      intl,
+      receiveHistory: true,
+      compactReceipt: true,
+      receiptWidth: 390,
+      getUnpricedTokenTitle: (id: string) =>
+        id === 'official' ? undefined : 'Verify token',
+      tableLayout: false,
+      currency: '$',
+      hideValue: false,
+    }).row;
+
+  it.each([
+    ['09', '0xfa4e000000000000000000000000000000000000', '0'],
+    [
+      'N20 without cached config',
+      '0xdac17f958d2ee523a2206206994597c13d831ec7',
+      undefined,
+    ],
+  ] as const)(
+    '%s asks to check identity without changing the transfer',
+    (_, contract, price) => {
+      const tx = incoming(contract, { price, amount: '100', symbol: 'USDT' });
+      tx.decodedTx.networkId = 'evm--1';
+      const [receipt] = filterReceiveHistory([tx], {
+        ...scope,
+        networkId: 'evm--1',
+      });
+      const result = networkRow(receipt);
+      expect(result.title).toBe('Verify token');
+      expect(result.amounts).toEqual(row(receipt).amounts);
+      expect(result.amounts[0]).toMatchObject({
+        text: '+100 USDT',
+        tone: 'primary',
+      });
+      expect(result.amounts[1].text).toBe(
+        enCatalog['wallet.price_unavailable'],
+      );
+      expect(tx.decodedTx.status).toBe(EDecodedTxStatus.Confirmed);
+      expect(row(tx, false).title).toBe(enCatalog['global.receive']);
+    },
+  );
+
+  it('keeps N20 confirmed when viewing the specific USDT contract', () => {
+    const tokenIdOnNetwork = '0xdac17f958d2ee523a2206206994597c13d831ec7';
+    const tx = incoming(tokenIdOnNetwork, { price: undefined, amount: '100' });
+    tx.decodedTx.networkId = 'evm--1';
+    const [receipt] = filterReceiveHistory([tx], {
+      ...scope,
+      networkId: 'evm--1',
+      tokenIdOnNetwork,
+    });
+    expect(row(receipt).title).toBe(confirmed);
+  });
+
+  it('preserves known contracts, native assets, priced assets and contract-scoped KUSDT', () => {
+    expect(networkRow(incoming('official', { price: undefined })).title).toBe(
+      confirmed,
+    );
+    expect(networkRow(incoming('', { price: '0' })).title).toBe(confirmed);
+    expect(
+      networkRow(incoming('coin', { price: '0', isNative: true })).title,
+    ).toBe(confirmed);
+    expect(networkRow(incoming()).title).toBe(confirmed);
+    const tx = incoming('KUSDT', { symbol: 'KUSDT', price: undefined });
+    tx.decodedTx.networkId = 'kaspa--kaspa';
+    const [receipt] = filterReceiveHistory([tx], {
+      ...scope,
+      networkId: tx.decodedTx.networkId,
+      tokenIdOnNetwork: 'KUSDT',
+    });
+    expect(row(receipt).title).toBe(confirmed);
+    expect(networkRow(receipt).title).toBe('Verify token');
+  });
+
+  it('preserves pending, risk badges and multi-asset summaries', () => {
+    const pending = incoming('token', { price: '0' });
+    pending.decodedTx.status = EDecodedTxStatus.Pending;
+    const risky = incoming('token', { price: '0' });
+    risky.decodedTx.riskyLevel = TX_RISKY_LEVEL_SCAM;
+    const multi = incoming('token', { price: '0' });
+    transferOf(multi).receives.push({
+      ...transferOf(multi).receives[0],
+      symbol: 'USDC',
+      tokenIdOnNetwork: 'second',
+    });
+    expect(networkRow(pending).title).toBe(enCatalog['global.confirming']);
+    expect(networkRow(risky).badges).toContainEqual(
+      expect.objectContaining({ key: 'risk' }),
+    );
+    expect(networkRow(multi).title).toBe(confirmed);
+    for (const tx of [pending, risky, multi]) {
+      expect(networkRow(tx)).toEqual(row(tx));
+    }
+  });
+});
+
 describe('Receipt regression cases', () => {
   it.each(['Disperse', 'Execute', 'Send'])(
     'keeps incoming %s after confirmation, irrespective of its label',

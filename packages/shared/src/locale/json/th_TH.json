@@ -5486,6 +5486,7 @@
   "receive_history_older__action": "ดูรายการก่อนหน้า",
   "receive_history_pending__title": "ยังไม่ได้รับ",
   "receive_history_stale__msg": "อัปเดตไม่สำเร็จ ด้านล่างเป็นผลลัพธ์ครั้งก่อน",
+  "receive_history_verify_token__title": "ตรวจสอบโทเคน",
   "receive_other_exchanges": "แพลตฟอร์มซื้อขายอื่น ๆ",
   "receive_swap_to_token__title": "แลกเปลี่ยนเป็น {token}",
   "receive_swap_use_other_tokens__desc": "ใช้โทเคนอื่นของคุณ",

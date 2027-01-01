@@ -38,6 +38,7 @@ import {
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
+import { EAggregateTokenStatus } from '@onekeyhq/shared/types/token';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
@@ -54,6 +55,7 @@ import {
   HistoryFilterLoadMore,
   HistoryFilterLoading,
 } from '../../Home/components/HistoryFilter/HistoryFilterStates';
+import { historyFilterTokenKey } from '../../Home/components/HistoryFilter/historyFilterUtils';
 import { NativeHistoryList } from '../../Home/components/HomeHistoryListView/NativeHistoryList';
 import { useHistoryListLoadMore } from '../../Home/pages/hooks/useHistoryListLoadMore';
 import { ReceiveTestIDs } from '../testIDs';
@@ -67,15 +69,6 @@ function ReceiveHistory() {
   const intl = useIntl();
   const navigation = useAppNavigation();
   const { gtSm } = useMedia();
-  const receiptOptions = useMemo(
-    () => ({
-      compact: !gtSm,
-      pendingTitle: intl.formatMessage({
-        id: ETranslations.receive_history_pending__title,
-      }),
-    }),
-    [gtSm, intl],
-  );
   const { params, key } =
     useRoute<
       RouteProp<IModalReceiveParamList, EModalReceiveRoutes.ReceiveHistory>
@@ -90,6 +83,48 @@ function ReceiveHistory() {
     addressType,
     isUtxo,
   } = params;
+  const { result: officialTokens } = usePromiseResult(
+    async () => {
+      if (tokenIdOnNetwork !== undefined) return undefined;
+      const config =
+        await backgroundApiProxy.serviceToken.getAggregateTokenConfigMap();
+      const keys = new Set<string>();
+      // The aggregate map lowercases every address. Use its original members
+      // so case-sensitive contracts (e.g. TRON and Solana) stay distinct.
+      for (const member of Object.values(config)) {
+        const id = member.address || member.assetType;
+        if (
+          id &&
+          member.networkId === networkId &&
+          member.isOfficial === true &&
+          member.status === EAggregateTokenStatus.Active
+        ) {
+          keys.add(historyFilterTokenKey(networkId, id));
+        }
+      }
+      return keys;
+    },
+    [networkId, tokenIdOnNetwork],
+    { undefinedResultIfError: true },
+  );
+  const receiptOptions = useMemo(
+    () => ({
+      compact: !gtSm,
+      pendingTitle: intl.formatMessage({
+        id: ETranslations.receive_history_pending__title,
+      }),
+      getUnpricedTokenTitle:
+        tokenIdOnNetwork === undefined
+          ? (id: string) =>
+              officialTokens?.has(historyFilterTokenKey(networkId, id))
+                ? undefined
+                : intl.formatMessage({
+                    id: ETranslations.receive_history_verify_token__title,
+                  })
+          : undefined,
+    }),
+    [gtSm, intl, networkId, officialTokens, tokenIdOnNetwork],
+  );
   const [settings] = useSettingsPersistAtom();
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const { updateAddressesInfo } = useHistoryListActions().current;

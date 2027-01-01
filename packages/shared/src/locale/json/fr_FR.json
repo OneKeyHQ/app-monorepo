@@ -5486,6 +5486,7 @@
   "receive_history_older__action": "Voir les plus anciens",
   "receive_history_pending__title": "Pas encore reçu",
   "receive_history_stale__msg": "Échec de la mise à jour. Les résultats précédents sont affichés.",
+  "receive_history_verify_token__title": "Vérifiez le jeton",
   "receive_other_exchanges": "Autres plateformes d’échange",
   "receive_swap_to_token__title": "Échanger contre {token}",
   "receive_swap_use_other_tokens__desc": "Utilisez vos autres jetons",

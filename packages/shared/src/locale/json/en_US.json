@@ -5486,6 +5486,7 @@
   "receive_history_older__action": "View older records",
   "receive_history_pending__title": "Not received yet",
   "receive_history_stale__msg": "Update failed. Showing the last results.",
+  "receive_history_verify_token__title": "Verify token",
   "receive_other_exchanges": "Other exchanges",
   "receive_swap_to_token__title": "Swap to {token}",
   "receive_swap_use_other_tokens__desc": "Use your other tokens",

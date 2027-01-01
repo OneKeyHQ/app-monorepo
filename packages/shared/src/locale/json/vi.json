@@ -5486,6 +5486,7 @@
   "receive_history_older__action": "Xem giao dịch cũ hơn",
   "receive_history_pending__title": "Chưa nhận được",
   "receive_history_stale__msg": "Không thể cập nhật. Dưới đây là kết quả lần trước.",
+  "receive_history_verify_token__title": "Kiểm tra token",
   "receive_other_exchanges": "Các sàn giao dịch khác",
   "receive_swap_to_token__title": "Đổi sang {token}",
   "receive_swap_use_other_tokens__desc": "Dùng các token khác của bạn",

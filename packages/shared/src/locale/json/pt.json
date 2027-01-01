@@ -5486,6 +5486,7 @@
   "receive_history_older__action": "Ver registos anteriores",
   "receive_history_pending__title": "Ainda não recebido",
   "receive_history_stale__msg": "Falha ao atualizar. São apresentados os resultados anteriores.",
+  "receive_history_verify_token__title": "Verifique o token",
   "receive_other_exchanges": "Outras trocas",
   "receive_swap_to_token__title": "Trocar por {token}",
   "receive_swap_use_other_tokens__desc": "Use os seus outros tokens",

@@ -11,6 +11,7 @@ import { ReceiveTestIDs } from '../testIDs';
 import ReceiveHistory from './ReceiveHistory';
 
 const mockFetch = jest.fn<Promise<unknown>, [unknown]>();
+const mockTokenConfig = jest.fn<Promise<unknown>, []>();
 const mockExplorer = jest.fn<void, [unknown]>();
 const mockToast = jest.fn<void, [unknown]>();
 const mockUpdate = jest.fn();
@@ -23,7 +24,12 @@ const route = {
   symbol: 'USDT',
   isUtxo: false,
 };
-const mockRoute = { params: route, key: 'receive' };
+const mockRoute: {
+  params: Omit<typeof route, 'tokenIdOnNetwork'> & {
+    tokenIdOnNetwork?: string;
+  };
+  key: string;
+} = { params: route, key: 'receive' };
 let mockMap = { rate: 1 };
 const mockEmit = jest.fn<void, [string, unknown]>();
 jest.mock('../../../hooks/useRouteIsFocused', () => ({
@@ -129,6 +135,7 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceToken: { getAggregateTokenConfigMap: () => mockTokenConfig() },
     serviceHistory: {
       fetchAccountHistory: (params: unknown) => mockFetch(params),
     },
@@ -185,14 +192,19 @@ jest.mock('../../Home/components/HomeHistoryListView/NativeHistoryList', () => {
   return {
     NativeHistoryList: ({
       data,
+      receiveHistory,
       ListFooterComponent,
     }: {
       data: { id: string }[];
+      receiveHistory: {
+        getUnpricedTokenTitle?: (id: string) => string | undefined;
+      };
       ListFooterComponent: ReactNode;
     }) =>
       el(
         'div',
         null,
+        receiveHistory.getUnpricedTokenTitle?.('0xC0DE'),
         ...data.map((tx) => el('div', { key: tx.id }, tx.id)),
         ListFooterComponent,
       ),
@@ -228,15 +240,60 @@ describe('Receive history screen', () => {
   beforeEach(() => {
     mockRoute.params = route;
     mockFetch.mockReset();
+    mockTokenConfig.mockReset();
     mockEmit.mockReset();
     mockMap = { rate: 1 };
     mockExplorer.mockReset();
     mockToast.mockReset();
   });
+  it.each([
+    ['official', true, 'active', 'evm--8453', '0xc0de', false],
+    ['not official', false, 'active', 'evm--8453', '0xc0de', true],
+    ['other chain', true, 'active', 'evm--1', '0xc0de', true],
+    ['other contract', true, 'active', 'evm--8453', '0x1234', true],
+    ['inactive', true, 'inactive', 'evm--8453', '0xc0de', true],
+  ] as const)(
+    'checks the network and official contract for %s',
+    async (_, isOfficial, status, networkId, address, warn) => {
+      mockRoute.params = { ...route, tokenIdOnNetwork: undefined };
+      mockTokenConfig.mockResolvedValue({
+        evm__test: { networkId, address, status, isOfficial },
+      });
+      mockFetch.mockResolvedValueOnce(page('paid', false, '0xC0DE'));
+      const screen = render(<ReceiveHistory />);
+      await screen.findByText('paid');
+      await waitFor(() => expect(mockTokenConfig).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(!!screen.queryByText('请核对代币')).toBe(warn),
+      );
+    },
+  );
+
+  it('keeps case-sensitive contracts distinct on TRON', async () => {
+    const networkId = 'tron--0x2b6653dc';
+    mockRoute.params = { ...route, networkId, tokenIdOnNetwork: undefined };
+    mockTokenConfig.mockResolvedValue({
+      other: {
+        networkId,
+        address: '0xc0de',
+        status: 'active',
+        isOfficial: true,
+      },
+    });
+    const result = page('paid', false, '0xC0DE');
+    result.txs[0].decodedTx.networkId = networkId;
+    mockFetch.mockResolvedValueOnce(result);
+    const screen = render(<ReceiveHistory />);
+    await screen.findByText('paid');
+    expect(screen.getByText('请核对代币')).toBeTruthy();
+  });
+
   it('names the screen and opens the Base QR address for imported accounts', async () => {
     mockFetch.mockResolvedValueOnce(page('paid'));
     const screen = render(<ReceiveHistory />);
     await screen.findByText('paid');
+    expect(mockTokenConfig).not.toHaveBeenCalled();
+    expect(screen.queryByText('请核对代币')).toBeNull();
     fireEvent.click(screen.getByTestId('receive-history-explorer'));
     expect(mockExplorer).toHaveBeenCalledWith({
       networkId: 'evm--8453',

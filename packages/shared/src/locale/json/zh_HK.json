@@ -5486,6 +5486,7 @@
   "receive_history_older__action": "查看較早記錄",
   "receive_history_pending__title": "尚未到帳",
   "receive_history_stale__msg": "更新失敗，以下為上次的結果",
+  "receive_history_verify_token__title": "請核對代幣",
   "receive_other_exchanges": "其他交易所",
   "receive_swap_to_token__title": "兌換為 {token}",
   "receive_swap_use_other_tokens__desc": "使用您的其他代幣",

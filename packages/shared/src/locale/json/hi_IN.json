@@ -5486,6 +5486,7 @@
   "receive_history_older__action": "पुराने रिकॉर्ड देखें",
   "receive_history_pending__title": "अभी नहीं मिला",
   "receive_history_stale__msg": "अपडेट नहीं हो सका। पिछले नतीजे दिखाए जा रहे हैं।",
+  "receive_history_verify_token__title": "टोकन जाँचें",
   "receive_other_exchanges": "अन्य एक्सचेंज",
   "receive_swap_to_token__title": "{token} में स्वैप करें",
   "receive_swap_use_other_tokens__desc": "अपने अन्य टोकन का उपयोग करें",

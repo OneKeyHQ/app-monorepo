@@ -245,7 +245,11 @@ function PendingActionsController({
 export function NativeHistoryList(
   props: IHomeHistoryListViewProps & {
     refreshEnabled?: boolean;
-    receiveHistory?: { pendingTitle: string; compact: boolean };
+    receiveHistory?: {
+      pendingTitle: string;
+      compact: boolean;
+      getUnpricedTokenTitle?: (id: string) => string | undefined;
+    };
     isAllNetworks?: boolean;
     hideUndatedHeaders?: boolean;
     webScrollHost?: HTMLElement | null;
@@ -484,6 +488,7 @@ export function NativeHistoryList(
           buildHistoryActivityRow({
             history,
             receiveHistory: !!receiveHistory,
+            getUnpricedTokenTitle: receiveHistory?.getUnpricedTokenTitle,
             compactReceipt: receiveHistory?.compact,
             receiptWidth,
             intl,

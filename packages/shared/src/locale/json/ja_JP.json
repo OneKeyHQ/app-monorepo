@@ -5486,6 +5486,7 @@
   "receive_history_older__action": "過去の履歴を表示",
   "receive_history_pending__title": "未着金",
   "receive_history_stale__msg": "更新できなかったため、前回の結果を表示しています。",
+  "receive_history_verify_token__title": "トークンを確認",
   "receive_other_exchanges": "他の取引所",
   "receive_swap_to_token__title": "{token} にスワップ",
   "receive_swap_use_other_tokens__desc": "お持ちの他のトークンを使用",

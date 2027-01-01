@@ -5486,6 +5486,7 @@
   "receive_history_older__action": "Попередні записи",
   "receive_history_pending__title": "Ще не отримано",
   "receive_history_stale__msg": "Не вдалося оновити дані. Показано попередні результати.",
+  "receive_history_verify_token__title": "Звірте токен",
   "receive_other_exchanges": "Інші біржі",
   "receive_swap_to_token__title": "Обміняти на {token}",
   "receive_swap_use_other_tokens__desc": "Використовуйте свої інші токени",

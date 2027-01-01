@@ -5486,6 +5486,7 @@
   "receive_history_older__action": "이전 내역 보기",
   "receive_history_pending__title": "아직 받지 못함",
   "receive_history_stale__msg": "업데이트하지 못해 이전 결과를 표시합니다.",
+  "receive_history_verify_token__title": "토큰 확인",
   "receive_other_exchanges": "다른 거래소",
   "receive_swap_to_token__title": "{token}(으)로 스왑",
   "receive_swap_use_other_tokens__desc": "보유 중인 다른 토큰 사용",

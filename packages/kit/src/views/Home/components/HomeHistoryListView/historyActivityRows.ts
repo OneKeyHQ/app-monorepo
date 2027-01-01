@@ -205,6 +205,7 @@ function foldSecondaryAmount(amounts: IHistoryAmount[]): IHistoryAmount[] {
 function buildHistoryActivityRowUnchecked({
   history,
   receiveHistory,
+  getUnpricedTokenTitle,
   compactReceipt,
   receiptWidth,
   intl,
@@ -219,6 +220,7 @@ function buildHistoryActivityRowUnchecked({
 }: {
   history: IAccountHistoryTx;
   receiveHistory?: boolean;
+  getUnpricedTokenTitle?: (id: string) => string | undefined;
   compactReceipt?: boolean;
   receiptWidth?: number;
   intl: IntlShape;
@@ -254,6 +256,7 @@ function buildHistoryActivityRowUnchecked({
   let secondaryLeading: LeadingVisual | undefined;
   let icon = 'Document2Outline';
   const badges: BadgeModel[] = [];
+  let unpricedTokenTitle: string | undefined;
   const unpriced =
     receiveHistory &&
     action.assetTransfer?.receives.some(
@@ -407,6 +410,20 @@ function buildHistoryActivityRowUnchecked({
             : {}),
         });
       const primary = makeChange(sendOnly ? sends : receives, !sendOnly);
+      // A summary across different assets has no single contract to verify.
+      if (receiveOnly && unpriced && getUnpricedTokenTitle) {
+        const asset = receives[0];
+        if (
+          asset.tokenIdOnNetwork &&
+          !asset.isNative &&
+          !asset.isNFT &&
+          receives.every(
+            (item) => item.tokenIdOnNetwork === asset.tokenIdOnNetwork,
+          )
+        ) {
+          unpricedTokenTitle = getUnpricedTokenTitle(asset.tokenIdOnNetwork);
+        }
+      }
       amounts.push({
         key: 'primary',
         ...formatHistoryNumber(primary.change, {
@@ -667,7 +684,9 @@ function buildHistoryActivityRowUnchecked({
     } else {
       if (risky) title = label(ETranslations.global_receive);
       else if (status === EDecodedTxStatus.Confirmed)
-        title = label(ETranslations.prime_payment_confirmed__label);
+        title =
+          unpricedTokenTitle ??
+          label(ETranslations.prime_payment_confirmed__label);
       if (risky || unpriced) {
         amounts = amounts.map((amount) =>
           amount.tone === 'positive' ? { ...amount, tone: 'primary' } : amount,

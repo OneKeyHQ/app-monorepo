@@ -5491,6 +5491,7 @@ export enum ETranslations {
   receive_history_older__action = 'receive_history_older__action',
   receive_history_pending__title = 'receive_history_pending__title',
   receive_history_stale__msg = 'receive_history_stale__msg',
+  receive_history_verify_token__title = 'receive_history_verify_token__title',
   receive_other_exchanges = 'receive_other_exchanges',
   receive_swap_to_token__title = 'receive_swap_to_token__title',
   receive_swap_use_other_tokens__desc = 'receive_swap_use_other_tokens__desc',

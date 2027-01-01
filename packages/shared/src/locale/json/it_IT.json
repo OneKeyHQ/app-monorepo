@@ -5486,6 +5486,7 @@
   "receive_history_older__action": "Vedi i precedenti",
   "receive_history_pending__title": "Non ancora ricevuto",
   "receive_history_stale__msg": "Aggiornamento non riuscito. Sono mostrati i risultati precedenti.",
+  "receive_history_verify_token__title": "Verifica il token",
   "receive_other_exchanges": "Altre borse",
   "receive_swap_to_token__title": "Scambia in {token}",
   "receive_swap_use_other_tokens__desc": "Usa i tuoi altri token",
