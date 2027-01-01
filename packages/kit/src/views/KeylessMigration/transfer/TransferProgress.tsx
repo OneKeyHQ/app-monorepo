@@ -37,7 +37,7 @@ export type ITransferProgressProps = {
   progress: IProgress;
   pausing: boolean;
   busy?: boolean;
-  preparingNative?: boolean;
+  waitingTokens?: number;
   onPause: () => void;
   onResume: () => void;
   onRetry: (items: IAsset[]) => void;
@@ -73,7 +73,7 @@ export function TransferProgress({
   progress,
   pausing,
   busy,
-  preparingNative,
+  waitingTokens,
   onPause,
   onResume,
   onRetry,
@@ -230,7 +230,7 @@ export function TransferProgress({
             chosen={chosen}
             failedCount={failed.length}
             busy={busy}
-            preparingNative={preparingNative}
+            waitingTokens={waitingTokens}
             onRetry={onRetry}
             onNative={held.length ? () => onNative(held) : undefined}
             onReviewAssets={onBack}

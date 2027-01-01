@@ -19,7 +19,12 @@ import {
   useKeylessWalletCreationIsEnabled,
   useKeylessWalletRecoveryIsEnabled,
 } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
+import { getListedNetworkMap } from '@onekeyhq/shared/src/config/networkIds';
 import { PrimeLoginDialogCancelError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -140,7 +145,12 @@ const mockState = {
     scanScannedCount: 0,
     scanTotalCount: 0,
     scanCurrentAccountName: undefined as string | undefined,
+    scanCurrentIndexedAccountId: undefined as string | undefined,
+    scanCurrentAccountIdHash: undefined as string | undefined,
+    scanCurrentImportedAddress: undefined as string | undefined,
     scanCurrentNetworkName: undefined as string | undefined,
+    scanCurrentNetworkId: undefined as string | undefined,
+    scanCurrentNetworkLogoURI: undefined as string | undefined,
     totalCount: 0,
     completedCount: 0,
     succeededCount: 0,
@@ -542,16 +552,23 @@ jest.mock('@onekeyhq/components', () => {
         createEl('Text', {}, children),
       ),
     Dialog: {
+      Header: ({
+        title,
+        description,
+      }: {
+        title: string;
+        description: string;
+      }) => createEl('Text', {}, title, description),
       Footer: ({
         beforeConfirmContent,
-        confirmButtonProps,
+        confirmButtonProps = {},
         cancelButtonProps,
         onCancelText,
         onCancel,
         onConfirm,
       }: {
         beforeConfirmContent?: ReactNode;
-        confirmButtonProps: { disabled?: boolean; testID?: string };
+        confirmButtonProps?: { disabled?: boolean; testID?: string };
         cancelButtonProps?: { testID?: string };
         onCancelText?: string;
         onCancel?: () => void;
@@ -620,17 +637,33 @@ jest.mock(
   }),
 );
 
-jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: 'View' }));
+jest.mock('@onekeyhq/kit/src/components/Token', () => ({
+  Token: (props: { symbol: string; networkImageUri?: string }) =>
+    jest.requireActual<typeof import('react')>('react').createElement('View', {
+      ...props,
+      testID: `token-icon-${props.symbol}`,
+    }),
+}));
 jest.mock('@onekeyhq/kit/src/components/AccountAvatar', () => {
   const AccountAvatar = ({
     wallet,
     indexedAccount,
+    address,
+    compactWalletBadge,
+    size,
   }: {
     wallet?: { id: string };
-    indexedAccount?: { id: string };
+    indexedAccount?: { id: string; idHash?: string };
+    address?: string;
+    compactWalletBadge?: boolean;
+    size?: string;
   }) =>
     jest.requireActual<typeof import('react')>('react').createElement('View', {
       testID: `account-avatar-${wallet?.id}/${indexedAccount?.id}`,
+      address,
+      compactWalletBadge,
+      idHash: indexedAccount?.idHash,
+      size,
     });
   AccountAvatar.Loading = () => null;
   return { AccountAvatar };
@@ -639,10 +672,20 @@ jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
   ListItem: 'View',
 }));
 jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
-  NetworkAvatarBase: ({ networkName }: { networkName?: string }) =>
-    jest
-      .requireActual<typeof import('react')>('react')
-      .createElement('View', { testID: `network-avatar-${networkName}` }),
+  NetworkAvatarBase: ({
+    networkName,
+    logoURI,
+    size,
+  }: {
+    networkName?: string;
+    logoURI?: string;
+    size?: string;
+  }) =>
+    jest.requireActual<typeof import('react')>('react').createElement('View', {
+      testID: `network-avatar-${networkName}`,
+      logoURI,
+      size,
+    }),
 }));
 jest.mock('@onekeyhq/kit/src/components/WalletAvatar', () => ({
   WalletAvatar: ({ wallet }: { wallet?: { id: string } }) =>
@@ -945,6 +988,7 @@ function expectScanProgress(
   view: ReturnType<typeof render>,
   successful: number,
   total: number,
+  found: number,
 ) {
   function expectLabels(title: string, progress: string) {
     expect(view.getByTestId('page-header-title')).toHaveTextContent(title);
@@ -956,16 +1000,15 @@ function expectScanProgress(
       body.getByTestId('keyless-migration-scan-progress-text'),
     ).toHaveTextContent(progress);
   }
-  const remaining = total - successful;
   expect(
     view.getByTestId(`progress-${Math.round((successful / total) * 100)}`),
   ).toHaveProp('animated', false);
-  expectLabels('扫描中', `已成功 ${successful}/${total}，剩余 ${remaining} 项`);
+  expectLabels('扫描中', `已扫出 ${found} 个资产`);
   mockState.locale = 'en-US';
   view.rerender(<KeylessMigrationScanningPage />);
   expectLabels(
     'Scanning',
-    `${successful}/${total} successful · ${remaining} remaining`,
+    `${found} ${found === 1 ? 'asset' : 'assets'} found`,
   );
   mockState.locale = 'zh-CN';
   view.rerender(<KeylessMigrationScanningPage />);
@@ -999,7 +1042,12 @@ describe('KeylessMigration UI flows', () => {
       scanScannedCount: 0,
       scanTotalCount: 0,
       scanCurrentAccountName: undefined,
+      scanCurrentIndexedAccountId: undefined,
+      scanCurrentAccountIdHash: undefined,
+      scanCurrentImportedAddress: undefined,
       scanCurrentNetworkName: undefined,
+      scanCurrentNetworkId: undefined,
+      scanCurrentNetworkLogoURI: undefined,
       totalCount: 0,
       completedCount: 0,
       succeededCount: 0,
@@ -1360,8 +1408,14 @@ describe('KeylessMigration UI flows', () => {
       expect(view.getByTestId('gallery-preview-title')).toHaveTextContent(
         '核对地址',
       );
-      expect(view.getByText('2 个地址')).toHaveProp('color', '$textSuccess');
-      expect(view.getByText('1 个地址')).toHaveProp('color', '$textSuccess');
+      expect(view.getByText('2 个地址，覆盖 1 个网络')).toHaveProp(
+        'color',
+        '$textSuccess',
+      );
+      expect(view.getByText('1 个地址，覆盖 1 个网络')).toHaveProp(
+        'color',
+        '$textSuccess',
+      );
       expect(view.queryByText('Trading Vault')).toBeNull();
       fireEvent.press(view.getByTestId('gallery-step5-next'));
       expect(view.getByTestId('keyless-migration-scanning-view')).toBeTruthy();
@@ -1383,6 +1437,7 @@ describe('KeylessMigration UI flows', () => {
         expect(
           view.getByTestId('keyless-migration-address-setup-target-subtitle'),
         ).toHaveProp('color', '$textCritical');
+        expect(view.getByText('缺少 3 个地址，涉及 3 个网络')).toBeTruthy();
         expect(primary()).toHaveTextContent('创建地址');
         fireEvent.press(primary());
         view.rerender(
@@ -1419,11 +1474,14 @@ describe('KeylessMigration UI flows', () => {
           from.getByTestId('keyless-migration-address-setup-source-title'),
         ).toHaveTextContent(/Keyless Wallet\s*\(global\.count_accounts\)/);
         expect(from.queryByText('Trading Vault')).toBeNull();
-        expect(from.getByText('6 个地址')).toHaveProp('color', '$textSuccess');
+        expect(from.getByText('6 个地址，覆盖 3 个网络')).toHaveProp(
+          'color',
+          '$textSuccess',
+        );
         expect(
           within(
             view.getByTestId('keyless-migration-address-setup-target'),
-          ).getByText('3 个地址'),
+          ).getByText('3 个地址，覆盖 3 个网络'),
         ).toHaveProp('color', '$textSuccess');
         expect(primary()).toHaveTextContent(ETranslations.global_next);
         view.rerender(renderGallery());
@@ -1472,6 +1530,12 @@ describe('KeylessMigration UI flows', () => {
         const view = render(renderGallery());
         const press = (id: string) => fireEvent.press(view.getByTestId(id));
         if (both) press('gallery-show-all');
+        if (both)
+          expect(view.getByText('缺少 4 个地址，涉及 2 个网络')).toBeTruthy();
+        if (locale === 'en-US')
+          expect(
+            view.getByText('Missing 3 addresses across 3 networks'),
+          ).toBeTruthy();
         press('gallery-step5-next');
         view.rerender(
           renderGallery(mockDialogShow.mock.calls.at(-1)?.[0].renderContent),
@@ -1983,14 +2047,14 @@ describe('KeylessMigration UI flows', () => {
         view.queryByTestId('migration-check-evm--10::acc0::usdc'),
       ).toBeNull();
       expect(view.getByTestId('migration-submitted')).toHaveTextContent(
-        /已提交 \(2\)/,
+        /模拟转账 \(2\)/,
       );
       fireEvent.press(view.getByTestId('keyless-migration-preview-next-btn'));
       expect(
         view.queryByTestId('migration-check-evm--1::acc0::usdt'),
       ).toBeNull();
       expect(view.getByTestId('migration-submitted')).toHaveTextContent(
-        /已提交 \(2\)/,
+        /模拟转账 \(2\)/,
       );
       expect(mockExecuteMigration).not.toHaveBeenCalled();
       expect(mockPopStack).not.toHaveBeenCalled();
@@ -2020,7 +2084,7 @@ describe('KeylessMigration UI flows', () => {
         view.getByTestId('keyless-migration-progress-counts'),
       ).toHaveTextContent('0/1', { exact: false });
       expect(view.getByTestId('migration-submitted')).toHaveTextContent(
-        /已提交 \(1\)/,
+        /模拟转账 \(1\)/,
       );
       expect(view.getByTestId('migration-held')).toBeTruthy();
       expect(mockRetryFailedItems).not.toHaveBeenCalled();
@@ -2067,12 +2131,12 @@ describe('KeylessMigration UI flows', () => {
         view.getByTestId('keyless-migration-progress-counts'),
       ).toHaveTextContent('0/1', { exact: false });
       expect(view.getByTestId('migration-submitted')).toHaveTextContent(
-        /已提交 \(1\)/,
+        /模拟转账 \(1\)/,
       );
       fireEvent.press(view.getByText('completed'));
       expect(view.queryByTestId('migration-native-review')).toBeNull();
       expect(view.getByTestId('migration-submitted')).toHaveTextContent(
-        /已提交 \(2\)/,
+        /模拟转账 \(2\)/,
       );
       expect(view.getByTestId('keyless-migration-retry-btn')).toBeTruthy();
       fireEvent.press(view.getByTestId('migration-back-to-assets'));
@@ -2086,7 +2150,7 @@ describe('KeylessMigration UI flows', () => {
         view.queryByTestId('migration-check-evm--10::acc0::usdc'),
       ).toBeNull();
       expect(view.getByTestId('migration-submitted')).toHaveTextContent(
-        /已提交 \(2\)/,
+        /模拟转账 \(2\)/,
       );
       expect(mockExecuteMigration).not.toHaveBeenCalled();
     });
@@ -2172,6 +2236,59 @@ describe('KeylessMigration UI flows', () => {
       expect(mockEstimateMigrationPlanFees).not.toHaveBeenCalled();
     });
 
+    it('previews the scan target and stops directly in Gallery without scanning a real wallet', () => {
+      mockState.routeParams = { initialStep: 'step6a' };
+      mockState.locale = 'en-US';
+      const view = render(<KeylessMigrationGallery />);
+      const preview = within(view.getByTestId('gallery-preview'));
+      expect(
+        preview.getByTestId(
+          'account-avatar-hd-keyless-demo/hd-keyless-demo--0',
+        ),
+      ).toHaveProp('compactWalletBadge', true);
+      expect(preview.getByTestId('network-avatar-Ethereum')).toHaveProp(
+        'logoURI',
+        getListedNetworkMap()['evm--1'].logoURI,
+      );
+      expect(preview.getByText('4 assets found')).toBeTruthy();
+      fireEvent.press(preview.getByTestId('keyless-migration-stop-scan-btn'));
+      expect(
+        preview.getByTestId('keyless-migration-scan-stopped-view'),
+      ).toBeTruthy();
+      expect(
+        preview.getByTestId('keyless-migration-found-count'),
+      ).toHaveTextContent('4 assets found');
+      expect(mockDialogShow).not.toHaveBeenCalled();
+      expect(mockStopScanWithPartialResults).not.toHaveBeenCalled();
+    });
+
+    it.each(['filtered', 'filteredWithAssets'])(
+      'previews filtered high-risk tokens in Gallery (%s)',
+      (scenario) => {
+        mockState.routeParams = { initialStep: 'step6a' };
+        const view = render(<KeylessMigrationGallery />);
+        fireEvent(view.getByTestId('gallery-scan-example'), 'change', scenario);
+        expect(view.getByText('已过滤 2 项高风险代币')).toBeTruthy();
+        expect(
+          view.getByTestId('keyless-migration-found-count'),
+        ).toHaveTextContent(
+          scenario === 'filtered'
+            ? '本次找到 0 项可转移资产'
+            : '已发现 4 项资产',
+        );
+        fireEvent.press(view.getByTestId('keyless-scan-filtered-details'));
+        const dialog = mockDialogShow.mock.calls.at(
+          -1,
+        )?.[0] as IDialogShowProps;
+        expect(
+          render(dialog.renderContent as ReactElement).getAllByTestId(
+            /^token-icon-/,
+          ),
+        ).toHaveLength(2);
+        expect(mockScanSourceWalletAssets).not.toHaveBeenCalled();
+      },
+    );
+
     it('previews repeat failures and both recovery paths without querying real balances', () => {
       mockState.routeParams = { initialStep: 'step6a' };
       const view = render(<KeylessMigrationGallery />);
@@ -2182,9 +2299,8 @@ describe('KeylessMigration UI flows', () => {
           view.getByTestId('keyless-migration-retry-failed-scans-btn'),
         );
       choose('partial');
-      expect(
-        view.getByText('6/10 项余额查询成功，其他余额未知。'),
-      ).toBeTruthy();
+      expect(view.getByText('已扫描部分暂未发现可转移资产')).toBeTruthy();
+      expect(view.queryByText(/其他余额未知/)).toBeNull();
       retry();
       expect(view.getByText('重试后仍有 2 个网络查询失败')).toBeTruthy();
       fireEvent(
@@ -3005,6 +3121,7 @@ describe('KeylessMigration UI flows', () => {
       missingPairCount: 0,
       selectedAccountCount: 3,
       existingAddressCount: 15,
+      existingNetworkCount: 2,
     },
     target: {
       walletId: 'hd-2',
@@ -3021,6 +3138,7 @@ describe('KeylessMigration UI flows', () => {
       accountName: 'Account #2',
       accountIdHash: 'hash-2-1',
       existingAddressCount: 2,
+      existingNetworkCount: 2,
     },
   };
 
@@ -3110,7 +3228,7 @@ describe('KeylessMigration UI flows', () => {
     expect(next).toHaveProp('disabled', false);
   });
 
-  it('keeps both cards on an already complete address review, with just the two wallet totals', async () => {
+  it('shows each wallet’s address and network totals on a complete address review', async () => {
     mockState.locale = 'en-US';
     mockState.routeParams = {
       sourceWalletId: 'hd-keyless-1',
@@ -3131,14 +3249,20 @@ describe('KeylessMigration UI flows', () => {
     expect(
       from.getByTestId('keyless-migration-address-setup-source-title'),
     ).toHaveTextContent(/Keyless Wallet\s*\(global\.count_accounts\)/);
-    expect(from.getByText('15 addresses')).toHaveProp('color', '$textSuccess');
+    expect(from.getByText('15 addresses across 2 networks')).toHaveProp(
+      'color',
+      '$textSuccess',
+    );
     const target = within(
       view.getByTestId('keyless-migration-address-setup-target'),
     );
     expect(
       target.getByTestId('keyless-migration-address-setup-target-title'),
     ).toHaveTextContent(/My HD Wallet\s*\/ Account #2/);
-    expect(target.getByText('2 addresses')).toHaveProp('color', '$textSuccess');
+    expect(target.getByText('2 addresses across 2 networks')).toHaveProp(
+      'color',
+      '$textSuccess',
+    );
     const next = view.getByTestId(
       'keyless-migration-address-setup-confirm-btn',
     );
@@ -3159,6 +3283,63 @@ describe('KeylessMigration UI flows', () => {
     expect(mockDialogShow).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['zh-CN', '1 个地址，覆盖 1 个网络', '缺少 1 个地址，涉及 1 个网络'],
+    [
+      'en-US',
+      '1 address across 1 network',
+      'Missing 1 address across 1 network',
+    ],
+  ])(
+    'uses only affected networks for missing addresses (%s)',
+    async (locale, from, to) => {
+      mockState.locale = locale;
+      mockState.routeParams = {
+        sourceWalletId: 'hd-keyless-1',
+        targetWalletId: 'hd-2',
+        initialMissingSummary: {
+          hasMissing: true,
+          totalMissingPairCount: 1,
+          source: {
+            ...completeAddressSummary.source,
+            existingAddressCount: 1,
+            existingNetworkCount: 1,
+          },
+          target: {
+            ...completeAddressSummary.target,
+            missingPairCount: 1,
+            missingNetworkIds: ['sol--101'],
+          },
+        },
+      };
+      const view = render(<KeylessMigrationAddressSetupPage />);
+      expect(await view.findByText(from)).toHaveProp('color', '$textSuccess');
+      expect(view.getByText(to)).toHaveProp('color', '$textCritical');
+    },
+  );
+
+  it('omits unavailable network totals from the address review', async () => {
+    mockState.locale = 'en-US';
+    mockState.routeParams = {
+      sourceWalletId: 'hd-keyless-1',
+      targetWalletId: 'hd-2',
+      initialMissingSummary: {
+        hasMissing: true,
+        totalMissingPairCount: 3,
+        source: { ...completeAddressSummary.source, existingNetworkCount: 0 },
+        target: {
+          ...completeAddressSummary.target,
+          missingPairCount: 3,
+          missingNetworkIds: undefined,
+        },
+      },
+    };
+    const view = render(<KeylessMigrationAddressSetupPage />);
+    expect(await view.findByText('15 addresses')).toBeTruthy();
+    expect(view.getByText('Missing 3 addresses')).toBeTruthy();
+    expect(view.queryByText(/across/)).toBeNull();
+  });
+
   it('stays on the address review and retries an unavailable check without starting a scan', async () => {
     mockState.routeParams = {
       sourceWalletId: 'hd-keyless-1',
@@ -3172,7 +3353,7 @@ describe('KeylessMigration UI flows', () => {
     const retry = await view.findByText(ETranslations.global_retry);
     expect(mockReplace).not.toHaveBeenCalled();
     fireEvent.press(retry);
-    expect(await view.findByText('15 个地址')).toBeTruthy();
+    expect(await view.findByText('15 个地址，覆盖 2 个网络')).toBeTruthy();
     expect(mockCheckMissingMigrationAddresses).toHaveBeenCalledTimes(2);
     expect(mockReplace).not.toHaveBeenCalled();
     expect(mockCompleteMissingAddressesForWallet).not.toHaveBeenCalled();
@@ -3232,7 +3413,7 @@ describe('KeylessMigration UI flows', () => {
     expect(retry).toHaveProp('disabled', false);
     fireEvent.press(retry);
     expect(mockCheckMissingMigrationAddresses).toHaveBeenCalledTimes(2);
-    expect(await view.findByText('15 个地址')).toBeTruthy();
+    expect(await view.findByText('15 个地址，覆盖 2 个网络')).toBeTruthy();
     expect(
       view.getByTestId('keyless-migration-address-setup-confirm-btn'),
     ).toHaveTextContent(ETranslations.global_next);
@@ -3412,12 +3593,18 @@ describe('KeylessMigration UI flows', () => {
     await waitFor(() => {
       expect(mockDialogShow).toHaveBeenCalledTimes(1);
       expect(mockCompleteMissingAddressesForWallet).toHaveBeenCalledTimes(2);
-      expect(view.getByText('15 个地址')).toHaveProp('color', '$textSuccess');
-      expect(view.getByText('2 个地址')).toHaveProp('color', '$textSuccess');
+      expect(view.getByText('15 个地址，覆盖 2 个网络')).toHaveProp(
+        'color',
+        '$textSuccess',
+      );
+      expect(view.getByText('2 个地址，覆盖 2 个网络')).toHaveProp(
+        'color',
+        '$textSuccess',
+      );
       expect(
         view.getByTestId('keyless-migration-address-setup-target-title'),
       ).toHaveTextContent(/My HD Wallet\s*\/ Account #2/);
-      expect(view.queryByText('缺失 1 个地址')).toBeNull();
+      expect(view.queryByText(/缺少 1 个地址/)).toBeNull();
     });
 
     // Must not auto-navigate to scanning; user clicks Next manually.
@@ -3585,7 +3772,7 @@ describe('KeylessMigration UI flows', () => {
       expect(mockScanSourceWalletAssets).toHaveBeenCalledTimes(2);
     }
 
-    function openStopDialog(items: unknown[] = assets) {
+    function stopScan() {
       mockState.routeParams = {
         sourceWalletId: 'hd-keyless-1',
         targetWalletId: 'hd-2',
@@ -3598,7 +3785,7 @@ describe('KeylessMigration UI flows', () => {
         phase: EKeylessMigrationPhase.Scanning,
         scanScannedCount: 1,
         scanTotalCount: 2,
-        items,
+        items: assets,
       };
       const finish = deferScan();
       const view = render(<KeylessMigrationScanningPage />);
@@ -3611,21 +3798,12 @@ describe('KeylessMigration UI flows', () => {
         view.queryByTestId('keyless-migration-cancel-scan-btn'),
       ).toBeNull();
       fireEvent.press(stop);
-      const dialog = mockDialogShow.mock.calls[0][0] as {
-        onConfirm?: () => void;
-        onCancel: (close: typeof mockDialogClose) => Promise<void>;
-        onClose?: () => void;
-      };
-      expect(dialog).toMatchObject({
-        onCancelText: '停止扫描',
-        onConfirmText: '继续扫描',
-        showExitButton: false,
-      });
-      expect(mockStopScanWithPartialResults).not.toHaveBeenCalled();
-      return { view, dialog, finish };
+      expect(mockDialogShow).not.toHaveBeenCalled();
+      expect(mockStopScanWithPartialResults).toHaveBeenCalledTimes(1);
+      return { view, finish };
     }
 
-    it('keeps a single progress bar when the first balance arrives and the current account changes', () => {
+    it('keeps one progress bar and shows the current wallet, account, network and live asset count', async () => {
       mockState.routeParams = {
         sourceWalletId: 'hd-keyless-1',
         targetWalletId: 'hd-2',
@@ -3637,6 +3815,7 @@ describe('KeylessMigration UI flows', () => {
       const detail = () =>
         body.getByTestId('keyless-migration-scan-detail-text');
       expect(detail()).toHaveTextContent('准备扫描…');
+      expect(body.getByText('已扫出 0 个资产')).toBeTruthy();
       expect(body.queryByText(/0\/0/)).toBeNull();
       expect(body.queryByTestId('spinner')).toBeNull();
       const bar = body.getByTestId('progress-0');
@@ -3647,51 +3826,127 @@ describe('KeylessMigration UI flows', () => {
         phase: EKeylessMigrationPhase.Scanning,
         scanTotalCount: 10,
         scanCurrentAccountName: account,
+        scanCurrentIndexedAccountId: 'hd-keyless-1--0',
+        scanCurrentAccountIdHash: 'hash-0',
+        scanCurrentNetworkId: 'evm--1',
         scanCurrentNetworkName: 'Ethereum',
+        scanCurrentNetworkLogoURI: 'https://example.invalid/eth.png',
       };
       view.rerender(<KeylessMigrationScanningPage />);
       expect(body.getByTestId('progress-0')).toBe(bar);
+      const avatar = await body.findByTestId(
+        'account-avatar-hd-keyless-1/hd-keyless-1--0',
+      );
+      expect(avatar).toHaveProp('idHash', 'hash-0');
+      expect(avatar).toHaveProp('compactWalletBadge', true);
+      expect(avatar).toHaveProp('size', 'small');
       expect(body.getByText(account)).toHaveProp('numberOfLines', 1);
-      expect(detail()).toHaveTextContent(/· Ethereum$/);
+      expect(body.getByText('Ethereum')).toHaveProp('numberOfLines', 1);
+      expect(body.getByTestId('network-avatar-Ethereum')).toHaveProp(
+        'size',
+        '$6',
+      );
+      expect(body.getByTestId('network-avatar-Ethereum')).toHaveProp(
+        'logoURI',
+        'https://example.invalid/eth.png',
+      );
+      expectScanProgress(view, 0, 10, 0);
       mockState.progress = {
         ...mockState.progress,
         scanCurrentAccountName: undefined,
+        scanCurrentNetworkId: 'evm--10',
         scanCurrentNetworkName: 'Optimism',
+        scanCurrentNetworkLogoURI: undefined,
         scanScannedCount: 1,
         items: assets,
       };
       view.rerender(<KeylessMigrationScanningPage />);
       expect(body.getByTestId('progress-10')).toBe(bar);
       expect(detail()).toHaveTextContent('Optimism', { exact: true });
-      expectScanProgress(view, 1, 10);
+      expect(body.queryByTestId(/^account-avatar-/)).toBeNull();
+      expect(body.getByTestId('network-avatar-Optimism')).toHaveProp(
+        'logoURI',
+        getListedNetworkMap()['evm--10'].logoURI,
+      );
+      expectScanProgress(view, 1, 10, 1);
+      mockState.progress = {
+        ...mockState.progress,
+        scanScannedCount: 2,
+        scanCurrentAccountName: 'Account #2',
+        scanCurrentIndexedAccountId: 'hd-keyless-1--1',
+        scanCurrentAccountIdHash: 'hash-1',
+        items: [...assets, { id: 'op' }, { id: 'usdc' }],
+      };
+      view.rerender(<KeylessMigrationScanningPage />);
+      expect(
+        body.getByTestId('account-avatar-hd-keyless-1/hd-keyless-1--1'),
+      ).toHaveProp('idHash', 'hash-1');
+      expectScanProgress(view, 2, 10, 3);
       expect(mockScanSourceWalletAssets).toHaveBeenCalledTimes(1);
     });
 
-    it('keeps the same scan running when Continue is chosen', () => {
-      const { dialog, view } = openStopDialog();
-      act(() => {
-        dialog.onConfirm?.();
-        dialog.onClose?.();
-      });
+    it('uses the same address-based avatar as the picker for local imported accounts', async () => {
+      mockState.routeParams = {
+        sourceWalletId: 'imported',
+        targetWalletId: 'hd-2',
+        networkIds: ['evm--1'],
+      };
+      deferScan();
+      mockState.progress = {
+        ...mockState.progress,
+        phase: EKeylessMigrationPhase.Scanning,
+        scanTotalCount: 1,
+        scanCurrentAccountName: 'Imported',
+        scanCurrentImportedAddress: '0xSource',
+        scanCurrentNetworkName: 'Ethereum',
+        scanCurrentNetworkId: 'evm--1',
+      };
+      const view = render(<KeylessMigrationScanningPage />);
+      const avatar = await view.findByTestId(
+        'account-avatar-imported/undefined',
+      );
+      expect(avatar).toHaveProp('address', '0xSource');
+      expect(avatar).toHaveProp('compactWalletBadge', true);
+      expect(view.queryByText('0xSource')).toBeNull();
+    });
+
+    it('stops immediately without a prompt and ignores another press while stopping', () => {
+      const { view } = stopScan();
+      const stop = getFooterAction(view, 'keyless-migration-stop-scan-btn');
+      expect(stop).toHaveProp('disabled', true);
+      fireEvent.press(stop);
       expect(view.getByTestId('progress-50')).toBeTruthy();
       expect(mockScanSourceWalletAssets).toHaveBeenCalledTimes(1);
-      expect(mockStopScanWithPartialResults).not.toHaveBeenCalled();
+      expect(mockStopScanWithPartialResults).toHaveBeenCalledTimes(1);
+      expect(mockDialogShow).not.toHaveBeenCalled();
       expect(mockCancelScan).not.toHaveBeenCalled();
     });
 
+    it('keeps the current assets and re-enables Stop if the stop request fails', async () => {
+      mockStopScanWithPartialResults.mockRejectedValueOnce(
+        new Error('Stop failed'),
+      );
+      const { view } = stopScan();
+      const stop = getFooterAction(view, 'keyless-migration-stop-scan-btn');
+      await waitFor(() => expect(stop).toHaveProp('disabled', false));
+      expect(Toast.error).toHaveBeenCalledWith({ title: 'Stop failed' });
+      expectScanProgress(view, 1, 2, 1);
+      fireEvent.press(stop);
+      expect(mockStopScanWithPartialResults).toHaveBeenCalledTimes(2);
+      expect(mockScanSourceWalletAssets).toHaveBeenCalledTimes(1);
+      expect(mockDialogShow).not.toHaveBeenCalled();
+    });
+
     it('waits for Next to preview the final partial results', async () => {
-      const { dialog, view, finish } = openStopDialog();
-      await act(async () => {
-        await dialog.onCancel(mockDialogClose);
-      });
+      const { view, finish } = stopScan();
       expect(mockStopScanWithPartialResults).toHaveBeenCalledTimes(1);
       expect(
         view.getByTestId('keyless-migration-scan-detail-text'),
       ).toHaveTextContent('正在整理扫描结果…');
-      expectScanProgress(view, 1, 2);
+      expectScanProgress(view, 1, 2, 1);
       mockState.progress.phase = EKeylessMigrationPhase.Ready;
       view.rerender(<KeylessMigrationScanningPage />);
-      expectScanProgress(view, 1, 2);
+      expectScanProgress(view, 1, 2, 1);
       const finalAssets = [...assets, { id: 'usdt' }];
       const networkIssues = [
         {
@@ -3753,9 +4008,8 @@ describe('KeylessMigration UI flows', () => {
     });
 
     it('waits for confirmation to close before a full rescan with partial assets', async () => {
-      const { dialog, view, finish } = openStopDialog();
+      const { view, finish } = stopScan();
       await act(async () => {
-        await dialog.onCancel(mockDialogClose);
         mockState.progress.phase = EKeylessMigrationPhase.Ready;
         finish({
           assets,
@@ -3771,17 +4025,17 @@ describe('KeylessMigration UI flows', () => {
       await act(async () => {
         fireEvent.press(rescan);
       });
-      expect(mockDialogShow).toHaveBeenCalledTimes(2);
+      expect(mockDialogShow).toHaveBeenCalledTimes(1);
       expect(mockScanSourceWalletAssets).toHaveBeenCalledTimes(1);
       expect(
         view.getByTestId('keyless-migration-scan-stopped-view'),
       ).toBeTruthy();
       expect(mockPop).not.toHaveBeenCalled();
-      const confirm = mockDialogShow.mock.calls[1][0] as IDialogShowProps;
+      const confirm = mockDialogShow.mock.calls[0][0] as IDialogShowProps;
       expect(confirm).toMatchObject({ title: '重新扫描全部网络？' });
       mockScanSourceWalletAssets.mockReturnValueOnce(new Promise(() => {}));
       await confirmRescanDialog(view, confirm);
-      expectScanProgress(view, 0, 2);
+      expectScanProgress(view, 0, 2, 0);
       expect(mockScanSourceWalletAssets.mock.calls[1][0]).not.toHaveProperty(
         'scanMode',
       );
@@ -3922,8 +4176,8 @@ describe('KeylessMigration UI flows', () => {
       {
         total: 10,
         failures: failedScans,
-        title: '本次找到 0 项可转移资产',
-        subtitle: '7/10 项余额查询成功，其他余额未知。',
+        title: '已扫描部分暂未发现可转移资产',
+        subtitle: undefined,
       },
       {
         total: 3,
@@ -3950,7 +4204,12 @@ describe('KeylessMigration UI flows', () => {
         const view = render(<KeylessMigrationScanningPage />);
         await view.findByTestId('keyless-migration-scan-completed-view');
         expect(view.getByText(title)).toBeTruthy();
+        expect(view.queryByText(/其他余额未知/)).toBeNull();
         if (subtitle) expect(view.getByText(subtitle)).toBeTruthy();
+        else if (failures.length)
+          expect(
+            view.getByTestId('keyless-migration-failed-scans-card'),
+          ).toBeTruthy();
         else
           expect(
             view.getByTestId('keyless-migration-scan-completed-view'),
@@ -3965,6 +4224,48 @@ describe('KeylessMigration UI flows', () => {
         expect(mockScanSourceWalletAssets).toHaveBeenCalledTimes(1);
         expect(mockDialogShow).not.toHaveBeenCalled();
         expect(mockEstimateMigrationPlanFees).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['zh-CN', '已扫描部分暂未发现可转移资产', '已发现 1 项资产'],
+      ['en-US', 'No transferable assets found yet', '1 asset found'],
+    ])(
+      'keeps partial scan guidance in network cards and the progress label (%s)',
+      async (locale, emptyTitle, foundTitle) => {
+        mockState.locale = locale;
+        mockState.routeParams = { ...scanParams, networkIds: fullNetworkIds };
+        mockScanSourceWalletAssets
+          .mockResolvedValueOnce({
+            assets: [],
+            scannedCount: 96,
+            scanTotalCount: 214,
+            remainingNetworkIds: ['evm--10'],
+          })
+          .mockResolvedValueOnce({
+            assets,
+            scannedCount: 214,
+            scanTotalCount: 214,
+            failedScans,
+          });
+        const view = render(<KeylessMigrationScanningPage />);
+        expect(await view.findByText(emptyTitle)).toBeTruthy();
+        expect(
+          view.queryByText(/其他余额未知|balance checks succeeded/),
+        ).toBeNull();
+        expect(
+          view.getByTestId('keyless-migration-stopped-progress'),
+        ).toHaveProp('aria-label', expect.stringContaining('96 / 214'));
+        fireEvent.press(
+          view.getByTestId('keyless-migration-scan-remaining-btn'),
+        );
+        expect(await view.findByText(foundTitle)).toBeTruthy();
+        expect(
+          view.getByTestId('keyless-migration-failed-scans-card'),
+        ).toBeTruthy();
+        expect(
+          view.queryByText(/其他余额未知|balance checks succeeded/),
+        ).toBeNull();
       },
     );
 
@@ -4014,7 +4315,7 @@ describe('KeylessMigration UI flows', () => {
       fireEvent.press(view.getByTestId('keyless-migration-scan-remaining-btn'));
       await view.findByTestId('keyless-migration-scan-completed-view');
       expect(view.getByText('已发现 1 项资产')).toBeTruthy();
-      expect(view.getByText('1/4 项余额查询成功，其他余额未知。')).toBeTruthy();
+      expect(view.queryByText(/其他余额未知/)).toBeNull();
       expect(mockScanSourceWalletAssets).toHaveBeenLastCalledWith(
         expect.objectContaining({
           networkIds: ['evm--10'],
@@ -4024,6 +4325,129 @@ describe('KeylessMigration UI flows', () => {
       expect(
         getFooterAction(view, 'keyless-migration-scan-next-btn'),
       ).toHaveTextContent('跳过并继续');
+    });
+
+    it.each(['zh-CN', 'en-US'])(
+      'shows filtered high-risk token details before previewing only transferable assets (%s)',
+      async (locale) => {
+        mockState.locale = locale;
+        const zh = locale === 'zh-CN';
+        mockState.routeParams = { ...scanParams, networkIds: fullNetworkIds };
+        const first = {
+          id: 'evm--1::acc::0xdrop',
+          networkId: 'evm--1',
+          networkName: 'Ethereum',
+          networkLogoURI: 'https://example.invalid/eth.png',
+          sourceAccountId: 'acc',
+          sourceAccountName: 'Trading',
+          sourceAddress: '0x1234567890abcdef',
+          tokenAddress: '0xdrop',
+          symbol: 'DROP',
+          name: 'Drop',
+          logoURI: 'https://example.invalid/drop.png',
+          balanceParsed: '12.34',
+          fiatValue: '5',
+        };
+        mockScanSourceWalletAssets.mockResolvedValueOnce({
+          assets,
+          scannedCount: 2,
+          scanTotalCount: 2,
+          filteredRiskyTokens: [
+            first,
+            {
+              ...first,
+              id: 'evm--10::other::0xdrop',
+              sourceAccountName: 'Savings',
+              sourceAccountId: 'other',
+              networkId: 'evm--10',
+              networkName: 'Optimism',
+              networkLogoURI: 'https://example.invalid/op.png',
+              balanceParsed: '9999999999999999.0123456789',
+              logoURI: '',
+              fiatValue: undefined,
+            },
+          ],
+        });
+        const view = render(<KeylessMigrationScanningPage />);
+        const button = await view.findByTestId('keyless-scan-filtered-details');
+        expect(
+          view.getByText(
+            zh ? '已过滤 2 项高风险代币' : '2 high-risk tokens filtered out',
+          ),
+        ).toBeTruthy();
+        expect(mockPrepareScannedAssetPreview).not.toHaveBeenCalled();
+        fireEvent.press(button);
+        const dialog = mockDialogShow.mock.calls.at(
+          -1,
+        )?.[0] as IDialogShowProps;
+        expect(dialog).toMatchObject({
+          title: zh
+            ? '已过滤的高风险代币 (2)'
+            : 'Filtered high-risk tokens (2)',
+          description: expect.stringContaining(
+            zh
+              ? '请返回钱包主界面手动转出'
+              : 'transfer them manually from the main wallet',
+          ),
+          showCancelButton: false,
+          onConfirmText: ETranslations.global_close,
+        });
+        mockPrepareScannedAssetPreview.mockResolvedValueOnce({
+          planId: 'safe',
+        });
+        await act(async () => {
+          fireEvent.press(
+            getFooterAction(view, 'keyless-migration-scan-next-btn'),
+          );
+        });
+        expect(mockPush).toHaveBeenCalledWith(
+          'KeylessMigrationPreview',
+          expect.objectContaining({ planId: 'safe' }),
+        );
+        expect(mockPrepareScannedAssetPreview).toHaveBeenCalledWith(
+          expect.objectContaining({ sourceAssets: assets }),
+        );
+        const details = render(dialog.renderContent as ReactElement);
+        expect(details.getByTestId('keyless-scan-filtered-list')).toHaveProp(
+          'maxHeight',
+          280,
+        );
+        const [eth, op] = details.getAllByTestId('token-icon-DROP');
+        expect(eth).toHaveProp('tokenImageUri', first.logoURI);
+        expect(eth).toHaveProp('networkImageUri', first.networkLogoURI);
+        expect(op.props.tokenImageUri).toBeUndefined();
+        expect(op).toHaveProp(
+          'networkImageUri',
+          'https://example.invalid/op.png',
+        );
+        expect(details.getAllByText('DROP')).toHaveLength(2);
+        expect(details.getAllByText('0x1234...cdef')).toHaveLength(2);
+        for (const text of [
+          'Trading',
+          'Savings',
+          'Ethereum',
+          'Optimism',
+          '12.34',
+          '9999999999999999.0123456789',
+          '≈ $5.00',
+        ]) {
+          expect(details.getByText(text)).toBeTruthy();
+        }
+        expect(details.getAllByText(/^≈/)).toHaveLength(1);
+      },
+    );
+
+    it('keeps a count-only filtered token notice without a dead details button', async () => {
+      mockState.routeParams = { ...scanParams, networkIds: fullNetworkIds };
+      mockScanSourceWalletAssets.mockResolvedValueOnce({
+        assets,
+        filteredRiskyCount: 1,
+        filteredRiskyTokens: [],
+      });
+      const view = render(<KeylessMigrationScanningPage />);
+      expect(await view.findByText('已过滤 1 项高风险代币')).toBeTruthy();
+      expect(view.queryByTestId('keyless-scan-filtered-details')).toBeNull();
+      expect(mockPrepareScannedAssetPreview).not.toHaveBeenCalled();
     });
 
     it('shows filtered tokens and read-only holdings on the empty result', async () => {
@@ -4045,6 +4469,7 @@ describe('KeylessMigration UI flows', () => {
       await view.findByTestId('keyless-migration-scan-completed-view');
       expectEmptyActions(view);
       expect(view.getByText('已过滤 2 项高风险代币')).toBeTruthy();
+      expect(view.queryByTestId('keyless-scan-filtered-details')).toBeNull();
       fireEvent.press(view.getByTestId('keyless-migration-scan-holdings-btn'));
       expect(mockDialogShow).toHaveBeenCalledTimes(1);
       const details = mockDialogShow.mock.calls[0][0] as IDialogShowProps;
@@ -4128,7 +4553,10 @@ describe('KeylessMigration UI flows', () => {
         await act(async () => fireEvent.press(next));
         expect(mockScanSourceWalletAssets).toHaveBeenCalledTimes(1);
         expect(mockPrepareScannedAssetPreview).toHaveBeenCalledWith(
-          expect.objectContaining({ sourceAssets: found, networkIssues }),
+          expect.objectContaining({
+            sourceAssets: found,
+            networkIssues: [{ ...networkIssues[0], failedScans }],
+          }),
         );
         expect(mockPush).toHaveBeenCalledWith(
           'KeylessMigrationPreview',
@@ -4271,6 +4699,113 @@ describe('KeylessMigration UI flows', () => {
       );
     });
 
+    it('matches server-provided scan logos by network ID, including non-preset networks', async () => {
+      const ethereum = failedScans[0];
+      const robinhood = {
+        ...failedScans[1],
+        networkId: 'evm--4663',
+        networkName: 'Robinhood Chain',
+      };
+      mockState.routeParams = {
+        sourceWalletId: 'hd-keyless-1',
+        targetWalletId: 'hd-2',
+        networkIds: [ethereum.networkId, robinhood.networkId],
+      };
+      const networkIssues = [robinhood, ethereum].map(
+        ({ networkId, networkName }) => ({
+          networkId,
+          networkName,
+          networkLogoURI: `https://example.invalid/${networkId}.png`,
+          failed: true,
+          remaining: false,
+        }),
+      );
+      mockScanSourceWalletAssets.mockResolvedValueOnce({
+        assets,
+        failedScans: [ethereum, robinhood],
+        networkIssues,
+      });
+      const view = render(<KeylessMigrationScanningPage />);
+      fireEvent.press(await view.findByTestId('keyless-scan-failure-details'));
+      const dialog = mockDialogShow.mock.calls.at(-1)?.[0] as IDialogShowProps;
+      const details = render(dialog.renderContent as ReactElement);
+      for (const { networkName, networkLogoURI } of networkIssues) {
+        expect(details.getByTestId(`network-avatar-${networkName}`)).toHaveProp(
+          'logoURI',
+          networkLogoURI,
+        );
+      }
+    });
+
+    it.each([
+      ['zh-CN', '请求超时', '余额查询失败', '没有可用的错误详情'],
+      [
+        'en-US',
+        'Request timed out',
+        'Balance check failed',
+        'No error details available',
+      ],
+    ])(
+      'shows each failed account and its original error inline (%s)',
+      async (locale, timeout, failed, fallback) => {
+        mockState.locale = locale;
+        mockState.routeParams = {
+          sourceWalletId: 'hd-keyless-1',
+          targetWalletId: 'hd-2',
+          networkIds: fullNetworkIds,
+        };
+        const errors = [
+          { ...failedScans[0], errorMessage: 'RPC timeout (408)' },
+          { ...failedScans[1], errorMessage: 'Node timed out after 8000 ms' },
+          {
+            ...failedScans[2],
+            networkId: 'evm--10',
+            networkName: 'Optimism',
+            errorMessage: '   ',
+          },
+        ];
+        mockScanSourceWalletAssets.mockResolvedValueOnce({
+          assets,
+          failedScans: errors,
+        });
+        const view = render(<KeylessMigrationScanningPage />);
+        fireEvent.press(
+          await view.findByTestId('keyless-scan-failure-details'),
+        );
+        const dialog = mockDialogShow.mock.calls.at(
+          -1,
+        )?.[0] as IDialogShowProps;
+        expect(dialog.title).toMatch(/^2 /);
+        const details = render(dialog.renderContent as ReactElement);
+        for (const { networkName, networkId } of [errors[0], errors[2]]) {
+          const logo = details.getByTestId(`network-avatar-${networkName}`);
+          expect(logo).toHaveProp('size', '$6');
+          expect(logo).toHaveProp(
+            'logoURI',
+            getListedNetworkMap()[networkId].logoURI,
+          );
+        }
+        expect(details.queryByText(errors[0].errorMessage)).toBeNull();
+        const toggle = details.getByText(timeout);
+        fireEvent.press(toggle);
+        for (const { accountName, errorMessage } of errors.slice(0, 2)) {
+          expect(
+            details.getByTestId('keyless-review-network-evm--1'),
+          ).toHaveTextContent(`${accountName}${errorMessage}`, {
+            exact: false,
+          });
+        }
+        expect(details.queryByText(errors[2].accountName)).toBeNull();
+        fireEvent.press(toggle);
+        expect(details.queryByText(errors[0].errorMessage)).toBeNull();
+        fireEvent.press(details.getByText(failed));
+        expect(details.getByText(errors[2].accountName)).toBeTruthy();
+        expect(details.getByText(fallback)).toBeTruthy();
+        expect(mockDialogShow).toHaveBeenCalledTimes(1);
+        expect(mockScanSourceWalletAssets).toHaveBeenCalledTimes(1);
+      },
+    );
+
     it.each(['cancel', 'dismiss'])(
       'does not retry on %s of the failure details dialog',
       async (action) => {
@@ -4303,7 +4838,7 @@ describe('KeylessMigration UI flows', () => {
     );
 
     it('waits for the details dialog to close before retrying, then scans the remaining networks in place', async () => {
-      const { dialog, view, finish } = openStopDialog();
+      const { view, finish } = stopScan();
       const partial = {
         assets,
         isPartial: true,
@@ -4312,7 +4847,6 @@ describe('KeylessMigration UI flows', () => {
         remainingNetworkIds: ['evm--10', 'evm--10'],
       };
       await act(async () => {
-        await dialog.onCancel(mockDialogClose);
         mockState.progress = {
           ...mockState.progress,
           phase: EKeylessMigrationPhase.Ready,
@@ -4328,7 +4862,7 @@ describe('KeylessMigration UI flows', () => {
         view.getByTestId('keyless-migration-retry-failed-scans-btn'),
       ).toBeTruthy();
       fireEvent.press(view.getByTestId('keyless-scan-failure-details'));
-      const details = mockDialogShow.mock.calls[1][0] as IDialogShowProps & {
+      const details = mockDialogShow.mock.calls[0][0] as IDialogShowProps & {
         renderContent: ReactElement;
       };
       expect(details).toMatchObject({
@@ -4338,7 +4872,7 @@ describe('KeylessMigration UI flows', () => {
       const finishRetry = deferScan();
       await confirmRescanDialog(view, details);
       // Three failed account checks belong to one network. Only two of five processed checks succeeded.
-      expectScanProgress(view, 2, 6);
+      expectScanProgress(view, 2, 6, 1);
       expect(view.queryByTestId('keyless-migration-scan-next-btn')).toBeNull();
       expect(mockScanSourceWalletAssets).toHaveBeenNthCalledWith(
         2,
@@ -4351,7 +4885,7 @@ describe('KeylessMigration UI flows', () => {
       mockState.progress.phase = EKeylessMigrationPhase.Scanning;
       mockState.progress.scanScannedCount = 3;
       view.rerender(<KeylessMigrationScanningPage />);
-      expectScanProgress(view, 3, 6);
+      expectScanProgress(view, 3, 6, 1);
       await act(async () => {
         mockState.progress.phase = EKeylessMigrationPhase.Ready;
         mockState.progress.scanScannedCount = 5;
@@ -4375,7 +4909,7 @@ describe('KeylessMigration UI flows', () => {
       const mergedAssets = [...assets, { id: 'op' }];
       const finishRemaining = deferScan();
       fireEvent.press(view.getByTestId('keyless-migration-scan-remaining-btn'));
-      expectScanProgress(view, 5, 6);
+      expectScanProgress(view, 5, 6, 1);
       expect(mockScanSourceWalletAssets).toHaveBeenNthCalledWith(
         3,
         expect.objectContaining({
@@ -4469,14 +5003,14 @@ describe('KeylessMigration UI flows', () => {
       });
       deferScan();
       fireEvent.press(view.getByTestId('keyless-migration-scan-remaining-btn'));
-      expectScanProgress(view, 3, 6);
+      expectScanProgress(view, 3, 6, 1);
       mockState.progress = {
         ...mockState.progress,
         phase: EKeylessMigrationPhase.Scanning,
         scanScannedCount: 4,
       };
       view.rerender(<KeylessMigrationScanningPage />);
-      expectScanProgress(view, 4, 6);
+      expectScanProgress(view, 4, 6, 1);
       // Ready can arrive before the scan promise resolves. Do not flash 3/6.
       mockState.progress = {
         ...mockState.progress,
@@ -4484,7 +5018,7 @@ describe('KeylessMigration UI flows', () => {
         scanScannedCount: 5,
       };
       view.rerender(<KeylessMigrationScanningPage />);
-      expectScanProgress(view, 5, 6);
+      expectScanProgress(view, 5, 6, 1);
       expect(mockScanSourceWalletAssets).toHaveBeenLastCalledWith(
         expect.objectContaining({
           networkIds: ['evm--10'],
@@ -4494,16 +5028,16 @@ describe('KeylessMigration UI flows', () => {
       );
     });
 
-    it('dismisses the stop prompt and opens the picker if the scan finishes first', async () => {
-      const { view, finish } = openStopDialog();
+    it('opens the picker if all checks finished before the stop request arrived', async () => {
+      const { view, finish } = stopScan();
       mockPrepareScannedAssetPreview.mockResolvedValueOnce({
         planId: 'complete',
       });
       await act(async () => {
         finish({ assets, isPartial: false });
       });
-      expect(mockDialogClose).toHaveBeenCalledTimes(1);
-      expect(mockStopScanWithPartialResults).not.toHaveBeenCalled();
+      expect(mockDialogShow).not.toHaveBeenCalled();
+      expect(mockStopScanWithPartialResults).toHaveBeenCalledTimes(1);
       expect(
         view.queryByTestId('keyless-migration-scan-completed-view'),
       ).toBeNull();
@@ -4543,7 +5077,7 @@ describe('KeylessMigration UI flows', () => {
     expect(mockScanSourceWalletAssets.mock.calls[0][0]).not.toHaveProperty(
       'scanMode',
     );
-    expectScanProgress(view, 3, 10);
+    expectScanProgress(view, 3, 10, 0);
     expect(
       view.queryByTestId('keyless-migration-selection-summary'),
     ).toBeNull();
@@ -6129,6 +6663,41 @@ describe('KeylessMigration UI flows', () => {
       expect(mockEstimateMigrationPlanFees).toHaveBeenCalledTimes(1);
     });
 
+    it('keeps chain badges on tokens and native coins in flat and grouped rows', async () => {
+      const plan = createFeePlan('estimated');
+      const logo = 'https://example.invalid/ethereum.png';
+      for (const item of plan.items) item.networkLogoURI = logo;
+      const view = await renderQuoted(plan);
+      for (const grouped of [false, true]) {
+        if (grouped) fireEvent.press(view.getByTestId('preview-view-mode'));
+        expect(!!view.queryByTestId('preview-address-row')).toBe(grouped);
+        for (const { symbol } of plan.items) {
+          expect(view.getByTestId(`token-icon-${symbol}`)).toHaveProp(
+            'networkImageUri',
+            logo,
+          );
+        }
+      }
+    });
+
+    it.each(['usdc', 'eth'])(
+      'keeps the chain badge in %s asset details',
+      async (id) => {
+        const plan = createFeePlan('estimated');
+        const logo = 'https://example.invalid/ethereum.png';
+        for (const item of plan.items) item.networkLogoURI = logo;
+        const view = await renderQuoted(plan);
+        inspectRow(view, id);
+        const detail = render(
+          mockDialogShow.mock.calls.at(-1)?.[0].renderContent,
+        );
+        expect(detail.getByTestId(/^token-icon-/)).toHaveProp(
+          'networkImageUri',
+          logo,
+        );
+      },
+    );
+
     it('keeps the fee touch target independent from selection and reveals full amounts in details', async () => {
       const plan = createFeePlan('estimated');
       const [token] = plan.items;
@@ -6561,7 +7130,7 @@ describe('KeylessMigration UI flows', () => {
       );
     });
 
-    it('uses normal submitted copy for simulation and never restarts a leaving progress screen', () => {
+    it('never presents a signed hash as a broadcast or restarts a leaving progress screen', () => {
       mockState.scanParams = {};
       mockState.navIndex = 3;
       const plan = createFeePlan('estimated');
@@ -6584,21 +7153,33 @@ describe('KeylessMigration UI flows', () => {
       };
       const result = render(<KeylessMigrationProgressPage />);
       expect(result.getByTestId('migration-submitted')).toHaveTextContent(
-        '已提交 (1)',
+        '模拟转账 (1)',
         { exact: false },
       );
-      expect(result.queryByText(/已签名|模拟转完成|未广播/)).toBeNull();
+      expect(result.queryByText(/已签名|已提交/)).toBeNull();
       expect(
         result.queryByTestId('keyless-migration-switch-wallet-btn'),
       ).toBeNull();
       fireEvent.press(result.getByTestId('migration-submitted'));
       expect(result.getByText('USDT')).toBeTruthy();
+      const state = result.getByTestId(`migration-state-${plan.items[0].id}`);
+      expect(state).toHaveTextContent('TxID 模拟转账（未广播）');
       expect(result.queryByText('hash-derived-before-broadcast')).toBeNull();
+      fireEvent.press(state, { stopPropagation: jest.fn() });
+      const dialog = mockDialogShow.mock.calls.at(-1)?.[0] as IDialogShowProps;
+      expect(dialog.title).not.toBe('已提交');
+      expect(dialog.description).toBeUndefined();
       fireEvent.press(result.getByTestId('migration-back-to-assets'));
       expect(mockPop).toHaveBeenCalledTimes(1);
       mockState.focused = false;
       result.rerender(<KeylessMigrationProgressPage />);
       expect(mockExecuteMigration).not.toHaveBeenCalled();
+      const detail = render(dialog.renderContent as ReactElement);
+      expect(detail.getByText('TxID')).toBeTruthy();
+      expect(detail.getByText('模拟转账（未广播）')).toBeTruthy();
+      expect(detail.queryByText('hash-derived-before-broadcast')).toBeNull();
+      expect(detail.queryByTestId('migration-copy-txid')).toBeNull();
+      expect(mockCopyText).not.toHaveBeenCalled();
     });
 
     it('reviews external holdings after pressing transfer and never carries consent across plans', async () => {
@@ -7443,9 +8024,9 @@ describe('KeylessMigration UI flows', () => {
     fireEvent(fees.getByTestId('migration-check-eth'), 'change', true);
     const required: IMigrationNativeReview['required'] = [
       'omitted',
-      'failed',
       'external',
       'networkFee',
+      'failed',
     ];
     mockPrepareNativeReview.mockResolvedValueOnce({
       id: 'review',
@@ -7476,6 +8057,9 @@ describe('KeylessMigration UI flows', () => {
       '≈ --（1 项无法估值）',
       { exact: false },
     );
+    expect(
+      review.getByTestId('migration-native-failed-details'),
+    ).toHaveTextContent(/USDC.*之后需先向原地址补充主币支付网络费才能转出/);
     const [, omittedDetails, failedDetails] = review.getAllByTestId(
       'migration-view-group',
     );
@@ -7634,17 +8218,26 @@ describe('KeylessMigration UI flows', () => {
         status: EKeylessMigrationItemStatus.Skipped,
         nativeSkipReason: 'priorTokenPending' as const,
       };
+      const unverified = (
+        ['priorTokenUnresolved', 'priorTokenUnavailable'] as const
+      ).map((reason) => ({
+        ...held,
+        id: reason,
+        sourceAddress: reason,
+        nativeSkipReason: reason,
+      }));
+      const retainedNative = [held, ...unverified];
       const progress = {
         ...mockState.progress,
         phase: EKeylessMigrationPhase.Completed,
-        retainedNative: [held],
-        items: [held],
+        retainedNative,
+        items: retainedNative,
       } satisfies IKeylessMigrationProgress;
       mockState.progress = progress;
       mockPrepareNativeReview.mockResolvedValueOnce({
         id: 'still-pending',
         send: [],
-        blocked: [held],
+        blocked: retainedNative,
         failed: [],
         omitted: [],
         required: [],
@@ -7655,23 +8248,33 @@ describe('KeylessMigration UI flows', () => {
       ).toBeTruthy();
       expect(view.queryByTestId('keyless-migration-retry-btn')).toBeNull();
       const button = view.getByTestId('migration-native-review');
+      expect(button).toHaveTextContent('重新检查并转出主币');
       await act(async () => {
         fireEvent.press(button);
       });
       expect(mockPrepareNativeReview).toHaveBeenCalledWith(
         expect.objectContaining({
           risksOnly: true,
-          selectedItemIds: [native.id],
+          selectedItemIds: retainedNative.map((row) => row.id),
         }),
       );
-      expect(mockDialogShow).not.toHaveBeenCalled();
+      const blocked = mockDialogShow.mock.calls.at(-1)?.[0];
+      expect(blocked).toMatchObject({
+        title: '暂时无法转出主币',
+        description: expect.stringContaining('代币仍在链上确认中'),
+        onCancelText: '稍后重试',
+        onConfirmText: '查看详情',
+      });
+      expect(blocked.renderContent).toBeUndefined();
+      act(blocked.onConfirm as () => void);
+      const detailContent = mockDialogShow.mock.calls.at(-1)?.[0].renderContent;
       expect(mockExecuteMigration).not.toHaveBeenCalled();
       expect(mockRetryFailedItems).not.toHaveBeenCalled();
       expect(view.getByTestId('migration-held-review-assets')).toBeTruthy();
       mockPrepareNativeReview.mockResolvedValueOnce({
         id: 'confirmed',
         send: [native],
-        blocked: [],
+        blocked: unverified,
         failed: [],
         omitted: [],
         required: ['external', 'networkFee'],
@@ -7682,11 +8285,15 @@ describe('KeylessMigration UI flows', () => {
       const review = render(
         mockDialogShow.mock.calls.at(-1)?.[0].renderContent,
       );
+      expect(review.getByText(/2 项 · 代币交易结果待核实/)).toBeTruthy();
       expect(review.getByTestId('migration-native-confirm')).toHaveProp(
         'disabled',
         true,
       );
       expect(mockExecuteMigration).not.toHaveBeenCalled();
+      const details = render(detailContent);
+      expect(details.getByText('代币确认中')).toBeTruthy();
+      expect(details.queryByTestId('migration-native-confirm')).toBeNull();
     });
 
     it('interrupts a reserved coin recheck before showing the exit prompt and ignores a late review', async () => {
@@ -7702,12 +8309,31 @@ describe('KeylessMigration UI flows', () => {
       mockPrepareNativeReview.mockReturnValueOnce(pending.promise);
       const view = render(<KeylessMigrationProgressPage />);
       fireEvent.press(view.getByTestId('migration-native-review'));
+      const { reviewRequestId } = mockPrepareNativeReview.mock.calls[0][0] as {
+        reviewRequestId: string;
+      };
+      expect(reviewRequestId).toEqual(expect.any(String));
+      const reportPending = () => {
+        appEventBus.emit(EAppEventBusNames.KeylessMigrationTokenConfirmations, {
+          reviewRequestId,
+          remaining: 2,
+        });
+      };
+      act(reportPending);
+      expect(view.getByTestId('migration-native-review')).toHaveTextContent(
+        '正在等待 2 项代币确认上链…',
+      );
       fireEvent.press(view.getByTestId('keyless-migration-header-close-btn'));
       expect(mockPauseMigration).toHaveBeenCalledWith({
         planId: mockState.progress.planId,
+        reviewRequestId,
       });
       expect(mockPauseMigration.mock.invocationCallOrder[0]).toBeLessThan(
         mockDialogShow.mock.invocationCallOrder[0],
+      );
+      act(reportPending);
+      expect(view.getByTestId('migration-native-review')).toHaveTextContent(
+        '重新检查并转出主币',
       );
       await act(async () =>
         pending.resolve({
@@ -7767,7 +8393,7 @@ describe('KeylessMigration UI flows', () => {
       const view = render(<KeylessMigrationProgressPage />);
       const footer = within(view.getByTestId('page-footer'));
       expect(footer.getByTestId('migration-native-review')).toHaveTextContent(
-        '继续转出主币',
+        '重新检查并转出主币',
       );
       expect(view.queryByTestId('migration-back-to-assets')).toBeNull();
       expect(view.queryByTestId('keyless-migration-retry-btn')).toBeNull();
@@ -7873,6 +8499,7 @@ describe('KeylessMigration UI flows', () => {
         expect(mockPrepareNativeReview).toHaveBeenCalledTimes(1);
         expect(mockPrepareNativeReview).toHaveBeenCalledWith({
           planId: 'results',
+          reviewRequestId: expect.any(String),
           signOnly: true,
           selectedItemIds: retainedNative.map((row) => row.id),
           risksOnly: true,
@@ -8095,6 +8722,112 @@ describe('KeylessMigration UI flows', () => {
       update(EKeylessMigrationPhase.Completed);
       expect(view.getByTestId('migration-count')).toHaveTextContent('0/1');
     });
+    it('keeps account errors visible from the failed network review after a transfer', () => {
+      const progress = createResults();
+      const network = { networkId: 'evm--10', networkName: 'Optimism' };
+      const failedScans = ['first RPC error', 'second RPC error'].map(
+        (errorMessage, i) => ({
+          ...network,
+          accountId: `id-${i}`,
+          accountName: `Wallet #${i}`,
+          errorMessage,
+        }),
+      );
+      progress.review = {
+        assets: [],
+        networks: [{ ...network, failed: true, remaining: true, failedScans }],
+      };
+      const view = render(progressContent(progress));
+      const failedReview = openReview(view, 'failedNetworks');
+      const remainingReview = openReview(view, 'remainingNetworks');
+      const details = render(failedReview);
+      expect(details.queryByText('first RPC error')).toBeNull();
+      fireEvent.press(details.getByText('余额查询失败'));
+      for (const { accountName, errorMessage } of failedScans) {
+        expect(details.getByText(accountName)).toBeTruthy();
+        expect(details.getByText(errorMessage)).toBeTruthy();
+      }
+      const remaining = render(remainingReview);
+      expect(remaining.queryByText('余额查询失败')).toBeNull();
+      expect(remaining.getByText(/另有账户尚未扫描/)).toBeTruthy();
+    });
+
+    it.each([
+      {
+        signOnly: true,
+        txid: undefined,
+        expected: 'Simulated transfer (not broadcast)',
+      },
+      {
+        signOnly: false,
+        txid: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
+        expected: '0x1234...cdef',
+      },
+      { signOnly: false, txid: undefined, expected: '--' },
+    ])(
+      'shows TxID in the row and detail, copying only broadcast IDs ($expected)',
+      ({ signOnly, txid, expected }) => {
+        mockState.locale = 'en-US';
+        const progress = createResults(signOnly);
+        progress.items[0].txid = txid;
+        const view = render(progressContent(progress));
+        const history = view.getByTestId('migration-submitted');
+        expect(history).toHaveTextContent(
+          signOnly ? 'Simulated (1)' : 'Submitted (1)',
+          { exact: false },
+        );
+        fireEvent.press(history);
+        const state = view.getByTestId('migration-state-ok');
+        expect(state).toHaveTextContent(`TxID ${expected}`);
+        fireEvent(
+          view.getByTestId('keyless-migration-progress-list'),
+          'layout',
+          { nativeEvent: { layout: { width: 320 } } },
+        );
+        const narrow = view.getByTestId('migration-state-ok');
+        expect(narrow).toHaveTextContent(
+          `TxID ${txid ? '0x12...def' : expected}`,
+        );
+        fireEvent.press(narrow, { stopPropagation: jest.fn() });
+        const dialog = mockDialogShow.mock.calls.at(
+          -1,
+        )?.[0] as IDialogShowProps;
+        const detail = render(dialog.renderContent as ReactElement);
+        expect(detail.getByText('TxID')).toBeTruthy();
+        expect(detail.getByText(txid ?? expected)).toBeTruthy();
+        if (txid) {
+          fireEvent.press(detail.getByTestId('migration-copy-txid'));
+          expect(mockCopyText).toHaveBeenCalledTimes(1);
+          expect(mockCopyText).toHaveBeenCalledWith(txid);
+        } else {
+          expect(detail.queryByTestId('migration-copy-txid')).toBeNull();
+          expect(mockCopyText).not.toHaveBeenCalled();
+        }
+      },
+    );
+
+    it('identifies each receipt by its own status in a mixed history', () => {
+      const progress = createResults(false);
+      progress.items[0].txid = 'broadcast-id';
+      progress.items.push({
+        ...progress.items[0],
+        id: 'simulated',
+        status: EKeylessMigrationItemStatus.Signed,
+        txid: 'never-broadcast',
+      });
+      const view = render(progressContent(progress));
+      const history = view.getByTestId('migration-submitted');
+      expect(history).toHaveTextContent(/转出结果 \(2\)/);
+      fireEvent.press(history);
+      expect(view.getByTestId('migration-state-ok')).toHaveTextContent(
+        'TxID broadc...t-id',
+      );
+      expect(view.getByTestId('migration-state-simulated')).toHaveTextContent(
+        'TxID 模拟转账（未广播）',
+      );
+      expect(view.queryByText(/never-broadcast/)).toBeNull();
+    });
+
     it('shows an unpriced submitted group and its row as an unavailable estimate, never a zero balance', () => {
       const progress = createResults(true);
       progress.items = progress.items.map((item) =>
@@ -8115,13 +8848,16 @@ describe('KeylessMigration UI flows', () => {
         expect(view.getAllByTestId('preview-token-row')).toHaveLength(1);
         expect(view.getByTestId('migration-count')).toHaveTextContent('0/1');
         const submitted = view.getByTestId('migration-submitted');
-        expect(submitted).toHaveTextContent(/已提交 \(1\)/);
+        expect(submitted).toHaveTextContent(
+          signOnly ? '模拟转账 (1)' : '已提交 (1)',
+          { exact: false },
+        );
         fireEvent.press(submitted);
         expect(view.getByTestId('migration-state-ok')).toHaveTextContent(
-          '已提交',
+          signOnly ? 'TxID 模拟转账（未广播）' : 'TxID --',
         );
         expect(view.queryByTestId('migration-check-ok')).toBeNull();
-        expect(view.queryByText(/已签名|模拟转/)).toBeNull();
+        expect(view.queryByText(/已签名/)).toBeNull();
         fireEvent(view.getByTestId('migration-filter'), 'change', 'unselected');
         fireEvent(
           view.getByTestId('preview-selection-checkbox'),
@@ -8202,7 +8938,7 @@ describe('KeylessMigration UI flows', () => {
       );
       expect(header()).toHaveProp('aria-expanded', false);
       expect(view.getByTestId('migration-submitted')).toHaveTextContent(
-        /已提交 \(1\)/,
+        /模拟转账 \(1\)/,
       );
       expect(
         view.getByTestId('keyless-migration-progress-counts'),
@@ -9172,8 +9908,14 @@ describe('KeylessMigration UI flows', () => {
       );
     });
 
-    it('requires a fresh acknowledgement if a different token would be left behind after a native quote refresh', async () => {
-      const [token, coin] = createPreviewPlan().chains[0].items;
+    function startNativeRefresh(approvedGrossBalance?: string) {
+      const [token, , native] = buildEstimatedPlan().items;
+      const coin = {
+        ...native,
+        isNetAmount: true,
+        balanceParsed: '0.4999',
+        approvedGrossBalance,
+      };
       const original: IMigrationNativeReview = {
         id: 'original',
         required: ['omitted', 'external', 'networkFee'],
@@ -9182,12 +9924,6 @@ describe('KeylessMigration UI flows', () => {
         failed: [],
         blocked: [],
         feeEstimatedAt: Date.now() - 95_000,
-      };
-      const updated = {
-        ...original,
-        id: 'updated',
-        omitted: [{ ...token, id: 'other', symbol: 'USDC' }],
-        feeEstimatedAt: Date.now(),
       };
       const approve = jest.fn();
       const refresh = Promise.withResolvers<IMigrationNativeReview>();
@@ -9204,16 +9940,35 @@ describe('KeylessMigration UI flows', () => {
       for (const key of original.required) {
         fireEvent.press(dialog.getByTestId(`migration-native-${key}`));
       }
-      const preventClose = jest.fn();
+      const pendingPress = confirm().props.onPress as (dialog: {
+        preventClose: () => void;
+      }) => void;
       fireEvent.press(dialog.getByTestId('migration-native-refresh-btn'));
       const refreshDialog = mockDialogShow.mock.calls.at(-1)?.[0] as {
         onConfirm: () => void;
       };
-      act(refreshDialog.onConfirm);
-      fireEvent.press(confirm(), { preventClose });
+      const preventClose = jest.fn();
+      act(() => {
+        refreshDialog.onConfirm();
+        // A queued press can arrive before React renders the disabled button.
+        pendingPress({ preventClose });
+      });
+      expect(preventClose).toHaveBeenCalledTimes(1);
+      expect(confirm()).toHaveProp('disabled', true);
+      return { approve, confirm, dialog, original, refresh };
+    }
+
+    it('requires a fresh acknowledgement if a different token would be left behind after a native quote refresh', async () => {
+      const { approve, confirm, dialog, original, refresh } =
+        startNativeRefresh();
+      const updated = {
+        ...original,
+        id: 'updated',
+        omitted: [{ ...original.omitted[0], id: 'other', symbol: 'USDC' }],
+        feeEstimatedAt: Date.now(),
+      };
       await act(async () => refresh.resolve(updated));
       expect(approve).not.toHaveBeenCalled();
-      expect(preventClose).toHaveBeenCalled();
       expect(confirm()).toHaveProp('disabled', true);
       fireEvent.press(dialog.getByTestId('migration-native-omitted'));
       expect(confirm()).toHaveProp('disabled', false);
@@ -9226,7 +9981,74 @@ describe('KeylessMigration UI flows', () => {
       );
     });
 
-    it.each(['close', 'unmount'])(
+    const lowerFee = {
+      balanceParsed: '0.49995',
+      estimatedFeeNative: '0.00005',
+    };
+    it.each([
+      ['0.5', { ...lowerFee, approvedGrossBalance: '0.5' }, false],
+      [undefined, lowerFee, false],
+      [undefined, { isNetAmount: false, balanceParsed: '0.5' }, false],
+      ['0.5', { approvedGrossBalance: '0.55', balanceParsed: '0.5499' }, true],
+      ['0.5', { approvedGrossBalance: '0.500000000000000001' }, true],
+      [undefined, { balanceParsed: '0.5499' }, true],
+      ['Infinity', { approvedGrossBalance: '0.5' }, true],
+      ['0.5', { approvedGrossBalance: 'NaN' }, true],
+    ] as const)(
+      'NativeApproval requires a fresh click for approvedGrossBalance %s refreshed with %j (notice %s)',
+      async (before, changes, changed) => {
+        const { approve, confirm, dialog, original, refresh } =
+          startNativeRefresh(before);
+        const updated = {
+          ...original,
+          id: 'updated',
+          feeEstimatedAt: Date.now(),
+          send: [{ ...original.send[0], ...changes }],
+        };
+        await act(async () => refresh.resolve(updated));
+        expect(approve).not.toHaveBeenCalled();
+        expect(!!dialog.queryByTestId('migration-native-changed-banner')).toBe(
+          changed,
+        );
+        expect(confirm()).toHaveProp('disabled', false);
+        fireEvent.press(confirm());
+        expect(approve).toHaveBeenCalledWith(original.required, updated);
+      },
+    );
+
+    it('replaces approval with the blocked explanation if every source becomes unavailable on refresh', async () => {
+      const { dialog, original, refresh } = startNativeRefresh();
+      await act(async () =>
+        refresh.resolve({
+          ...original,
+          send: [],
+          blocked: [
+            {
+              ...original.send[0],
+              nativeSkipReason: 'nativeBalanceUnavailable',
+            },
+          ],
+        }),
+      );
+      expect(
+        dialog.getByText(/暂时无法转出主币.*暂时无法核实主币余额/),
+      ).toBeTruthy();
+      expect(dialog.queryByTestId('migration-native-confirm')).toBeNull();
+    });
+
+    it('NativeApproval keeps retry available without authorizing the old quote if refresh fails', async () => {
+      const { approve, confirm, dialog, refresh } = startNativeRefresh();
+      await act(async () => refresh.reject(new Error('Quote unavailable')));
+      fireEvent.press(confirm());
+      expect(approve).not.toHaveBeenCalled();
+      expect(confirm()).toHaveProp('disabled', true);
+      expect(dialog.getByTestId('migration-native-refresh-btn')).toHaveProp(
+        'disabled',
+        false,
+      );
+    });
+
+    it.each(['close', 'unmount', 'blur', 'parent GO_BACK'])(
       'interrupts pending native preparation on Step 7 %s and never opens a late approval',
       async (action) => {
         jest.replaceProperty(platformEnv, 'isLocalDevelopmentBuild', false);
@@ -9248,10 +10070,28 @@ describe('KeylessMigration UI flows', () => {
           fireEvent.press(
             view.getByTestId('keyless-migration-header-close-btn'),
           );
-        else view.unmount();
-        expect(mockPauseMigration).toHaveBeenCalledWith(
-          expect.objectContaining({ planId: plan.planId }),
-        );
+        else if (action === 'parent GO_BACK') {
+          act(() =>
+            mockPreventRemoveState.callback?.({
+              data: {
+                action: { type: 'GO_BACK', target: 'parent-modal-stack' },
+              },
+            }),
+          );
+          expect(mockDialogShow.mock.calls[0][0].title).toBe(
+            '确认退出资产转移？',
+          );
+          expect(mockPauseMigration.mock.invocationCallOrder[0]).toBeLessThan(
+            mockDialogShow.mock.invocationCallOrder[0],
+          );
+        } else if (action === 'blur') {
+          mockState.focused = false;
+          view.rerender(<KeylessMigrationPreTransferPage />);
+        } else view.unmount();
+        expect(mockPauseMigration).toHaveBeenCalledWith({
+          planId: plan.planId,
+          reviewRequestId: expect.any(String),
+        });
         const previousDialogs = mockDialogShow.mock.calls.length;
         await act(async () =>
           gate.resolve({
@@ -9265,23 +10105,30 @@ describe('KeylessMigration UI flows', () => {
         );
         expect(mockDialogShow).toHaveBeenCalledTimes(previousDialogs);
         expect(mockExecuteMigration).not.toHaveBeenCalled();
+        if (action === 'parent GO_BACK')
+          act(mockDialogShow.mock.calls[0][0].onClose as () => void);
       },
     );
 
-    it('interrupts the current manual refresh when the Step 7 native dialog starts closing', async () => {
+    async function startStep7NativeRefresh() {
       const plan = buildEstimatedPlan();
-      plan.items = plan.items.filter((row) => row.isNative);
+      const coin = plan.items[2];
+      const prior = { ...coin, id: 'prior', sourceAddress: '0xPrior' };
+      plan.items = [prior, coin];
       plan.chains[0].items = plan.items;
       mockState.routeParams = { planId: plan.planId };
       mockGetMigrationPlan.mockResolvedValueOnce(plan);
       const stale: IMigrationNativeReview = {
-        id: 'stale',
-        send: plan.items,
+        id: 'initial',
+        send: [coin],
         blocked: [],
-        omitted: [],
         failed: [],
+        omitted: [],
         required: ['external', 'networkFee'],
         feeEstimatedAt: Date.now() - 95_000,
+        reconciled: [
+          { ...prior, status: EKeylessMigrationItemStatus.Succeeded },
+        ],
       };
       const gate = Promise.withResolvers<IMigrationNativeReview>();
       mockPrepareNativeReview
@@ -9304,6 +10151,32 @@ describe('KeylessMigration UI flows', () => {
         (mockDialogShow.mock.calls.at(-1)?.[0] as { onConfirm: () => void })
           .onConfirm,
       );
+      return { plan, prior, coin, gate, stale, dialog, content };
+    }
+
+    it('refreshes only unsettled native coins after Step 7 reconciles a previous transfer', async () => {
+      const { prior, coin, gate, stale, content } =
+        await startStep7NativeRefresh();
+      expect(mockPrepareNativeReview.mock.calls).toMatchObject([
+        [{ selectedItemIds: [prior.id, coin.id] }],
+        [{ selectedItemIds: [coin.id] }],
+      ]);
+      await act(async () =>
+        gate.resolve({
+          ...stale,
+          id: 'empty',
+          send: [],
+          blocked: [{ ...coin, nativeSkipReason: 'nativeBalanceBelowFee' }],
+        }),
+      );
+      expect(
+        content.getByText(/暂时无法转出主币.*扣除网络费后没有可转出的余额/),
+      ).toBeTruthy();
+      expect(content.queryByTestId('migration-native-confirm')).toBeNull();
+    });
+
+    it('interrupts the current manual refresh when the Step 7 native dialog starts closing', async () => {
+      const { plan, stale, gate, dialog } = await startStep7NativeRefresh();
       const refresh = mockPrepareNativeReview.mock.calls[1][0] as {
         reviewRequestId: string;
       };
@@ -9349,6 +10222,7 @@ describe('KeylessMigration UI flows', () => {
           ...nativeOnly[0],
           isNetAmount: true,
           balanceParsed: '0.4999',
+          approvedGrossBalance: '0.5',
           fiatValue: '1499.60',
           estimatedFeeNative: originalFee,
           estimatedFeeFiat: feeFiat,
@@ -9419,7 +10293,6 @@ describe('KeylessMigration UI flows', () => {
         // The refreshed fee itself can still be below the original cap.
         const pendingRefresh = Promise.withResolvers<IMigrationNativeReview>();
         mockPrepareNativeReview.mockReturnValueOnce(pendingRefresh.promise);
-        const preventClose = jest.fn();
         fireEvent.press(refreshIcon);
         const refreshDialog = mockDialogShow.mock.calls.at(-1)?.[0] as {
           onConfirm: () => void;
@@ -9432,9 +10305,10 @@ describe('KeylessMigration UI flows', () => {
         expect(
           nativeDialog.getByTestId('migration-native-refresh-btn'),
         ).toHaveProp('loading', true);
-        fireEvent.press(nativeDialog.getByTestId('migration-native-confirm'), {
-          preventClose,
-        });
+        expect(nativeDialog.getByTestId('migration-native-confirm')).toHaveProp(
+          'disabled',
+          true,
+        );
 
         await act(async () => {
           pendingRefresh.resolve({
@@ -9457,7 +10331,6 @@ describe('KeylessMigration UI flows', () => {
         });
 
         expect(mockExecuteMigration).not.toHaveBeenCalled();
-        expect(preventClose).toHaveBeenCalled();
         expect(
           nativeDialog.queryByTestId('migration-native-refresh-btn'),
         ).toBeNull();
@@ -10000,7 +10873,7 @@ describe('KeylessMigration UI flows', () => {
       ).toHaveTextContent('ETH · 网络费超出已授权上限，请重新估算。');
       expect(view.queryByTestId('migration-back-to-assets')).toBeNull();
       expect(view.getByTestId('migration-native-review')).toHaveTextContent(
-        '继续转出主币',
+        '重新检查并转出主币',
       );
     });
 

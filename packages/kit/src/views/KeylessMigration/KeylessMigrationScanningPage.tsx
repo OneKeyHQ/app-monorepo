@@ -32,6 +32,8 @@ import { KeylessMigrationCloseButton } from './KeylessMigrationCloseButton';
 import { bypassKeylessMigrationExitPreventOnce } from './KeylessMigrationExitPrevent';
 import { KeylessMigrationStepBar } from './KeylessMigrationStepBar';
 import { getKeylessMigrationCopy } from './keylessSunsetCopy';
+import { useMigrationWallet } from './MigrationAccountList';
+import { groupFailedScans } from './migrationResults';
 
 import type { NavigationProp, RouteProp } from '@react-navigation/native';
 
@@ -98,6 +100,7 @@ export function KeylessMigrationScanningPage() {
     excludedItemIds,
   } = route.params;
 
+  const sourceWallet = useMigrationWallet(sourceWalletId);
   const [progress] = useKeylessMigrationProgressAtom();
   const ready =
     progress.phase === EKeylessMigrationPhase.Ready ? progress : undefined;
@@ -110,21 +113,19 @@ export function KeylessMigrationScanningPage() {
     () => Array.from(new Set(result?.remainingNetworkIds)),
     [result?.remainingNetworkIds],
   );
-  // The rows summarize affected networks, while the service tracks each check.
-  const failedScans = useMemo(
-    () =>
-      Array.from(
-        new Map(
-          result?.failedScans?.map((failure) => [failure.networkId, failure]),
-        ).values(),
-      ),
+  // Count and retry each network once, but keep every failed account for review.
+  const failedNetworks = useMemo(
+    () => groupFailedScans(result?.failedScans),
     [result?.failedScans],
   );
   const completeWithAssets =
     scan.stage === 'completed' &&
     !!result?.assets.length &&
     !result.isPartial &&
-    !failedScans.length &&
+    // Keep the result visible when the user has exclusions to review.
+    !result.filteredRiskyTokens?.length &&
+    !result.filteredRiskyCount &&
+    !failedNetworks.size &&
     !remainingNetworkIds.length;
   const [autoPreview, setAutoPreview] = useState<IPreviewParams | 'failed'>();
   const [exitDialogOpen, setExitDialogOpen] = useState(false);
@@ -164,7 +165,7 @@ export function KeylessMigrationScanningPage() {
         requestedNetworks =
           mode === 'remaining'
             ? remainingNetworkIds
-            : failedScans.map(({ networkId }) => networkId);
+            : Array.from(failedNetworks.keys());
         if (!result || !requestedNetworks.length) return;
       } else if (mode === 'restart') {
         requestedNetworks = fullNetworkIds ?? networkIds;
@@ -222,7 +223,7 @@ export function KeylessMigrationScanningPage() {
     },
     [
       copy.step3.scanFailed,
-      failedScans,
+      failedNetworks,
       remainingNetworkIds,
       ready,
       result,
@@ -271,7 +272,12 @@ export function KeylessMigrationScanningPage() {
             sourceWalletName: result.sourceWalletName,
             sourceAccountCount: sourceIndexedAccountIds?.length,
             sourceAssets: result.assets,
-            networkIssues: result.networkIssues,
+            networkIssues: result.networkIssues?.map((issue) => {
+              const failures = failedNetworks.get(issue.networkId);
+              return issue.failed && failures
+                ? { ...issue, failedScans: failures }
+                : issue;
+            }),
             ...(excludedItemIds ? { excludedItemIds } : undefined),
             targetWalletId,
             targetIndexedAccountId,
@@ -312,6 +318,7 @@ export function KeylessMigrationScanningPage() {
     completeWithAssets,
     copy.preview.refreshFailed,
     excludedItemIds,
+    failedNetworks,
     fullNetworkIds,
     navigation,
     networkIds,
@@ -484,6 +491,7 @@ export function KeylessMigrationScanningPage() {
   // Ready is published before the scan promise resolves. Use that final frame
   // instead of briefly reverting to the previous batch's starting progress.
   const running = progress.phase === EKeylessMigrationPhase.Scanning;
+  const current = running ? progress : undefined;
   const finishing = isScanning && ready && ready !== scan.readyAtStart;
   const preparing =
     scan.stage === 'scanning' && !running && !finishing ? scan : undefined;
@@ -539,7 +547,8 @@ export function KeylessMigrationScanningPage() {
   let title = copy.step5.title;
   if (isScanning || autoAdvancing) title = copy.step5.scanning;
   else if (scan.stage === 'stopped') title = copy.step5.stopped;
-  else if (foundAssetCount && !failedScans.length) title = copy.step5.completed;
+  else if (foundAssetCount && !failedNetworks.size)
+    title = copy.step5.completed;
 
   return (
     <Page scrollEnabled={false}>
@@ -563,7 +572,8 @@ export function KeylessMigrationScanningPage() {
         <KeylessMigrationScanningContent
           stage={displayStage}
           remainingNetworkIds={remainingNetworkIds}
-          failedScans={failedScans}
+          failedScans={result?.failedScans ?? []}
+          networkIssues={result?.networkIssues}
           openingPreview={openingPreview}
           onScanRemainingNetworks={() => void runScan('remaining')}
           onRetryFailedNetworks={() => void runScan('retry')}
@@ -571,6 +581,7 @@ export function KeylessMigrationScanningPage() {
           retried={'retried' in scan && scan.retried}
           nonDirectHoldings={result?.nonDirectHoldings}
           filteredRiskyCount={result?.filteredRiskyCount}
+          filteredRiskyTokens={result?.filteredRiskyTokens}
           phase={
             autoAdvancing || finishing || preparing?.previous?.scanTotalCount
               ? EKeylessMigrationPhase.Scanning
@@ -582,12 +593,14 @@ export function KeylessMigrationScanningPage() {
               ? (snapshot.scanTotalCount ?? snapshot.scannedCount ?? 0)
               : progress.scanTotalCount
           }
-          scanCurrentAccountName={
-            running ? progress.scanCurrentAccountName : undefined
-          }
-          scanCurrentNetworkName={
-            running ? progress.scanCurrentNetworkName : undefined
-          }
+          sourceWallet={sourceWallet}
+          scanCurrentAccountName={current?.scanCurrentAccountName}
+          scanCurrentIndexedAccountId={current?.scanCurrentIndexedAccountId}
+          scanCurrentAccountIdHash={current?.scanCurrentAccountIdHash}
+          scanCurrentImportedAddress={current?.scanCurrentImportedAddress}
+          scanCurrentNetworkName={current?.scanCurrentNetworkName}
+          scanCurrentNetworkId={current?.scanCurrentNetworkId}
+          scanCurrentNetworkLogoURI={current?.scanCurrentNetworkLogoURI}
           foundAssetCount={foundAssetCount}
         />
       </Page.Body>
@@ -602,7 +615,7 @@ export function KeylessMigrationScanningPage() {
           }
           foundAssetCount={foundAssetCount}
           openingPreview={openingPreview}
-          hasFailedScans={failedScans.length > 0}
+          hasFailedScans={failedNetworks.size > 0}
           onStopScan={handleStopScan}
           onNext={handleNext}
           onRetryScan={restartScan}

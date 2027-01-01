@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
+import { IMPL_SUI } from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { isLocalSignCancellation } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -11,10 +12,8 @@ import {
   migrationSelfPay,
 } from '@onekeyhq/shared/src/utils/keylessMigrationFees';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
-import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
 import {
   type IKeylessMigrationAssetItem as IAsset,
-  type IMigrationFailure,
   type IMigrationSweepHold,
   type IKeylessMigrationProgress as IProgress,
   EKeylessMigrationPhase as Phase,
@@ -34,6 +33,11 @@ import {
 } from './migrationBatch';
 import { sweepSourceKey } from './migrationBroadcastProtection';
 import { MigrationInterrupted, withMigrationGuard } from './migrationSendGuard';
+import {
+  createSequenceChecks,
+  needsSequenceCheck,
+  prepareTransferSequence,
+} from './migrationSequence';
 import {
   type MigrationSession,
   resetMigrationQuote,
@@ -83,13 +87,11 @@ type IExecutionContext = {
     item: IAsset;
     assertCurrent: () => void;
     transferAmount: string;
-    utxoMaxGrossAmount?: string;
-    feeInfo?: IFeeInfoUnit;
+    quote: IMigrationFeeQuote;
     prevNonce?: number;
-    lockedUserNonce?: number;
     isEvm: boolean;
     refreshNonce: boolean;
-  }) => Promise<IUnsignedTxPro>;
+  }) => Promise<{ unsignedTx: IUnsignedTxPro; finalQuote?: IAsset }>;
   watch: <T>(item: IAsset, operation: () => Promise<T>) => Promise<T>;
 };
 
@@ -113,7 +115,6 @@ function isNativeFeeBalanceError(error: unknown): boolean {
 export class MigrationExecution {
   private readonly session: MigrationSession;
   private readonly signedSources = new Set<string>();
-  private readonly reservedFailedGasByGroup = new Map<string, BigNumber>();
   private readonly planId: string;
   // Capture this run's signal. Resuming resets the shared flags, but a slow
   // fee or build request from the previous run must stay interrupted.
@@ -199,50 +200,41 @@ export class MigrationExecution {
     }
   }
 
-  private async refreshToken(item: IAsset) {
+  private async refreshToken(item: IAsset, prevNonce?: number) {
     await this.setStage(item, Status.Building);
-    const { api, state, execution, quote, recheckTokenFunding } = this.context;
+    const { api, state, execution, quote } = this.context;
     const key = migrationFundingKey(item);
-    const plannedSelfPay = migrationSelfPay(item) ?? new BigNumber(0);
-    const frozenMaxFeeNative = item.approvedMaxFeeNative;
-    const frozenMaxFeeFiat = item.approvedMaxFeeFiat;
-    const freezePlannedGasIfNeeded = (reason?: IMigrationFailure) => {
-      if ((reason === 'higher' || reason === 'quote') && plannedSelfPay.gt(0)) {
-        const current =
-          this.reservedFailedGasByGroup.get(key) ?? new BigNumber(0);
-        this.reservedFailedGasByGroup.set(key, current.plus(plannedSelfPay));
-      }
-    };
     const subsidy =
       !state.plan.skipSubsidy &&
       (await api.servicePrime.isLoggedIn().catch(() => false));
     this.check();
     item.failureReason = 'quote';
-    let latest: IMigrationFeeQuote;
-    try {
-      latest = await quote(resetMigrationQuote(item), subsidy, this.check, {
-        prevNonce: this.session.lastNonceByGroup.get(key),
-        refreshNonce: !execution.signOnly || !this.signedSources.has(key),
-      });
-    } catch (error) {
-      freezePlannedGasIfNeeded('quote');
-      throw error;
-    }
+    const latest = await quote(resetMigrationQuote(item), subsidy, this.check, {
+      prevNonce,
+      refreshNonce: !execution.signOnly || !this.signedSources.has(key),
+    });
     this.check();
     item.failureReason = undefined;
     latest.item.estimatedFeeSymbol ||= item.estimatedFeeSymbol;
-    const change = migrationQuoteChange(item, latest.item);
+    await this.checkTokenQuote(item, latest.item);
+    this.check();
+    return latest;
+  }
+
+  private async checkTokenQuote(item: IAsset, priced: IAsset) {
+    const change = migrationQuoteChange(item, priced);
     if (change) {
       item.failureReason = change;
-      freezePlannedGasIfNeeded(change);
       throw new OneKeyLocalError('Review the new network fee.');
     }
-    const selfPay = migrationSelfPay(latest.item);
+    const { state, execution, recheckTokenFunding } = this.context;
+    const key = migrationFundingKey(item);
+    const selfPay = migrationSelfPay(priced);
     const native = state.sourceAssets.find(
       (a) => a.isNative && migrationFundingKey(a) === key,
     );
     const frozenGas =
-      this.reservedFailedGasByGroup.get(key) ?? new BigNumber(0);
+      execution.reservedFailedGasByGroup.get(key) ?? new BigNumber(0);
     let available = BigNumber.maximum(
       0,
       this.session
@@ -267,12 +259,6 @@ export class MigrationExecution {
       item.failureReason = 'balance';
       throw new OneKeyLocalError('Insufficient balance for the network fee.');
     }
-    Object.assign(item, latest.item, {
-      approvedMaxFeeNative:
-        frozenMaxFeeNative ?? latest.item.approvedMaxFeeNative,
-      approvedMaxFeeFiat: frozenMaxFeeFiat ?? latest.item.approvedMaxFeeFiat,
-    });
-    return latest;
   }
 
   private async refreshNative(
@@ -338,7 +324,13 @@ export class MigrationExecution {
     if (
       change ||
       !latestGross.isFinite() ||
-      (approvedGross.isFinite() && latestGross.gt(approvedGross))
+      (approvedGross.isFinite() && latestGross.gt(approvedGross)) ||
+      // The Sui vault checks payment inputs against the refreshed transfer.
+      // Never lower that transfer below the net amount the user confirmed.
+      (item.isNativeMaxSweep &&
+        item.isNetAmount &&
+        networkUtils.getNetworkImpl(item) === IMPL_SUI &&
+        new BigNumber(sweep.amount).lt(item.balanceParsed))
     ) {
       item.failureReason = change ?? 'amountChanged';
       throw new OneKeyLocalError(
@@ -356,7 +348,6 @@ export class MigrationExecution {
   }
 
   private async reconcileAttempt(item: IAsset) {
-    if (!this.session.isUncertain(item)) return false;
     item.failureReason = 'uncertain';
     await this.setStage(item, Status.Confirming);
     const accepted = await waitForSweepRead(
@@ -380,7 +371,8 @@ export class MigrationExecution {
     const { signOnly } = execution;
     const networkId = item.networkId;
     const key = migrationFundingKey(item);
-    const prevNonce = this.session.lastNonceByGroup.get(key);
+    const prevNonce = this.session.previousNonce(item);
+    const plannedSelfPay = item.isNative ? undefined : migrationSelfPay(item);
     const isEvm = networkUtils.isEvmNetwork({ networkId });
     const started = Date.now();
     let failedStage: 'nativeRecheck' | 'buildTx' | 'signAndSend' = item.isNative
@@ -388,21 +380,24 @@ export class MigrationExecution {
       : 'buildTx';
     try {
       this.check();
-      if (await this.reconcileAttempt(item)) return;
-      this.check();
+      if (this.session.isUncertain(item)) {
+        if (await this.reconcileAttempt(item)) return;
+        this.check();
+        // NotBroadcast clears only this UUID. Another target may have sent
+        // from the same address while this attempt was unresolved.
+        if (needsSequenceCheck(item)) return 'recheckSequence';
+      }
       const fresh = item.isNative
         ? await this.refreshNative(item, prevNonce, lastBlock)
-        : await this.refreshToken(item);
+        : await this.refreshToken(item, prevNonce);
       this.check();
       failedStage = 'buildTx';
-      const unsignedTx = await waitForSweepRead(
+      const { unsignedTx, finalQuote } = await waitForSweepRead(
         build({
           item,
           assertCurrent: this.check,
           transferAmount: item.balanceParsed,
-          utxoMaxGrossAmount: fresh.utxoMaxGrossAmount,
-          feeInfo: fresh.feeInfoUnit,
-          lockedUserNonce: fresh.lockedUserNonce,
+          quote: fresh,
           prevNonce,
           isEvm,
           refreshNonce: !signOnly || !this.signedSources.has(key),
@@ -410,7 +405,41 @@ export class MigrationExecution {
         this.sweepSignal,
       );
       this.check();
+      if (!item.isNative) {
+        // Keep the approval intact until the final transaction passes the
+        // same risk and funding checks as its pre-sign estimate.
+        if (finalQuote) {
+          await this.checkTokenQuote(item, finalQuote);
+          this.check();
+        }
+        const priced = finalQuote ?? fresh.item;
+        Object.assign(item, priced, {
+          approvedMaxFeeNative:
+            item.approvedMaxFeeNative ?? priced.approvedMaxFeeNative,
+          approvedMaxFeeFiat:
+            item.approvedMaxFeeFiat ?? priced.approvedMaxFeeFiat,
+        });
+      }
+      const lastUsed = this.session.previousNonce(item);
+      const sequence = prepareTransferSequence(
+        item,
+        unsignedTx,
+        signOnly,
+        fresh.lockedUserNonce,
+        lastUsed,
+      );
+      if (
+        sequence !== undefined &&
+        lastUsed !== undefined &&
+        sequence <= lastUsed
+      ) {
+        item.failureReason = 'priorTokenPending';
+        throw new OneKeyLocalError(
+          'Waiting for the account sequence to advance.',
+        );
+      }
       const attempt = this.session.attempt(item);
+      attempt.sequence = sequence;
       unsignedTx.uuid = attempt.uuid;
       await this.setStage(item, Status.Signing);
       failedStage = 'signAndSend';
@@ -445,16 +474,24 @@ export class MigrationExecution {
       );
       // An in-flight transport can finish after a pause. Its accepted outcome
       // must be remembered before we stop the remaining queue.
+      item.txid = signOnly ? undefined : signedTx?.txid?.trim() || undefined;
+      if (!signOnly && !item.txid) {
+        // The transport may have submitted the payload despite the empty ID.
+        attempt.uncertain = true;
+        throw new OneKeyLocalError('Missing broadcast transaction ID.');
+      }
       item.status = signOnly ? Status.Signed : Status.Succeeded;
-      item.txid = signOnly ? undefined : signedTx?.txid;
       this.session.remember(item);
       const nonce =
+        sequence ??
+        // Some vaults store only a chain-specific field (e.g. TON sequenceNo).
+        (!isEvm ? fresh.lockedUserNonce : undefined) ??
         (signedTx?.encodedTx as { nonce?: number } | undefined)?.nonce ??
         unsignedTx.nonce ??
         (unsignedTx.encodedTx as { nonce?: number } | undefined)?.nonce;
       if (typeof nonce === 'number' && Number.isSafeInteger(nonce)) {
         this.signedSources.add(key);
-        this.session.lastNonceByGroup.set(key, Math.max(nonce, prevNonce ?? 0));
+        this.session.lastNonceByGroup.set(key, Math.max(nonce, lastUsed ?? 0));
       }
       defaultLogger.wallet.keylessMigration.executionItemSucceeded({
         planId: this.planId,
@@ -482,8 +519,28 @@ export class MigrationExecution {
       if (uncertain) item.failureReason = 'uncertain';
       else if (error instanceof MigrationInterrupted)
         item.failureReason = 'subsidy';
+      else if (
+        failedStage === 'buildTx' &&
+        item.isNativeMaxSweep &&
+        error instanceof OneKeyLocalError &&
+        error.data?.failureReason === 'amountChanged'
+      )
+        item.failureReason = 'amountChanged';
       else if (!item.failureReason && isNativeFeeBalanceError(error))
         item.failureReason = 'balance';
+      // Reserve the original fee for retry whether the quote or the final
+      // transaction revealed the increase.
+      if (
+        (item.failureReason === 'higher' || item.failureReason === 'quote') &&
+        plannedSelfPay?.gt(0)
+      ) {
+        const reserved =
+          execution.reservedFailedGasByGroup.get(key) ?? new BigNumber(0);
+        execution.reservedFailedGasByGroup.set(
+          key,
+          reserved.plus(plannedSelfPay),
+        );
+      }
       item.errorMessage =
         error instanceof Error ? error.message : String(error);
       this.session.remember(item);
@@ -514,6 +571,56 @@ export class MigrationExecution {
     });
   }
 
+  private async runTransfers(
+    pending: IAsset[],
+    credentials: ISignTransactionPrefetchedCredentials,
+  ) {
+    const { api, state, execution } = this.context;
+    const controller = new AbortController();
+    state.confirmationController = controller;
+    const checks = execution.signOnly
+      ? undefined
+      : createSequenceChecks(api, this.session, controller.signal);
+    const queue = [...pending];
+    try {
+      // Poll blocked sources concurrently, but keep a single serial signer.
+      while (queue.length && !this.stopped()) {
+        const index = checks ? queue.findIndex(checks.canProcess) : 0;
+        if (checks && index < 0) {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.all([
+            checks.waitForChange(),
+            this.publish(Phase.Executing, queue[0].id),
+          ]);
+        } else {
+          const [item] = queue.splice(index, 1);
+          const failure = checks?.failure(item);
+          if (failure) {
+            item.status = Status.Failed;
+            item.failureReason = 'priorTokenPending';
+            item.errorMessage = failure;
+            this.session.remember(item);
+          } else {
+            // eslint-disable-next-line no-await-in-loop
+            const outcome = await this.process(item, credentials);
+            if (outcome === 'recheckSequence') {
+              item.status = Status.Ready;
+              queue.splice(index, 0, item);
+            }
+          }
+          // eslint-disable-next-line no-await-in-loop
+          await this.publish(Phase.Executing, item.id);
+        }
+      }
+    } finally {
+      controller.abort();
+      state.confirmationController = undefined;
+      for (const item of queue) {
+        if (item.status === Status.Confirming) item.status = Status.Ready;
+      }
+    }
+  }
+
   private async runSweeps(
     pending: IAsset[],
     credentials: ISignTransactionPrefetchedCredentials,
@@ -530,7 +637,11 @@ export class MigrationExecution {
     }
     try {
       for (const item of pending) {
-        if (sources.has(sweepSourceKey(item))) item.status = Status.Confirming;
+        if (
+          sources.has(sweepSourceKey(item)) ||
+          this.session.priorSweeps(item).length
+        )
+          item.status = Status.Confirming;
       }
       const waiting = pending.find((item) => item.status === Status.Confirming);
       if (waiting) await this.publish(Phase.Executing, waiting.id);
@@ -539,16 +650,30 @@ export class MigrationExecution {
         {
           api,
           session: this.session,
+          assets: state.preview?.items ?? state.sourceAssets,
           signal: controller.signal,
           planId: this.planId,
           stage: 'execution',
           reviewedFailures: execution.reviewedFailures,
         },
         pending,
-        async ({ coin, hold, lastBlock }) => {
+        async (coin, { hold, lastBlock }) => {
           if (this.stopped()) return 'held';
-          if (hold) this.retain(coin, hold);
-          else await this.process(coin, credentials, lastBlock);
+          if (this.session.completed(coin)) coin.status = Status.Succeeded;
+          else if (hold) this.retain(coin, hold);
+          else {
+            // This signer may have submitted another row for the same source
+            // after receipt collection started, possibly without a txid.
+            const prior = this.session.priorSweeps(coin);
+            if (prior.length) {
+              this.retain(
+                coin,
+                prior.some((record) => !record.result)
+                  ? 'priorNativeUnresolved'
+                  : 'priorNativePending',
+              );
+            } else await this.process(coin, credentials, lastBlock);
+          }
           const next = pending.find((row) => row.status === Status.Confirming);
           await this.publish(Phase.Executing, next?.id ?? coin.id);
           return this.session.retained.has(coin.id) ? 'held' : 'proceed';
@@ -603,14 +728,8 @@ export class MigrationExecution {
           !this.stopped()
         ) {
           await this.runSweeps(pending, credentials);
-        } else {
-          for (const item of pending) {
-            if (this.stopped()) break;
-            // eslint-disable-next-line no-await-in-loop
-            await this.process(item, credentials);
-            // eslint-disable-next-line no-await-in-loop
-            await this.publish(Phase.Executing, item.id);
-          }
+        } else if (!this.stopped()) {
+          await this.runTransfers(pending, credentials);
         }
       }
       const next = pending.find(

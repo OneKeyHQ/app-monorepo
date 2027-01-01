@@ -20,7 +20,7 @@ export enum EKeylessMigrationItemStatus {
   NativeGasReserved = 'native_gas_reserved',
   InsufficientGas = 'insufficient_gas',
   UnsupportedTarget = 'unsupported_target',
-  /** A native sweep is waiting for the token transfers in its own account and network. */
+  /** Waiting for a previous transfer from the same account on this network. */
   Confirming = 'confirming',
   Building = 'building',
   Signing = 'signing',
@@ -32,6 +32,8 @@ export enum EKeylessMigrationItemStatus {
 }
 
 export enum EKeylessMigrationConfirmationError {
+  NativePending = 'Prior native transfer pending',
+  NativeUnresolved = 'Prior native transfer unverified',
   Timeout = 'Token confirmation timed out',
   Unavailable = 'Token confirmation unavailable',
   BalanceUnavailable = 'Confirmed balance unavailable',
@@ -39,6 +41,8 @@ export enum EKeylessMigrationConfirmationError {
 }
 
 export type IMigrationSweepHold =
+  | 'priorNativePending'
+  | 'priorNativeUnresolved'
   | 'priorTokenTransferFailed'
   | 'priorTokenPending'
   | 'priorTokenUnavailable'
@@ -60,6 +64,7 @@ export type IMigrationFailure =
   | 'higher'
   | 'balance'
   | 'amountChanged'
+  | 'priorTokenPending'
   | 'uncertain';
 export type IMigrationNativeCheck =
   | 'omitted'
@@ -215,6 +220,8 @@ export type IKeylessMigrationNetworkIssue = {
   networkLogoURI?: string;
   failed: boolean;
   remaining: boolean;
+  /** Display-only errors for the accounts that failed on this network. */
+  failedScans?: IKeylessMigrationFailedScan[];
 };
 
 /** Display-only information outside the transaction queue. */
@@ -238,6 +245,24 @@ export type IKeylessMigrationReview = {
   >[];
 };
 
+/** Read-only scan details. Filtered tokens must never enter a transfer plan. */
+export type IKeylessMigrationFilteredToken = Pick<
+  IKeylessMigrationAssetItem,
+  | 'id'
+  | 'networkId'
+  | 'networkName'
+  | 'networkLogoURI'
+  | 'sourceAccountId'
+  | 'sourceAccountName'
+  | 'sourceAddress'
+  | 'sourceDeriveLabel'
+  | 'tokenAddress'
+  | 'symbol'
+  | 'name'
+  | 'logoURI'
+  | 'balanceParsed'
+> & { fiatValue?: string };
+
 export type IKeylessMigrationScanResult = {
   sourceWalletId: string;
   sourceWalletName: string;
@@ -248,6 +273,7 @@ export type IKeylessMigrationScanResult = {
   isPartial?: boolean;
   /** Unique positive-balance tokens excluded by risk filtering, across checked addresses. */
   filteredRiskyCount?: number;
+  filteredRiskyTokens?: IKeylessMigrationFilteredToken[];
   /** Processed account/network checks, including those in failedScans. */
   scannedCount?: number;
   scanTotalCount?: number;
@@ -304,7 +330,13 @@ export type IKeylessMigrationProgress = {
   /** Checks still in flight or queued in this run, excluding other failures. */
   scanPendingCount?: number;
   scanCurrentAccountName?: string;
+  scanCurrentIndexedAccountId?: string;
+  scanCurrentAccountIdHash?: string;
+  /** Local imported accounts use the source picker's address-based avatar. */
+  scanCurrentImportedAddress?: string;
   scanCurrentNetworkName?: string;
+  scanCurrentNetworkId?: string;
+  scanCurrentNetworkLogoURI?: string;
   /** During estimation, counts the selected assets, including failures and skips. */
   totalCount: number;
   completedCount: number;
@@ -350,6 +382,8 @@ export type IKeylessMigrationWalletMissingAddresses = {
   missingPairCount: number;
   // Available account/network/derivation pairs within this migration.
   existingAddressCount: number;
+  // Distinct networks covered by at least one of those pairs in this wallet.
+  existingNetworkCount?: number;
   selectedAccountCount?: number;
   targetAccountId?: string;
   accountName?: string;

@@ -1,5 +1,12 @@
-import { SizableText, XStack, YStack } from '@onekeyhq/components';
+import {
+  IconButton,
+  SizableText,
+  XStack,
+  YStack,
+  useClipboard,
+} from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { isMigrationSponsored } from '@onekeyhq/shared/src/utils/keylessMigrationFees';
 import { positiveValue } from '@onekeyhq/shared/src/utils/keylessMigrationOrder';
 import {
@@ -16,9 +23,51 @@ import {
   formatAssetEstimate,
   getApprovedFeeCapDisplay,
   transferReason,
+  transferReceipt,
 } from './transferFacts';
 
 import type { ITransferCopy } from './transferCopy';
+
+function TransferTxId({
+  copy,
+  receipt: { txid, value },
+}: {
+  copy: ITransferCopy;
+  receipt: NonNullable<ReturnType<typeof transferReceipt>>;
+}) {
+  const { copyText } = useClipboard();
+  return (
+    <XStack alignItems="center" gap="$2" mt="$2">
+      <SizableText size="$bodySm" color="$textSubdued">
+        {copy.txid}
+      </SizableText>
+      <SizableText
+        size="$bodySm"
+        flex={1}
+        minWidth={0}
+        textAlign="right"
+        style={
+          platformEnv.isNative || !txid ? undefined : { wordBreak: 'break-all' }
+        }
+      >
+        {value}
+      </SizableText>
+      {txid ? (
+        <IconButton
+          testID="migration-copy-txid"
+          icon="Copy3Outline"
+          variant="tertiary"
+          m={0}
+          $md={{ minWidth: 44, minHeight: 44 }}
+          hotKey
+          aria-label={copy.copyTxid}
+          title={copy.copyTxid}
+          onPress={() => copyText(txid)}
+        />
+      ) : null}
+    </XStack>
+  );
+}
 
 export function TransferAssetDetail({
   item,
@@ -34,6 +83,7 @@ export function TransferAssetDetail({
   const shown = amountForStage(item, stage);
   const fiat = positiveValue(shown.fiatValue);
   const reason = transferReason(item, stage);
+  const receipt = transferReceipt(item, copy);
   const heldReason = copy.heldReason(item.nativeSkipReason);
   const quote = getDisplayFeeQuote(item);
   const showFee =
@@ -70,7 +120,7 @@ export function TransferAssetDetail({
           tokenImageUri={
             item.logoURI || (item.isNative ? item.networkLogoURI : undefined)
           }
-          networkImageUri={item.isNative ? undefined : item.networkLogoURI}
+          networkImageUri={item.networkLogoURI}
           symbol={item.symbol}
           size="md"
         />
@@ -92,6 +142,7 @@ export function TransferAssetDetail({
         </YStack>
       </XStack>
       {longAmount ? amount : null}
+      {receipt ? <TransferTxId copy={copy} receipt={receipt} /> : null}
       {showFee ? (
         <XStack testID="migration-detail-fee" alignItems="baseline" gap="$2">
           <SizableText color="$textSubdued" size="$bodySm">

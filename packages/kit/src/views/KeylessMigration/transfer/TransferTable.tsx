@@ -121,6 +121,10 @@ export function TransferTable({
     () => history.filter(isMigrationSubmitted),
     [history],
   );
+  const hasSimulation = submitted.some((item) => item.status === Status.Signed);
+  const historyBackground = hasSimulation
+    ? '$bgInfoSubdued'
+    : '$bgSuccessSubdued';
   const searched = useMemo(
     () => filterPreviewItems(items, search),
     [items, search],
@@ -219,15 +223,14 @@ export function TransferTable({
     if (reason === 'unsupported') detail = preview.unavailableReason(asset);
     if (reason === 'failed' && !previous.failureReason)
       detail = progress.transferError(previous.errorMessage) ?? copy.failed;
-    const failureTitle =
-      stage === 'result' && reason === 'failed' && previous.failureReason
-        ? copy.failureShort[previous.failureReason]
-        : undefined;
+    let title = copy[reason === 'placeholder' ? 'fee' : reason];
+    if (reason === 'submitted') title = copy.transferDetails;
+    if (reason === 'unsupported')
+      title = preview.unavailableTitle(asset.symbol);
+    if (stage === 'result' && reason === 'failed' && previous.failureReason)
+      title = copy.failureShort[previous.failureReason];
     Dialog.show({
-      title:
-        reason === 'unsupported'
-          ? preview.unavailableTitle(asset.symbol)
-          : (failureTitle ?? copy[reason === 'placeholder' ? 'fee' : reason]),
+      title,
       description: detail,
       showCancelButton: !!remedy,
       renderContent: (
@@ -343,9 +346,15 @@ export function TransferTable({
       );
     }
     if (row.type === 'submitted') {
+      let title = copy.submitted;
+      if (hasSimulation) {
+        title = submitted.every((asset) => asset.status === Status.Signed)
+          ? copy.simulatedTitle
+          : copy.result;
+      }
       return (
         <XStack
-          bg="$bgSuccessSubdued"
+          bg={historyBackground}
           mx="$1"
           mb={expanded ? '$0' : '$2'}
           px="$3"
@@ -355,14 +364,23 @@ export function TransferTable({
           testID="migration-submitted"
           cursor="pointer"
           role="button"
+          aria-expanded={expanded}
           onPress={() => setExpanded(!expanded)}
           borderRadius="$3"
           borderBottomLeftRadius={expanded ? '$0' : '$3'}
           borderBottomRightRadius={expanded ? '$0' : '$3'}
         >
-          <Icon name="CheckRadioSolid" size="$4" color="$iconSuccess" />
-          <SizableText size="$bodySmMedium" color="$textSuccess">
-            {copy.submitted} ({submitted.length})
+          <Icon
+            name={hasSimulation ? 'InfoCircleOutline' : 'CheckRadioSolid'}
+            size="$4"
+            color={hasSimulation ? '$iconInfo' : '$iconSuccess'}
+          />
+          <SizableText
+            size="$bodySmMedium"
+            color={hasSimulation ? '$textInfo' : '$textSuccess'}
+            flexShrink={1}
+          >
+            {title} ({submitted.length})
           </SizableText>
           <Stack flex={1} />
           <SizableText
@@ -388,7 +406,7 @@ export function TransferTable({
       return (
         <Stack
           mx="$1"
-          bg="$bgSuccessSubdued"
+          bg={historyBackground}
           borderBottomLeftRadius={last ? '$3' : '$0'}
           borderBottomRightRadius={last ? '$3' : '$0'}
           mb={last ? '$2' : '$0'}

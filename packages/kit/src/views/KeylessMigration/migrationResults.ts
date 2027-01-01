@@ -5,6 +5,7 @@ import {
 import { positiveValue } from '@onekeyhq/shared/src/utils/keylessMigrationOrder';
 import {
   EKeylessMigrationItemStatus,
+  type IKeylessMigrationFailedScan,
   type IKeylessMigrationReview,
 } from '@onekeyhq/shared/types/keylessMigration';
 
@@ -23,6 +24,7 @@ export type IReviewRow =
       name: string;
       logoURI?: string;
       hint: string;
+      failedScans?: IKeylessMigrationFailedScan[];
     }
   | {
       type: 'reviewHolding';
@@ -31,6 +33,16 @@ export type IReviewRow =
       value: string;
       hint: string;
     };
+
+export function groupFailedScans(scans: IKeylessMigrationFailedScan[] = []) {
+  const groups = new Map<string, IKeylessMigrationFailedScan[]>();
+  for (const scan of scans) {
+    const group = groups.get(scan.networkId);
+    if (group) group.push(scan);
+    else groups.set(scan.networkId, [scan]);
+  }
+  return groups;
+}
 
 export function holdingRows(
   holdings: IKeylessMigrationReview['holdings'],
@@ -112,7 +124,11 @@ export function getMigrationReviews(
       logoURI: networkLogoURI ?? catalog[networkId]?.logoURI,
       hint: failed && remaining ? hints.failedAndRemaining : hint,
     };
-    if (failed) groups.failedNetworks.push(row);
+    if (failed)
+      groups.failedNetworks.push({
+        ...row,
+        failedScans: issue.failedScans ?? [],
+      });
     if (remaining) groups.remainingNetworks.push(row);
   }
 

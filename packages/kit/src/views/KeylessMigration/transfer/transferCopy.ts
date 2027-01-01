@@ -53,22 +53,65 @@ export function getTransferCopy(locale: string) {
     pause: t('暂停', 'Pause'),
     resume: t('继续', 'Resume'),
     retry: t('重试', 'Retry'),
+    retryLater: t('稍后重试', 'Try again later'),
+    viewDetails: t('查看详情', 'View details'),
     reviewAssets: t('查看全部资产', 'Review all assets'),
     cancel: t('取消', 'Cancel'),
     back: t('返回资产列表', 'Back to assets'),
     held: t('已保留主币', 'Reserved native coins'),
-    heldReason: (reason: IKeylessMigrationAssetItem['nativeSkipReason']) => {
+    heldReason: (
+      reason: IKeylessMigrationAssetItem['nativeSkipReason'],
+      explain = false,
+    ) => {
+      if (
+        explain &&
+        (reason === 'priorTokenUnresolved' ||
+          reason === 'priorTokenUnavailable')
+      )
+        return t(
+          '代币交易结果待核实。为保留转出代币所需的网络费，暂不转出相关地址的主币。请稍后重试。',
+          'Some token transfers are unverified. Native coins will stay at those addresses to cover network fees. Try again later.',
+        );
       switch (reason) {
+        case 'priorNativePending':
+          return explain
+            ? t(
+                '该地址已有主币转出交易确认中，请稍后重试。',
+                'A native coin transfer from this address is pending. Try again later.',
+              )
+            : t('主币转出确认中', 'Native coin transfer pending');
+        case 'priorNativeUnresolved':
+          return explain
+            ? t(
+                '该地址已有主币转出交易结果待核实，暂不重复转出，请稍后重试。',
+                'A previous native coin transfer from this address is unverified. To avoid sending twice, try again later.',
+              )
+            : t('主币转出结果待核实', 'Native coin transfer unverified');
         case 'priorTokenPending':
-          return t('代币确认中', 'Confirming tokens');
+          return explain
+            ? t(
+                '代币仍在链上确认中，确认后可继续转出主币。',
+                'Token transfers are pending. You can transfer native coins once they’re confirmed.',
+              )
+            : t('代币确认中', 'Confirming tokens');
         case 'priorTokenTransferFailed':
-          return t('代币转出失败', 'Token transfer failed');
+          return explain
+            ? t(
+                '代币转出失败，请先检查失败的交易。',
+                'Check the failed token transfers before trying again.',
+              )
+            : t('代币转出失败', 'Token transfer failed');
         case 'priorTokenUnresolved':
           return t('代币提交结果待核实', 'Submission unverified');
         case 'priorTokenUnavailable':
           return t('暂时无法核实代币交易', 'Token status unavailable');
         case 'nativeBalanceUnavailable':
-          return t('暂时无法核实余额', 'Balance unavailable');
+          return explain
+            ? t(
+                '暂时无法核实主币余额，请稍后重试。',
+                'The native coin balance couldn’t be verified. Try again later.',
+              )
+            : t('暂时无法核实余额', 'Balance unavailable');
         default:
           return undefined;
       }
@@ -78,7 +121,19 @@ export function getTransferCopy(locale: string) {
         ? t(`${n} 项代币未选`, `${n} unselected`)
         : t(`${n} 项转出失败`, `${n} failed`),
     submitted: t('已提交', 'Submitted'),
+    simulatedTitle: t('模拟转账', 'Simulated'),
+    simulated: t('模拟转账（未广播）', 'Simulated transfer (not broadcast)'),
+    transferDetails: t('转账详情', 'Transfer details'),
+    txid: 'TxID',
+    copyTxid: t('复制 TxID', 'Copy TxID'),
     continueNative: t('继续转出主币', 'Transfer native coins'),
+    recheckNative: t('重新检查并转出主币', 'Recheck and transfer native coins'),
+    waitingTokens: (count: number) =>
+      t(
+        `正在等待 ${count} 项代币确认上链…`,
+        `Waiting for ${count} token ${count === 1 ? 'confirmation' : 'confirmations'}…`,
+      ),
+    nativeBlocked: t('暂时无法转出主币', 'Native coin transfers unavailable'),
     nativeTitle: t('转出主币前确认', 'Review native coins'),
     nativeBackShort: t('返回', 'Back'),
     nativeRisk: t(
@@ -87,6 +142,10 @@ export function getTransferCopy(locale: string) {
     ),
     nativeOmitted: t('未选择的代币', 'Unselected tokens'),
     nativeFailed: t('转出失败的代币', 'Failed token transfers'),
+    nativeFailedHint: t(
+      '转出主币后，这些代币将留在原地址，之后需先向原地址补充主币支付网络费才能转出。',
+      'These tokens will stay at their original addresses. To move them later, you’ll need to send native coins back to cover network fees.',
+    ),
     unavailableValueCount: (count: number) =>
       zh ? `（${count} 项无法估值）` : ` (${count} unpriced)`,
     nativeConfirm: t('仍要转出主币', 'Transfer'),
@@ -283,6 +342,10 @@ export function getTransferCopy(locale: string) {
         '余额已变化，请重新确认可转出金额。',
         'The balance changed. Review the new amount.',
       ),
+      priorTokenPending: t(
+        '本笔尚未提交，请等待上一笔确认后重试。',
+        'This transfer was not submitted. Retry after the previous transfer confirms.',
+      ),
       uncertain: t(
         '无法核实上次提交结果。为避免重复转出，本次未再次签名。',
         'The previous submission could not be verified. No new signature was requested.',
@@ -306,6 +369,7 @@ export function getTransferCopy(locale: string) {
       higher: t('费用超上限', 'Fee exceeded cap'),
       quote: t('获取费用失败', 'Fee unavailable'),
       amountChanged: t('余额已变化', 'Balance changed'),
+      priorTokenPending: t('等待上一笔确认', 'Awaiting prior transfer'),
       uncertain: t('结果待核实', 'Status unverified'),
       balance: t('网络费不足', 'Insufficient network fee'),
       assetUnpriced: t('代币无报价', 'Token price unavailable'),

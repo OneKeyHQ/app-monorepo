@@ -1,10 +1,18 @@
-import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
-
 import platformEnv from '../platformEnv';
 
 import accountUtils from './accountUtils';
 
 import type { IKeylessMigrationWalletType } from '../logger/scopes/wallet/scenes/keylessMigration';
+
+type ILocalMigrationSourceWallet = {
+  id: string;
+  isMocked?: boolean;
+  deprecated?: boolean;
+  isTemp?: boolean;
+  isKeyless?: boolean;
+  keylessDetails?: string;
+  keylessDetailsInfo?: unknown;
+};
 
 export function resolveMigrationWalletType(
   walletId: string,
@@ -28,10 +36,13 @@ export function isLocalMigrationSourceId(walletId: string): boolean {
   );
 }
 
-export function isLocalMigrationSourceWallet(wallet: IDBWallet): boolean {
+export function isLocalMigrationSourceWallet(
+  wallet: ILocalMigrationSourceWallet,
+): boolean {
   return (
     platformEnv.isLocalDevelopmentBuild === true &&
-    !accountUtils.isWalletDeprecatedOrMocked(wallet) &&
+    !wallet.isMocked &&
+    !wallet.deprecated &&
     !wallet.isTemp &&
     (accountUtils.isKeylessWallet({ walletId: wallet.id }) ||
       (isLocalMigrationSourceId(wallet.id) &&

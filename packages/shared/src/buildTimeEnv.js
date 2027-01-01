@@ -19,7 +19,9 @@ const isExtEdge = process.env.EXT_CHANNEL === 'edge';
 
 const isE2E = process.env.E2E_MODE === 'true';
 const isLocalDevelopmentBuild =
-  process.env.NODE_ENV === 'development' &&
+  (process.env.NODE_ENV === undefined ||
+    process.env.NODE_ENV === '' ||
+    process.env.NODE_ENV === 'development') &&
   !process.env.CI &&
   !process.env.EAS_BUILD &&
   !isE2E;

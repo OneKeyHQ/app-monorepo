@@ -181,8 +181,14 @@ export function KeylessMigrationAddressSetupContent({
                   testID={`keyless-migration-address-setup-${task.role}-subtitle`}
                 >
                   {hasMissingForCard
-                    ? copy.addressSetup.missingDetail(task.missingPairCount)
-                    : copy.addressSetup.addressCount(task.existingAddressCount)}
+                    ? copy.addressSetup.missingDetail(
+                        task.missingPairCount,
+                        task.missingNetworkIds?.length,
+                      )
+                    : copy.addressSetup.addressCount(
+                        task.existingAddressCount,
+                        task.existingNetworkCount,
+                      )}
                 </SizableText>
               </YStack>
             </XStack>

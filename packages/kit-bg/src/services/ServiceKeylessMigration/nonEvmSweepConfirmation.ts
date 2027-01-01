@@ -10,6 +10,8 @@ import {
   type IKeylessMigrationAssetItem as IAsset,
 } from '@onekeyhq/shared/types/keylessMigration';
 
+import { getVaultSettings } from '../../vaults/settings';
+
 import type { IBackgroundApi } from '../../apis/IBackgroundApi';
 
 async function matchesSource(token: IAsset, tx: IOnChainHistoryTx) {
@@ -18,11 +20,20 @@ async function matchesSource(token: IAsset, tx: IOnChainHistoryTx) {
   if (tx.sends?.length) {
     // A transaction may pay for several unrelated transfers. Neither its
     // fee payer nor a sender of another asset identifies this token's owner.
-    if (!tokenAddress) return false;
+    if (!token.isNative && !tokenAddress) return false;
+    const utxo =
+      tx.sends.some((send) => typeof send.isOwn === 'boolean') &&
+      (await getVaultSettings({ networkId: token.networkId })).isUtxo;
     for (const send of tx.sends) {
-      if (!send.isNative && send.token?.trim() === tokenAddress) {
+      const matches = token.isNative
+        ? (send.isNative ?? (!send.token || send.token.trim() === tokenAddress))
+        : !send.isNative && send.token?.trim() === tokenAddress;
+      if (matches) {
+        // Account-scoped UTXO history can identify a derived input even
+        // when it differs from the main address.
+        if (utxo && send.isOwn === true) return true;
         const sender = send.from?.trim();
-        if (sender) senders.add(sender);
+        if (sender && (!utxo || send.isOwn !== false)) senders.add(sender);
       }
     }
     if (!senders.size) return false;
@@ -34,7 +45,11 @@ async function matchesSource(token: IAsset, tx: IOnChainHistoryTx) {
     senders.add(from);
   }
   if (senders.has(sourceAddress)) return true;
-  if (!networkUtils.isSolanaNetworkByNetworkId(token.networkId)) return false;
+  if (
+    token.isNative ||
+    !networkUtils.isSolanaNetworkByNetworkId(token.networkId)
+  )
+    return false;
 
   // A sponsored SPL transfer can name only its fee payer and the source
   // token account. Verify the actual associated account for either program.

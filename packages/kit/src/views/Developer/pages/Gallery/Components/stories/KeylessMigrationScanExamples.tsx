@@ -4,7 +4,10 @@ import { useIntl } from 'react-intl';
 
 import { Select, Stack } from '@onekeyhq/components';
 import type { IKeylessMigrationScanningContentProps } from '@onekeyhq/kit/src/views/KeylessMigration/components/KeylessMigrationScanningContent';
-import { EKeylessMigrationPhase } from '@onekeyhq/shared/types/keylessMigration';
+import {
+  EKeylessMigrationPhase,
+  type IKeylessMigrationFilteredToken,
+} from '@onekeyhq/shared/types/keylessMigration';
 
 const EXAMPLES = [
   ['partial', '0 项 · 部分查询失败', 'Empty · partial failure'],
@@ -14,6 +17,11 @@ const EXAMPLES = [
   ['interrupted', '扫描异常中断', 'Scan interrupted'],
   ['holdings', '仅有特殊持仓', 'Other holdings only'],
   ['filtered', '仅有高风险代币', 'Filtered tokens only'],
+  [
+    'filteredWithAssets',
+    '有资产 · 已过滤高风险代币',
+    'Assets · high-risk tokens filtered',
+  ],
   ['stoppedEmpty', '0 项 · 中途停止', 'Empty · stopped'],
   ['stoppedEarly', '首次查询前停止', 'Stopped before first check'],
   ['found', '有资产 · 部分查询失败', 'Assets · partial failure'],
@@ -40,7 +48,10 @@ const FAILURES = [
   errorMessage: index === 0 ? 'RPC timeout' : 'Balance query failed',
 }));
 
-export function useScanExamples(onComplete: () => void) {
+export function useScanExamples(
+  onComplete: () => void,
+  filteredTokens: IKeylessMigrationFilteredToken[],
+) {
   const zh = useIntl().locale.toLowerCase().startsWith('zh');
   const [example, setExample] = useState<IExample>('scanning');
   const [autoAdvanced, setAutoAdvanced] = useState(false);
@@ -67,7 +78,10 @@ export function useScanExamples(onComplete: () => void) {
   else if (['partial', 'found', 'mixed'].includes(example))
     failures = FAILURES.slice(0, 2);
   const running = example === 'scanning' || example === 'stopping';
-  const found = running || ['found', 'stopped', 'mixed'].includes(example);
+  const found =
+    running ||
+    ['found', 'stopped', 'mixed', 'filteredWithAssets'].includes(example);
+  const filtered = example === 'filtered' || example === 'filteredWithAssets';
   const retry = () => {
     if (recovery === 'again') {
       setRetried(true);
@@ -102,7 +116,8 @@ export function useScanExamples(onComplete: () => void) {
     foundAssetCount: found ? 4 : 0,
     remainingNetworkIds: pending,
     failedScans: failures,
-    filteredRiskyCount: example === 'filtered' ? 2 : 0,
+    filteredRiskyCount: filtered ? filteredTokens.length : 0,
+    filteredRiskyTokens: filtered ? filteredTokens : undefined,
     nonDirectHoldings:
       example === 'holdings'
         ? {

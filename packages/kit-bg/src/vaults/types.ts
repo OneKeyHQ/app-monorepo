@@ -913,6 +913,9 @@ export type ITokenApproveInfo = {
 export interface IUpdateUnsignedTxParams {
   unsignedTx: IUnsignedTxPro;
   feeInfo?: IFeeInfoUnit;
+  // Native Max transfers that spend the entire gas coin must bind the
+  // resolved payment to the approved balance (including fees).
+  approvedGrossBalance?: string;
   feeInfoEditable?: boolean;
   nonceInfo?: { nonce: number };
   tokenApproveInfo?: ITokenApproveInfo;

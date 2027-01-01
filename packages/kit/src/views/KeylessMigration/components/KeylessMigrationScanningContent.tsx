@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -10,6 +10,11 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { AccountAvatar } from '@onekeyhq/kit/src/components/AccountAvatar';
+import { NetworkAvatarBase } from '@onekeyhq/kit/src/components/NetworkAvatar';
+import { WalletAvatar } from '@onekeyhq/kit/src/components/WalletAvatar';
+import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
+import { getListedNetworkMap } from '@onekeyhq/shared/src/config/networkIds';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EKeylessMigrationPhase } from '@onekeyhq/shared/types/keylessMigration';
 
@@ -19,6 +24,7 @@ import {
   type IScanResultProps,
   KeylessMigrationScanResult,
 } from './KeylessMigrationScanResult';
+import { getMigrationAccountAvatarProps } from './MigrationAccountListContent';
 
 const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 // Keep the longer network action on one line in narrow modals.
@@ -32,8 +38,14 @@ const reselectButtonMd = {
 export type IKeylessMigrationScanningContentProps = IScanResultProps & {
   stage: 'scanning' | 'stopping' | 'stopped' | 'completed' | 'failed';
   phase: EKeylessMigrationPhase;
+  sourceWallet?: IDBWallet;
   scanCurrentAccountName?: string;
+  scanCurrentIndexedAccountId?: string;
+  scanCurrentAccountIdHash?: string;
+  scanCurrentImportedAddress?: string;
   scanCurrentNetworkName?: string;
+  scanCurrentNetworkId?: string;
+  scanCurrentNetworkLogoURI?: string;
 };
 
 export function KeylessMigrationScanningContent({
@@ -41,8 +53,14 @@ export function KeylessMigrationScanningContent({
   phase,
   scanScannedCount,
   scanTotalCount,
+  sourceWallet,
   scanCurrentAccountName,
+  scanCurrentIndexedAccountId,
+  scanCurrentAccountIdHash,
+  scanCurrentImportedAddress,
   scanCurrentNetworkName,
+  scanCurrentNetworkId,
+  scanCurrentNetworkLogoURI,
   foundAssetCount,
   ...resultProps
 }: IKeylessMigrationScanningContentProps) {
@@ -91,37 +109,95 @@ export function KeylessMigrationScanningContent({
       testID="keyless-migration-scanning-view"
     >
       {/* Equal space on either side keeps the bar centered as the text changes. */}
-      <XStack
+      <YStack
         flex={1}
         flexBasis={0}
         minHeight={0}
         w="100%"
         maxWidth={320}
-        alignItems="flex-end"
-        justifyContent="center"
-        gap="$1"
+        justifyContent="flex-end"
         testID="keyless-migration-scan-detail-text"
       >
-        <SizableText
-          size="$headingMd"
-          numberOfLines={1}
-          ellipsizeMode="tail"
-          minWidth={0}
-          flexShrink={1}
+        <XStack
+          alignItems="center"
+          justifyContent="center"
+          gap="$1.5"
+          minHeight="$6"
         >
-          {account || network || status}
-        </SizableText>
-        {account && network ? (
-          <SizableText
-            size="$headingMd"
-            numberOfLines={1}
-            maxWidth="60%"
-            flexShrink={0}
-          >
-            {`· ${network}`}
-          </SizableText>
-        ) : null}
-      </XStack>
+          {account ? (
+            <XStack alignItems="center" gap="$2" flexShrink={1} minWidth={0}>
+              {scanCurrentIndexedAccountId || scanCurrentImportedAddress ? (
+                <AccountAvatar
+                  key={
+                    scanCurrentIndexedAccountId ?? scanCurrentImportedAddress
+                  }
+                  {...getMigrationAccountAvatarProps({
+                    id: scanCurrentIndexedAccountId ?? '',
+                    idHash: scanCurrentAccountIdHash,
+                    name: account,
+                    isIndexedAccount: !!scanCurrentIndexedAccountId,
+                    addressPreview: scanCurrentImportedAddress,
+                  })}
+                  wallet={sourceWallet}
+                  size="small"
+                  compactWalletBadge
+                  loadingStrategy="static"
+                  loading={<AccountAvatar.Loading w="$6" h="$6" />}
+                />
+              ) : (
+                <WalletAvatar wallet={sourceWallet} size="$6" />
+              )}
+              <SizableText
+                size="$headingMd"
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                flexShrink={1}
+                minWidth={0}
+              >
+                {account}
+              </SizableText>
+            </XStack>
+          ) : null}
+          {account && network ? (
+            <SizableText size="$headingMd" color="$textSubdued">
+              ·
+            </SizableText>
+          ) : null}
+          {network ? (
+            <XStack
+              alignItems="center"
+              gap="$1.5"
+              maxWidth={account ? '50%' : '100%'}
+              minWidth={0}
+            >
+              <NetworkAvatarBase
+                size="$6"
+                networkName={network}
+                logoURI={
+                  scanCurrentNetworkLogoURI ||
+                  (scanCurrentNetworkId &&
+                    getListedNetworkMap()[scanCurrentNetworkId]?.logoURI) ||
+                  ''
+                }
+              />
+              <SizableText
+                size="$headingMd"
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                flexShrink={1}
+                minWidth={0}
+              >
+                {network}
+              </SizableText>
+            </XStack>
+          ) : null}
+          {!account && !network ? (
+            <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
+              {status}
+            </SizableText>
+          ) : null}
+        </XStack>
+      </YStack>
       <Progress
         w="100%"
         maxWidth={320}
@@ -130,17 +206,15 @@ export function KeylessMigrationScanningContent({
         value={scanProgressPct}
       />
       <YStack flex={1} flexBasis={0} minHeight={0} w="100%" alignItems="center">
-        {hasProgress ? (
-          <SizableText
-            size="$bodySm"
-            color="$textSubdued"
-            textAlign="center"
-            fontVariant={TABULAR_NUMS}
-            testID="keyless-migration-scan-progress-text"
-          >
-            {copy.step3.scanningProgress(scanScannedCount, scanTotalCount)}
-          </SizableText>
-        ) : null}
+        <SizableText
+          size="$bodySm"
+          color="$textSubdued"
+          textAlign="center"
+          fontVariant={TABULAR_NUMS}
+          testID="keyless-migration-scan-progress-text"
+        >
+          {copy.step3.scannedAssets(foundAssetCount)}
+        </SizableText>
       </YStack>
     </YStack>
   );
@@ -174,48 +248,11 @@ export function KeylessMigrationScanningFooter({
     () => getKeylessMigrationCopy(intl.locale),
     [intl.locale],
   );
-  const dialogRef = useRef<ReturnType<typeof Dialog.show> | undefined>(
-    undefined,
-  );
-  // The scan keeps running while the prompt is open. A finished scan owns
-  // the result screen, even if the user hasn't answered the prompt yet.
-  useEffect(() => {
-    if (!canStop) return;
-    return () => {
-      const dialog = dialogRef.current;
-      dialogRef.current = undefined;
-      void dialog?.close();
-    };
-  }, [canStop]);
-
-  const confirmStop = () => {
-    if (!canStop || dialogRef.current) return;
-    const dialog = Dialog.show({
-      tone: 'warning',
-      title: copy.step5.stopTitle,
-      description: copy.step5.stopDescription,
-      onConfirmText: copy.addressSetup.continueScanning,
-      onCancelText: copy.step5.stopScan,
-      showExitButton: false,
-      disableDrag: true,
-      dismissOnOverlayPress: false,
-      onCancel: (close) => {
-        if (dialogRef.current !== dialog) return;
-        dialogRef.current = undefined;
-        onStopScan();
-        void close();
-      },
-      onClose: () => {
-        if (dialogRef.current === dialog) dialogRef.current = undefined;
-      },
-    });
-    dialogRef.current = dialog;
-  };
 
   if (stage === 'scanning' || stage === 'stopping') {
     return (
       <Page.FooterActions
-        onConfirm={confirmStop}
+        onConfirm={onStopScan}
         onConfirmText={copy.step5.stopScan}
         confirmButtonProps={{
           variant: 'secondary',

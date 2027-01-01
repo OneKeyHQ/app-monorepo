@@ -46,11 +46,13 @@ export function KeylessMigrationExitPrevent({
   shouldPreventRemove = true,
   allowStepBack = true,
   onStepBack,
+  onRequestExit,
   onConfirm,
 }: {
   shouldPreventRemove?: boolean;
   allowStepBack?: boolean;
   onStepBack?: () => void;
+  onRequestExit?: () => void;
   onConfirm?: () => Promise<void> | void;
 }) {
   const intl = useIntl();
@@ -133,6 +135,7 @@ export function KeylessMigrationExitPrevent({
       if (allowStepBack && state && state.index > 0) {
         return false;
       }
+      onRequestExit?.();
       Alert.alert(
         copy.exitConfirm.title,
         copy.exitConfirm.description,
@@ -172,6 +175,7 @@ export function KeylessMigrationExitPrevent({
     isFocused,
     navigation,
     onConfirm,
+    onRequestExit,
     reactNavigation,
     shouldPreventRemove,
   ]);
@@ -202,6 +206,8 @@ export function KeylessMigrationExitPrevent({
         return;
       }
 
+      // A prevented back action leaves this route focused while the exit dialog is open.
+      onRequestExit?.();
       // Allow fast in-wizard step back (e.g. Step 2 -> Step 1, Step 3 -> Step 2),
       // while still intercepting whole-modal close (Step 1 close or parent modal goBack).
       if (allowStepBack) {
@@ -257,6 +263,7 @@ export function KeylessMigrationExitPrevent({
       copy.exitConfirm,
       intl,
       onConfirm,
+      onRequestExit,
       onStepBack,
       reactNavigation,
     ],

@@ -244,6 +244,50 @@ describe('Sui Vault custom RPC (gRPC)', () => {
     });
   });
 
+  it('rejects a Sui Max payment selecting only 256 of 257 one-SUI coins', async () => {
+    const vault = createVault();
+    const to = normalizeSuiAddress('0x2');
+    const tx = new Transaction();
+    tx.setSender(senderAddress);
+    tx.transferObjects([tx.gas], to);
+    tx.setGasPayment(
+      Array.from({ length: 256 }, (_, i) => ({
+        objectId: normalizeSuiAddress(i.toString(16)),
+        version: '1',
+        digest: '1'.repeat(32),
+      })),
+    );
+    const debit = {
+      address: senderAddress,
+      coinType: SUI_TYPE_ARG,
+      amount: '-256000000000',
+    };
+    const simulateTransaction = jest.fn().mockResolvedValue({
+      Transaction: { status: { success: true }, balanceChanges: [debit] },
+    });
+    jest.spyOn(vault, 'getClient').mockResolvedValue({
+      core: { simulateTransaction },
+    } as unknown as IOneKeySuiClient);
+    await expect(
+      vault.updateUnsignedTx({
+        unsignedTx: {
+          encodedTx: { rawTx: await tx.toJSON(), sender: senderAddress },
+          transfersInfo: [{ from: senderAddress, to, amount: '256.9' }],
+        },
+        approvedGrossBalance: '257',
+        feeInfo: {
+          common: {
+            feeDecimals: 9,
+            feeSymbol: 'SUI',
+            nativeDecimals: 9,
+            nativeSymbol: 'SUI',
+          },
+          feeBudget: { budget: '100000000', gasPrice: '1000' },
+        },
+      }),
+    ).rejects.toMatchObject({ data: { failureReason: 'amountChanged' } });
+  });
+
   it('resolves senderless CoinWithBalance intents before estimateFeeByApi, updateUnsignedTx, and buildOkxSwapEncodedTx', async () => {
     const vault = createVault();
     const sender = normalizeSuiAddress('0x1');

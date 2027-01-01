@@ -6,6 +6,8 @@ import {
 } from '@onekeyhq/shared/types/keylessMigration';
 import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
+import { getTransferCopy } from './transfer/transferCopy';
+
 // Centralized user-facing copy for the entire Keyless wallet sunset & asset
 // transfer flow (Home banner, Account Selector badge + dialog, WalletEdit menu,
 // disabled action toasts, legacy Keyless restore dialog, retired logout
@@ -322,16 +324,15 @@ export const KEYLESS_MIGRATION_STEP5_COPY = {
   title: { zh: '扫描结果', en: 'Scan results' },
   scanning: { zh: '扫描中', en: 'Scanning' },
   stopScan: { zh: '停止扫描', en: 'Stop Scan' },
-  stopTitle: { zh: '停止扫描？', en: 'Stop Scan?' },
-  stopDescription: {
-    zh: '已发现的资产会保留。重新扫描时，进度将从零开始。',
-    en: 'Assets found so far will be kept. A new scan will start from the beginning.',
-  },
   stopped: { zh: '扫描已停止', en: 'Scan Stopped' },
   completed: { zh: '扫描完成', en: 'Scan Complete' },
   empty: {
     zh: '本次找到 0 项可转移资产',
     en: '0 transferable assets found',
+  },
+  partialEmpty: {
+    zh: '已扫描部分暂未发现可转移资产',
+    en: 'No transferable assets found yet',
   },
   retryScan: { zh: '重新扫描', en: 'Scan Again' },
   stoppingPartial: {
@@ -443,6 +444,14 @@ export function getKeylessMigrationCopy(locale?: string) {
   const manualNetworkNames = manualNetworks
     .map(({ name }) => name)
     .join(isZh ? '、' : ', ');
+  const addressesAcrossNetworks = (count: number, networks: number) => {
+    const addresses = `${count} ${count === 1 ? 'address' : 'addresses'}`;
+    return networks > 0
+      ? `${addresses} across ${networks} ${networks === 1 ? 'network' : 'networks'}`
+      : addresses;
+  };
+  const assetsFound = (count: number) =>
+    `${count} ${count === 1 ? 'asset' : 'assets'} found`;
 
   return {
     manualTransferNotice: manualNetworkNames
@@ -486,10 +495,8 @@ export function getKeylessMigrationCopy(locale?: string) {
       title: t(KEYLESS_MIGRATION_STEP3_COPY.title),
       scanFailed: t(KEYLESS_MIGRATION_STEP3_COPY.scanFailed),
       preparingScan: t(KEYLESS_MIGRATION_STEP3_COPY.preparingScan),
-      scanningProgress: (successful: number, total: number) =>
-        isZh
-          ? `已成功 ${successful}/${total}，剩余 ${total - successful} 项`
-          : `${successful}/${total} successful · ${total - successful} remaining`,
+      scannedAssets: (count: number) =>
+        isZh ? `已扫出 ${count} 个资产` : assetsFound(count),
     },
     step4: {
       title: t(KEYLESS_MIGRATION_STEP4_COPY.title),
@@ -507,8 +514,10 @@ export function getKeylessMigrationCopy(locale?: string) {
       createAction: t(KEYLESS_MIGRATION_ADDRESS_SETUP_COPY.createAction),
       reviewTitle: t(KEYLESS_MIGRATION_ADDRESS_SETUP_COPY.reviewTitle),
       checkFailed: t(KEYLESS_MIGRATION_ADDRESS_SETUP_COPY.checkFailed),
-      addressCount: (count: number) =>
-        isZh ? `${count} 个地址` : `${count} address${count === 1 ? '' : 'es'}`,
+      addressCount: (count: number, networks = 0) =>
+        isZh
+          ? `${count} 个地址${networks > 0 ? `，覆盖 ${networks} 个网络` : ''}`
+          : addressesAcrossNetworks(count, networks),
       dialogCancelled: t(KEYLESS_MIGRATION_ADDRESS_SETUP_COPY.dialogCancelled),
       retryCreation: t(KEYLESS_MIGRATION_ADDRESS_SETUP_COPY.retryCreation),
       skipAndScan: t(KEYLESS_MIGRATION_ADDRESS_SETUP_COPY.skipAndScan),
@@ -533,10 +542,10 @@ export function getKeylessMigrationCopy(locale?: string) {
           ? `${scan} Assets without a receiving address can’t be transferred this time.`
           : scan;
       },
-      missingDetail: (count: number) =>
+      missingDetail: (count: number, networks = 0) =>
         isZh
-          ? `缺失 ${count} 个地址`
-          : `Missing ${count} address${count === 1 ? '' : 'es'}`,
+          ? `缺少 ${count} 个地址${networks > 0 ? `，涉及 ${networks} 个网络` : ''}`
+          : `Missing ${addressesAcrossNetworks(count, networks)}`,
       progressDetail: (current: number, total: number) =>
         isZh
           ? `正在创建地址 (${current}/${total})`
@@ -556,10 +565,9 @@ export function getKeylessMigrationCopy(locale?: string) {
       title: t(KEYLESS_MIGRATION_STEP5_COPY.title),
       scanning: t(KEYLESS_MIGRATION_STEP5_COPY.scanning),
       stopScan: t(KEYLESS_MIGRATION_STEP5_COPY.stopScan),
-      stopTitle: t(KEYLESS_MIGRATION_STEP5_COPY.stopTitle),
-      stopDescription: t(KEYLESS_MIGRATION_STEP5_COPY.stopDescription),
       stopped: t(KEYLESS_MIGRATION_STEP5_COPY.stopped),
       empty: t(KEYLESS_MIGRATION_STEP5_COPY.empty),
+      partialEmpty: t(KEYLESS_MIGRATION_STEP5_COPY.partialEmpty),
       reselectNetworks: isZh ? '重新选择网络' : 'Change networks',
       noAddresses: isZh ? '未找到可扫描的地址' : 'No addresses to scan',
       checkAddresses: isZh
@@ -577,10 +585,6 @@ export function getKeylessMigrationCopy(locale?: string) {
       retryInterrupted: isZh
         ? '重试后仍未取得扫描结果。'
         : 'The retry returned no results.',
-      checksPartial: (done: number, total: number) =>
-        isZh
-          ? `${done}/${total} 项余额查询成功，其他余额未知。`
-          : `${done} of ${total} balance checks succeeded. Other balances are unknown.`,
       checksFailed: (total: number) => {
         if (isZh) return `${total} 项余额查询全部失败。`;
         return total === 1
@@ -591,6 +595,13 @@ export function getKeylessMigrationCopy(locale?: string) {
         isZh
           ? `已过滤 ${count} 项高风险代币`
           : `${count} high-risk token${count === 1 ? '' : 's'} filtered out`,
+      filteredTokensTitle: (count: number) =>
+        isZh
+          ? `已过滤的高风险代币 (${count})`
+          : `Filtered high-risk tokens (${count})`,
+      filteredTokensHint: isZh
+        ? '为防恶意合约或钓鱼风险，高风险代币不支持一键迁移。如确认属于您的有效资产，请返回钱包主界面手动转出。'
+        : 'To protect against malicious contracts, high-risk tokens are excluded from one-click migration. If you trust any of these assets, transfer them manually from the main wallet.',
       separateHoldings: (names: string[]) =>
         isZh
           ? `${names.join('、')} 需单独处理`
@@ -616,6 +627,9 @@ export function getKeylessMigrationCopy(locale?: string) {
         : 'Some balances were unavailable. Retrying keeps the assets already found.',
       timeout: isZh ? '请求超时' : 'Request timed out',
       balanceQueryFailed: isZh ? '余额查询失败' : 'Balance check failed',
+      noErrorDetails: isZh
+        ? '没有可用的错误详情'
+        : 'No error details available',
       noResultsHint: isZh
         ? '部分网络尚未查完，可能仍有资产。'
         : 'Some networks could not be fully checked and may still hold assets.',
@@ -629,9 +643,7 @@ export function getKeylessMigrationCopy(locale?: string) {
       retryScan: t(KEYLESS_MIGRATION_STEP5_COPY.retryScan),
       stoppingPartial: t(KEYLESS_MIGRATION_STEP5_COPY.stoppingPartial),
       foundAssetsCount: (count: number) =>
-        isZh
-          ? `已发现 ${count} 项资产`
-          : `${count} asset${count === 1 ? '' : 's'} found`,
+        isZh ? `已发现 ${count} 项资产` : assetsFound(count),
     },
     preview: {
       grouped: isZh ? '按链分组' : 'By network',
@@ -1040,6 +1052,16 @@ export function getKeylessMigrationCopy(locale?: string) {
       },
       transferError: (message?: string) => {
         switch (message) {
+          case EKeylessMigrationConfirmationError.NativePending:
+            return getTransferCopy(locale ?? 'en').heldReason(
+              'priorNativePending',
+              true,
+            );
+          case EKeylessMigrationConfirmationError.NativeUnresolved:
+            return getTransferCopy(locale ?? 'en').heldReason(
+              'priorNativeUnresolved',
+              true,
+            );
           case EKeylessMigrationConfirmationError.Timeout:
             return isZh
               ? '等待代币转账确认超时，原生币未转出。重试会重新查询确认状态，不会重复发送已提交的代币交易。'

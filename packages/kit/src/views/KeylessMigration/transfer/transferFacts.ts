@@ -23,6 +23,14 @@ import type { ITransferCopy } from './transferCopy';
 
 export type ITransferAsset = IAsset & { previousFailure?: IAsset };
 
+export function transferReceipt(item: IAsset, copy: ITransferCopy) {
+  // A hash derived during signing is not evidence of a broadcast.
+  if (item.status === Status.Signed) return { value: copy.simulated };
+  if (item.status !== Status.Succeeded) return undefined;
+  const txid = item.txid?.trim() || undefined;
+  return { txid, value: txid ?? '--' };
+}
+
 export function transferReason(item: ITransferAsset, stage: IMigrationStage) {
   if (isMigrationSubmitted(item)) return 'submitted';
   if (item.status === Status.Failed || item.previousFailure) return 'failed';
@@ -81,7 +89,7 @@ export function transferExplanation(
         ? copy.failure[item.failureReason]
         : item.errorMessage || copy.failed;
     case 'submitted':
-      return copy.submitted;
+      return undefined;
     default:
       return copy.feeHelp;
   }

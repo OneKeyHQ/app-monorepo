@@ -75,6 +75,7 @@ export type IStoredMigrationPlanState = {
     items: IKeylessMigrationAssetItem[];
     retry: boolean;
     authorized: boolean;
+    reservedFailedGasByGroup: Map<string, BigNumber>;
     startRequestId?: string;
     signOnly: boolean;
     includeNativeGasSweep: boolean;
@@ -154,6 +155,7 @@ export async function prepareNativeTransfers({
   signal,
   assets,
   serviceSend,
+  readNativeBalance,
   prepare,
   assertCurrent,
 }: {
@@ -162,7 +164,11 @@ export async function prepareNativeTransfers({
   signal: AbortSignal;
   assets: IKeylessMigrationAssetItem[];
   serviceSend: IBackgroundApi['serviceSend'];
-  prepare: (item: IKeylessMigrationAssetItem) => Promise<INativeSweep>;
+  readNativeBalance: (item: IKeylessMigrationAssetItem) => Promise<BigNumber>;
+  prepare: (
+    item: IKeylessMigrationAssetItem,
+    balance: BigNumber,
+  ) => Promise<INativeSweep>;
   assertCurrent: () => void;
 }) {
   const send: IKeylessMigrationAssetItem[] = [];
@@ -188,14 +194,24 @@ export async function prepareNativeTransfers({
           ...snapshotAsset(item),
           status: Status.Failed,
           failureReason: 'uncertain',
+          nativeSkipReason: 'priorNativeUnresolved',
         });
         return;
       }
       assertCurrent();
     }
+    const balance = await waitForSweepRead(
+      readNativeBalance(item),
+      signal,
+    ).catch(() => undefined);
+    assertCurrent();
+    if (!balance) {
+      blocked.push(heldSweep(item, 'nativeBalanceUnavailable'));
+      return;
+    }
     let sweep: INativeSweep;
     try {
-      sweep = await waitForSweepRead(prepare(item), signal);
+      sweep = await waitForSweepRead(prepare(item, balance), signal);
     } catch {
       assertCurrent();
       blocked.push({
@@ -405,6 +421,7 @@ export function beginMigrationBatch(
     items: queue,
     retry,
     authorized: false,
+    reservedFailedGasByGroup: new Map(),
     startRequestId: request.startRequestId,
     runItemIds: queue.map((row) => row.id),
     approvedRiskIds,

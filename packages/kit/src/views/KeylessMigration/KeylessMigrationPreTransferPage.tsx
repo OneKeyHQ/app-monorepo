@@ -53,6 +53,7 @@ import {
   showNativeApproval,
 } from './transfer/TransferReview';
 import { useFeeSelection } from './transfer/useFeeSelection';
+import { useNativeReview } from './transfer/useNativeReview';
 import { useMigrationSubsidyLogin } from './useMigrationSubsidy';
 
 import type { RouteProp } from '@react-navigation/native';
@@ -192,15 +193,12 @@ function PreTransferPlan({ params }: { params: IRouteProp['params'] }) {
     undefined,
   );
   const quoteRefreshSeqRef = useRef(0);
-  const pendingNativeReview = useRef<string | undefined>(undefined);
-  const interruptNativeReview = useCallback(() => {
-    const reviewRequestId = pendingNativeReview.current;
-    if (!reviewRequestId) return;
-    pendingNativeReview.current = undefined;
-    void backgroundApiProxy.serviceKeylessMigration
-      .pauseMigration({ planId, reviewRequestId })
-      .catch(() => undefined);
-  }, [planId]);
+  const {
+    prepare: prepareNativeReview,
+    interrupt: interruptNativeReview,
+    preparing: preparingNative,
+    remaining,
+  } = useNativeReview(planId);
   const quoteRefreshTaskRef = useRef<
     | Promise<{ downgradedCount: number; plan?: IKeylessMigrationPlan }>
     | undefined
@@ -221,7 +219,6 @@ function PreTransferPlan({ params }: { params: IRouteProp['params'] }) {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      interruptNativeReview();
       const pending = startLock.current;
       startLock.current = undefined;
       if (pending && !pending.entered) {
@@ -232,7 +229,7 @@ function PreTransferPlan({ params }: { params: IRouteProp['params'] }) {
       estimateRun.current += 1;
       cancelQuoteRefresh(planId);
     };
-  }, [cancelQuoteRefresh, interruptNativeReview, planId]);
+  }, [cancelQuoteRefresh, planId]);
 
   const runFeeEstimation = useCallback(
     async (
@@ -404,7 +401,8 @@ function PreTransferPlan({ params }: { params: IRouteProp['params'] }) {
   const { setReview } = reviewState;
   const fees = useFeeSelection(plan, signOnly);
   const { reconcileQuoteRefresh, unlockItems } = fees;
-  const [preparing, setPreparing] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const preparing = starting || preparingNative;
   const planRef = useRef(plan);
   planRef.current = plan;
   const chosenRef = useRef(fees.chosen);
@@ -685,10 +683,10 @@ function PreTransferPlan({ params }: { params: IRouteProp['params'] }) {
       const pending = startLock.current;
       if (pending?.id !== id || pending.entered) return;
       startLock.current = undefined;
-      setPreparing(false);
+      setStarting(false);
     };
     startLock.current = { id, enter, entered: false };
-    setPreparing(true);
+    setStarting(true);
     // The progress atom signals authorization before the first item. The final
     // snapshot also covers fast batches whose intermediate renders were batched.
     void backgroundApiProxy.serviceKeylessMigration
@@ -764,51 +762,37 @@ function PreTransferPlan({ params }: { params: IRouteProp['params'] }) {
       });
       return;
     }
-    const prepareReview = async () => {
+    const prepareReview = async (ids: string[]) => {
       if (!mountedRef.current || modeRef.current !== signOnly) return undefined;
-      const reviewRequestId = generateUUID();
-      pendingNativeReview.current = reviewRequestId;
-      try {
-        const review =
-          await backgroundApiProxy.serviceKeylessMigration.prepareMigrationNativeReview(
-            { planId, selectedItemIds, signOnly, reviewRequestId },
-          );
-        return pendingNativeReview.current === reviewRequestId
-          ? review
-          : undefined;
-      } catch (error) {
-        if (pendingNativeReview.current === reviewRequestId) throw error;
+      const review = await prepareNativeReview({
+        selectedItemIds: ids,
+        signOnly,
+      });
+      if (!review || !mountedRef.current || modeRef.current !== signOnly)
         return undefined;
-      } finally {
-        if (pendingNativeReview.current === reviewRequestId)
-          pendingNativeReview.current = undefined;
-      }
-    };
-    setPreparing(true);
-    void prepareReview()
-      .then((review) => {
-        if (!review || !mountedRef.current || modeRef.current !== signOnly)
-          return;
-        if (review.reconciled?.length) {
-          const accepted = new Map(
-            review.reconciled.map((row) => [row.id, row]),
-          );
-          setPlan(
-            (current) =>
-              current && {
-                ...current,
-                previousItems: [
-                  ...(current.previousItems ?? []).filter(
-                    (row) => !accepted.has(row.id),
-                  ),
-                  ...accepted.values(),
-                ],
-                retainedNative: current.retainedNative?.filter(
+      if (review.reconciled?.length) {
+        const accepted = new Map(review.reconciled.map((row) => [row.id, row]));
+        setPlan(
+          (current) =>
+            current && {
+              ...current,
+              previousItems: [
+                ...(current.previousItems ?? []).filter(
                   (row) => !accepted.has(row.id),
                 ),
-              },
-          );
-        }
+                ...accepted.values(),
+              ],
+              retainedNative: current.retainedNative?.filter(
+                (row) => !accepted.has(row.id),
+              ),
+            },
+        );
+      }
+      return review;
+    };
+    void prepareReview(selectedItemIds)
+      .then((review) => {
+        if (!review) return;
         showNativeApproval({
           copy: labels,
           review,
@@ -831,10 +815,7 @@ function PreTransferPlan({ params }: { params: IRouteProp['params'] }) {
           title: copy.progress.batchInterrupted,
           message: error instanceof Error ? error.message : String(error),
         }),
-      )
-      .finally(() => {
-        if (mountedRef.current) setPreparing(false);
-      });
+      );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     cancelQuoteRefresh,
@@ -844,6 +825,7 @@ function PreTransferPlan({ params }: { params: IRouteProp['params'] }) {
     fees.payable,
     fees.shortfalls,
     interruptNativeReview,
+    prepareNativeReview,
     labels,
     nativeConfirmation,
     navigation,
@@ -960,6 +942,7 @@ function PreTransferPlan({ params }: { params: IRouteProp['params'] }) {
         estimatePaused={isEstimatePaused}
         onToggleEstimate={estimateId ? toggleEstimate : undefined}
         preparing={preparing || refreshingGasTopUp || awaitingQuoteRefresh}
+        waitingTokens={remaining}
         refreshingSubsidy={refreshingSubsidy}
         estimateErrorMessage={estimateErrorMessage}
         retryItemIds={retryItemIds}
@@ -998,6 +981,7 @@ function PreTransferPlan({ params }: { params: IRouteProp['params'] }) {
         />
       ) : null}
       <KeylessMigrationExitPrevent
+        onRequestExit={interruptNativeReview}
         onStepBack={funding ? backToReview : backToSelection}
       />
     </Page>

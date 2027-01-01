@@ -65,6 +65,7 @@ type IProps = {
   onToggleEstimate?: () => void;
   refreshingSubsidy?: boolean;
   preparing?: boolean;
+  waitingTokens?: number;
   retryItemIds?: string[];
   estimateErrorMessage?: string;
   quoteStale?: boolean;
@@ -226,6 +227,7 @@ export function KeylessMigrationPreTransferContent(props: IProps) {
     onToggleEstimate,
     refreshingSubsidy,
     preparing,
+    waitingTokens,
     retryItemIds,
     quoteStale,
     refreshingQuotes,
@@ -322,7 +324,8 @@ export function KeylessMigrationPreTransferContent(props: IProps) {
   const left = fees.chosen.some((r) => !r.isNative)
     ? labels.submitTokens
     : labels.continueNative;
-  const nextText = fees.selected.size && !nativeOnly ? left : labels.submit;
+  const action = fees.selected.size && !nativeOnly ? left : labels.submit;
+  const nextText = waitingTokens ? labels.waitingTokens(waitingTokens) : action;
   const rows =
     plan && estimating ? estimatingRows(plan, feeProgress) : fees.rows;
   const retryIds = retryItemIds && new Set(retryItemIds);

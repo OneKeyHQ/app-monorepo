@@ -10,7 +10,7 @@ export function TransferResultFooter({
   chosen,
   failedCount,
   busy,
-  preparingNative,
+  waitingTokens,
   onRetry,
   onNative,
   onReviewAssets,
@@ -19,25 +19,28 @@ export function TransferResultFooter({
   chosen: IAsset[];
   failedCount: number;
   busy?: boolean;
-  preparingNative?: boolean;
+  waitingTokens?: number;
   onRetry: (items: IAsset[]) => void;
   onNative?: () => void;
   onReviewAssets: () => void;
 }) {
   // The native risk dialog already offers a route back to the full inventory.
   const retryPrimary = failedCount > 0 && !onNative;
+  const nativeLabel = waitingTokens
+    ? copy.waitingTokens(waitingTokens)
+    : copy.recheckNative;
   const review = (
     <Button
       size="medium"
-      textEllipsis
+      textEllipsis={!onNative}
       $md={{ flexGrow: 1, px: '$2' }}
       variant={retryPrimary ? 'secondary' : 'primary'}
       testID={onNative ? 'migration-native-review' : 'migration-back-to-assets'}
-      disabled={busy || preparingNative}
-      loading={!!preparingNative}
+      disabled={busy}
+      loading={waitingTokens !== undefined}
       onPress={onNative ?? onReviewAssets}
     >
-      {onNative ? copy.continueNative : copy.reviewAssets}
+      {onNative ? nativeLabel : copy.reviewAssets}
     </Button>
   );
   const retry = failedCount ? (
@@ -55,6 +58,7 @@ export function TransferResultFooter({
   ) : undefined;
   return (
     <Page.FooterActions
+      stacked={!!onNative && !!failedCount}
       gap="$2"
       $md={{ px: '$4', py: '$3', minHeight: '$14' }}
       buttonContainerProps={{ justifyContent: 'flex-end', flexShrink: 0 }}

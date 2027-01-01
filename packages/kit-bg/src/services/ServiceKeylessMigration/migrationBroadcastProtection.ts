@@ -17,11 +17,18 @@ export type IWaitForLookup = (start: ITryLookup) => Promise<IResult>;
 export type IProtectedBroadcast = {
   uuid: string;
   token: IAsset;
+  sequence?: number;
   result?: IResult;
 };
 
 export function sweepSourceKey(row: IAsset) {
   return `${row.sourceWalletId}|${migrationFundingKey(row)}`;
+}
+
+// The same native balance can appear under more than one account or wallet.
+// Keep token receipts and sequence checks in their original wallet scope.
+function broadcastKey(row: IAsset) {
+  return row.isNative ? migrationFundingKey(row) : sweepSourceKey(row);
 }
 
 // Keep queued work local to a single review. A saturated network must
@@ -73,19 +80,43 @@ export function createBroadcastReview(
 export class MigrationBroadcastProtection {
   private readonly inFlight = new Map<string, Promise<IResult>>();
 
+  // A settled receipt can leave the registry before the account RPC catches
+  // up. Keep the used sequence independently of any target's retry rights.
+  private readonly lastSequenceBySource = new Map<string, number>();
+
+  // Balances can lag a successful receipt across target changes and reopens.
+  // Keep the source-only evidence, separate from broadcasts awaiting a verdict.
+  private readonly confirmedSweeps = new Map<string, IAsset>();
+
   private readonly bySource = new Map<
     string,
     Map<string, IProtectedBroadcast>
   >();
 
-  track(uuid: string, item: IAsset) {
+  lastSequence(item: IAsset) {
+    return this.lastSequenceBySource.get(sweepSourceKey(item));
+  }
+
+  recordSequence(item: IAsset, sequence: number) {
     const key = sweepSourceKey(item);
+    this.lastSequenceBySource.set(
+      key,
+      Math.max(sequence, this.lastSequenceBySource.get(key) ?? 0),
+    );
+  }
+
+  track(uuid: string, item: IAsset, sequence?: number) {
+    const key = broadcastKey(item);
     const source =
       this.bySource.get(key) ?? new Map<string, IProtectedBroadcast>();
     const existing = source.get(uuid);
     if (existing) return existing;
+    const txid = item.status === Status.Succeeded ? item.txid : undefined;
     const record: IProtectedBroadcast = {
       uuid,
+      sequence,
+      // Acknowledgement skips UUID recovery, never the receipt check.
+      result: txid ? { status: Verdict.Broadcast, txid } : undefined,
       token: {
         id: item.id,
         sourceWalletId: item.sourceWalletId,
@@ -101,12 +132,13 @@ export class MigrationBroadcastProtection {
         balance: item.balance,
         balanceParsed: item.balanceParsed,
         fiatValue: '0',
-        isNative: false,
-        isNativeMaxSweep: false,
+        isNative: item.isNative,
+        isNativeMaxSweep: item.isNativeMaxSweep,
         payer: item.payer,
         usesTronEnergySubsidy: item.usesTronEnergySubsidy,
-        status: Status.Failed,
-        failureReason: 'uncertain',
+        status: txid ? Status.Succeeded : Status.Failed,
+        txid,
+        failureReason: txid ? undefined : 'uncertain',
         // A foreign target's evidence is never a retryable transfer.
         excludedFromRun: true,
       },
@@ -114,6 +146,22 @@ export class MigrationBroadcastProtection {
     source.set(uuid, record);
     this.bySource.set(key, source);
     return record;
+  }
+
+  nativeSweeps(coin: IAsset) {
+    return Array.from(
+      this.bySource.get(migrationFundingKey(coin))?.values() ?? [],
+    );
+  }
+
+  confirmedSweep(coin: IAsset) {
+    return this.confirmedSweeps.get(migrationFundingKey(coin));
+  }
+
+  recordConfirmedSweep(token: IAsset) {
+    if (!token.isNative || !token.isNativeMaxSweep || !token.txid) return;
+    this.confirmedSweeps.set(migrationFundingKey(token), token);
+    this.settled(token);
   }
 
   forSources(coins: IAsset[]) {
@@ -131,7 +179,7 @@ export class MigrationBroadcastProtection {
   }
 
   private release(record: IProtectedBroadcast) {
-    const key = sweepSourceKey(record.token);
+    const key = broadcastKey(record.token);
     const source = this.bySource.get(key);
     if (source?.get(record.uuid) !== record) return;
     source.delete(record.uuid);
@@ -182,6 +230,9 @@ export class MigrationBroadcastProtection {
     if (verdict.status === Verdict.NotBroadcast) {
       this.release(record);
     } else if (verdict.status === Verdict.Broadcast && verdict.txid?.trim()) {
+      // A different target can resolve this UUID after its owner has closed.
+      if (record.sequence !== undefined)
+        this.recordSequence(token, record.sequence);
       // A broadcast verdict only changes the check from UUID to receipt.
       // A further rescan must not lose a pending transaction.
       record.token = {
@@ -199,7 +250,7 @@ export class MigrationBroadcastProtection {
 
   settled(token: IAsset) {
     if (!token.txid) return;
-    const source = this.bySource.get(sweepSourceKey(token));
+    const source = this.bySource.get(broadcastKey(token));
     if (!source) return;
     for (const record of source.values()) {
       if (record.token.txid === token.txid) this.release(record);

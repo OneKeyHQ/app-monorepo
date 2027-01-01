@@ -32,6 +32,7 @@ import {
   getApprovedFeeCapDisplay,
   shortTransferNumber,
   transferReason,
+  transferReceipt,
 } from './transferFacts';
 
 import type { ITransferCopy } from './transferCopy';
@@ -131,7 +132,8 @@ function FeeOrState({
   narrow,
 }: IRowProps) {
   const reason = transferReason(item, stage);
-  const quoted = stage === 'ready' || stage === 'estimating';
+  const receipt = transferReceipt(item, copy);
+  const quoted = !receipt && (stage === 'ready' || stage === 'estimating');
   const quote = getDisplayFeeQuote(item);
   const sponsored = isMigrationSponsored(item);
   const failureReason =
@@ -139,7 +141,9 @@ function FeeOrState({
       ? (item.previousFailure ?? item).failureReason
       : undefined;
   let label = reason === 'placeholder' ? `${copy.fee} --` : copy[reason];
-  if (failureReason) {
+  if (receipt) {
+    label = `${copy.txid} ${receipt.txid ? shorten(receipt.txid, narrow) : receipt.value}`;
+  } else if (failureReason) {
     label = copy.failureShort[failureReason];
   }
   const cap = quoted ? getApprovedFeeCapDisplay(item) : undefined;
@@ -208,7 +212,10 @@ function FeeOrState({
         <SizableText
           {...subtle}
           textAlign="right"
-          color={reasonColor(reason)}
+          numberOfLines={receipt ? 2 : 1}
+          color={
+            item.status === Status.Signed ? '$textInfo' : reasonColor(reason)
+          }
           fontSize={narrow ? 11 : 12}
           flexShrink={1}
         >
@@ -366,7 +373,7 @@ export function TransferAssetRow(props: IRowProps) {
         tokenImageUri={
           item.logoURI || (item.isNative ? item.networkLogoURI : undefined)
         }
-        networkImageUri={flat ? item.networkLogoURI : undefined}
+        networkImageUri={item.networkLogoURI}
         symbol={item.symbol}
         size="md"
       />

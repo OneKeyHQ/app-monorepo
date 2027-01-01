@@ -610,6 +610,10 @@ export interface IAppEventBusPayload {
   // runtime, so the main runtime must sign out its own in-memory keyless
   // client copy when this arrives.
   [EAppEventBusNames.KeylessAuthSessionCleared]: undefined;
+  [EAppEventBusNames.KeylessMigrationTokenConfirmations]: {
+    reviewRequestId: string;
+    remaining: number;
+  };
   [EAppEventBusNames.PrimeAuthSessionSourceCommitted]: {
     authSessionSource: EPrimeAuthSessionSource;
     callerName: string;

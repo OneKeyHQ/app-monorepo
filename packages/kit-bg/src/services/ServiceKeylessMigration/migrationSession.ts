@@ -102,6 +102,7 @@ export function confirmNativeReview(
 type IAttempt = {
   uuid: string;
   source: IAsset;
+  sequence?: number;
   uncertain: boolean;
   protection?: IProtectedBroadcast;
 };
@@ -138,12 +139,18 @@ export class MigrationSession {
     return [...this.history.values()].filter(isMigrationSubmitted);
   }
 
+  previousNonce(item: IAsset) {
+    const local = this.lastNonceByGroup.get(migrationFundingKey(item));
+    const shared = this.broadcasts.lastSequence(item);
+    return shared === undefined ? local : Math.max(shared, local ?? 0);
+  }
+
   completed(item: IAsset) {
     const old = this.history.get(item.id);
     return !!old && isMigrationSubmitted(old);
   }
 
-  attempt(item: IAsset) {
+  attempt(item: IAsset): IAttempt {
     const existing = this.attempts.get(item.id);
     if (existing) {
       const amountChanged = !new BigNumber(existing.source.balanceParsed).eq(
@@ -182,6 +189,34 @@ export class MigrationSession {
     return this.attempts.get(record.token.id)?.protection === record;
   }
 
+  priorSweeps(coin: IAsset) {
+    // An attempt on this exact row already follows the normal retry path.
+    // A new scan can represent the same address with a different row ID.
+    return this.broadcasts
+      .nativeSweeps(coin)
+      .filter(
+        (record) => record.token.id !== coin.id || !this.ownsBroadcast(record),
+      );
+  }
+
+  completePriorSweeps(coins: IAsset[], evidence: IAsset) {
+    // Keep the original payment separate from this target and its fresh balance.
+    for (const coin of coins) {
+      if (!this.completed(coin)) {
+        this.history.set(coin.id, {
+          ...evidence,
+          id: coin.id,
+          sourceWalletId: coin.sourceWalletId,
+          sourceAccountId: coin.sourceAccountId,
+          sourceAccountName: coin.sourceAccountName,
+          sourceAddress: coin.sourceAddress,
+        });
+        this.retained.delete(coin.id);
+        this.attempts.delete(coin.id);
+      }
+    }
+  }
+
   // Explicit retry or native review only. Never infer rejection from a missing txid, a
   // lower balance, a timeout or an unavailable lookup.
   async reconcile(
@@ -208,10 +243,18 @@ export class MigrationSession {
     assertCurrent?.();
     if (this.attempts.get(item.id) !== previous)
       throw new OneKeyLocalError('Migration attempt changed.');
-    if (verdict.status === ESignedTxBroadcastStatus.Broadcast) {
+    const txid = verdict.txid?.trim() || undefined;
+    if (verdict.status === ESignedTxBroadcastStatus.Broadcast && txid) {
+      if (previous.sequence !== undefined) {
+        const key = migrationFundingKey(item);
+        this.lastNonceByGroup.set(
+          key,
+          Math.max(previous.sequence, this.lastNonceByGroup.get(key) ?? 0),
+        );
+      }
       Object.assign(item, previous.source, {
         status: Status.Succeeded,
-        txid: verdict.txid,
+        txid,
         errorMessage: undefined,
         failureReason: undefined,
       });
@@ -227,10 +270,21 @@ export class MigrationSession {
   remember(item: IAsset) {
     if (this.completed(item)) return;
     const attempt = this.attempts.get(item.id);
-    if (!item.isNative && item.status === Status.Failed && attempt?.uncertain) {
-      attempt.protection ??= this.broadcasts.track(attempt.uuid, item);
+    if (
+      (!item.isNative || item.isNativeMaxSweep) &&
+      attempt &&
+      ((item.status === Status.Failed && attempt.uncertain) ||
+        (item.status === Status.Succeeded && item.txid?.trim()))
+    ) {
+      attempt.protection ??= this.broadcasts.track(
+        attempt.uuid,
+        item,
+        attempt.sequence,
+      );
     }
     if (isMigrationSubmitted(item)) {
+      if (item.status === Status.Succeeded && attempt?.sequence !== undefined)
+        this.broadcasts.recordSequence(item, attempt.sequence);
       const key = migrationFundingKey(item);
       const fee = migrationSelfPay(item) ?? new BigNumber(0);
       const debit = fee.plus(item.isNative ? item.balanceParsed : 0);
@@ -357,7 +411,7 @@ type IFlowHistory = {
 };
 export function createMigrationHistory() {
   const byTarget = new Map<string, IFlowHistory>();
-  // Closing the flow clears the UI history, never outstanding broadcasts.
+  // Broadcasts and confirmed sweeps outlive the target-specific UI history.
   const broadcasts = new MigrationBroadcastProtection();
   const freshSessions = () => freshMigrationSessions(broadcasts);
   const key = (plan: IFlowPlan) =>

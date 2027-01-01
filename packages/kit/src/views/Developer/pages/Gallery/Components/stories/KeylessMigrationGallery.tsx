@@ -65,6 +65,7 @@ import {
   type IKeylessMigrationAssetItem as IAsset,
   type IKeylessMigrationAccountOption,
   type IKeylessMigrationChainPlan,
+  type IKeylessMigrationFilteredToken,
   type IKeylessMigrationNetworkIssue,
   type IKeylessMigrationNetworkOption,
   type IKeylessMigrationPlan,
@@ -234,6 +235,26 @@ const MOCK_NETWORKS: IKeylessMigrationNetworkOption[] = [
     hasCachedBalance: false,
   },
 ];
+
+const MOCK_FILTERED_TOKENS: IKeylessMigrationFilteredToken[] =
+  MOCK_NETWORKS.slice(0, 2).map((network, index) => {
+    const account = MOCK_SOURCE_ACCOUNTS[index];
+    const tokenAddress = `0x${String(index + 3).repeat(40)}`;
+    return {
+      id: `${network.id}::${account.id}::${tokenAddress}`,
+      networkId: network.id,
+      networkName: network.name,
+      networkLogoURI: network.logoURI,
+      sourceAccountId: account.id,
+      sourceAccountName: account.name,
+      sourceAddress: `0x${String(index + 1).repeat(40)}`,
+      tokenAddress,
+      symbol: index === 0 ? 'DROP' : 'BONUS',
+      name: index === 0 ? 'Demo Drop' : 'Demo Bonus',
+      balanceParsed: index === 0 ? '250' : '1234567890.0123456789',
+      fiatValue: index === 0 ? '12.50' : undefined,
+    };
+  });
 
 function withGalleryDetails(
   chain: IKeylessMigrationChainPlan,
@@ -707,7 +728,7 @@ export function KeylessMigrationGallery() {
   const scan = useScanExamples(() => {
     setStep6bEmpty(false);
     setActiveStep('step6b');
-  });
+  }, MOCK_FILTERED_TOKENS);
   const [step6bLoggedOut, setStep6bLoggedOut] = useState(false);
   const [step6bShowReady, setStep6bShowReady] = useState(true);
   const [step6bShowUnsupported, setStep6bShowUnsupported] = useState(true);
@@ -826,6 +847,11 @@ export function KeylessMigrationGallery() {
     const missingAccounts = missingPerSource
       ? Math.ceil(source / missingPerSource)
       : 0;
+    // The example fills missing slots account by account, on the same networks.
+    const missingOnEveryAccount = Math.max(
+      0,
+      source - (sourceAccounts.length - 1) * missingPerSource,
+    );
     return [
       {
         walletId: MOCK_SOURCE_WALLET.id,
@@ -844,6 +870,9 @@ export function KeylessMigrationGallery() {
         missingPairCount: source,
         selectedAccountCount: sourceAccounts.length,
         existingAddressCount: sourceAccounts.length * networkCount - source,
+        existingNetworkCount: sourceAccounts.length
+          ? networkCount - missingOnEveryAccount
+          : 0,
       },
       {
         walletId: receiver.id,
@@ -860,6 +889,7 @@ export function KeylessMigrationGallery() {
         accountName: targetAccount.name,
         accountIdHash: targetAccount.idHash,
         existingAddressCount: networkCount - target,
+        existingNetworkCount: networkCount - target,
       },
     ];
   }, [
@@ -1804,7 +1834,14 @@ export function KeylessMigrationGallery() {
             ) : null}
 
             {activeStep === 'step6a' ? (
-              <KeylessMigrationScanningContent {...scan.content} />
+              <KeylessMigrationScanningContent
+                {...scan.content}
+                sourceWallet={MOCK_SOURCE_WALLET}
+                scanCurrentIndexedAccountId={MOCK_SOURCE_ACCOUNTS[0].id}
+                scanCurrentAccountIdHash={MOCK_SOURCE_ACCOUNTS[0].idHash}
+                scanCurrentNetworkId={MOCK_NETWORKS[0].id}
+                scanCurrentNetworkLogoURI={MOCK_NETWORKS[0].logoURI}
+              />
             ) : null}
 
             {activeStep === 'step6b' ? (

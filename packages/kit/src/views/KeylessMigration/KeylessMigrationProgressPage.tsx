@@ -39,6 +39,7 @@ import {
   reviewTokenSelection,
   showNativeApproval,
 } from './transfer/TransferReview';
+import { useNativeReview } from './transfer/useNativeReview';
 
 import type { NavigationProp, RouteProp } from '@react-navigation/native';
 
@@ -107,9 +108,14 @@ export function KeylessMigrationProgressPage() {
       };
   const [pausing, setPausing] = useState(false);
   const labels = useMemo(() => getTransferCopy(intl.locale), [intl.locale]);
-  const [busy, setBusy] = useState(false);
-  const [preparingNative, setPreparingNative] = useState(false);
-  const reviewingNative = useRef(false);
+  const [retrying, setRetrying] = useState(false);
+  const {
+    prepare,
+    interrupt,
+    preparing: preparingNative,
+    remaining,
+  } = useNativeReview(planId);
+  const busy = retrying || preparingNative;
   const focusedRef = useRef(isFocused);
   useEffect(() => {
     focusedRef.current = isFocused;
@@ -357,7 +363,7 @@ export function KeylessMigrationProgressPage() {
         onConfirm: async () => {
           await dialog.close();
           if (!focusedRef.current) return;
-          setBusy(true);
+          setRetrying(true);
           try {
             await backgroundApiProxy.serviceKeylessMigration.selectMigrationItems(
               {
@@ -370,7 +376,7 @@ export function KeylessMigrationProgressPage() {
           } catch (error) {
             showError(error);
           } finally {
-            setBusy(false);
+            setRetrying(false);
           }
         },
       });
@@ -378,7 +384,7 @@ export function KeylessMigrationProgressPage() {
     }
     reviewTokenSelection(items, new Set(ids), labels, () => {
       if (!focusedRef.current) return;
-      setBusy(true);
+      setRetrying(true);
       void backgroundApiProxy.serviceKeylessMigration
         .retryFailedItems({
           planId,
@@ -391,30 +397,15 @@ export function KeylessMigrationProgressPage() {
           approvedFeeCaps: buildApprovedFeeCaps(items),
         })
         .catch(showError)
-        .finally(() => setBusy(false));
+        .finally(() => setRetrying(false));
     });
   };
   const handleNative = (items: IAsset[]) => {
-    if (busy || reviewingNative.current || !items.length || !isFocused) return;
+    if (busy || !items.length || !isFocused) return;
     const selectedItemIds = items.map((row) => row.id);
-    reviewingNative.current = true;
-    setPreparingNative(true);
-    setBusy(true);
-    void backgroundApiProxy.serviceKeylessMigration
-      .prepareMigrationNativeReview({
-        planId,
-        signOnly,
-        selectedItemIds,
-        risksOnly: true,
-      })
+    void prepare({ signOnly, selectedItemIds, risksOnly: true })
       .then((review) => {
-        // All groups still waiting are explained in the reserved card.
-        if (
-          !focusedRef.current ||
-          !reviewingNative.current ||
-          !review.send.length
-        )
-          return;
+        if (!focusedRef.current || !review) return;
         showNativeApproval({
           copy: labels,
           review,
@@ -425,12 +416,7 @@ export function KeylessMigrationProgressPage() {
         });
       })
       .catch((error) => {
-        if (focusedRef.current && reviewingNative.current) showError(error);
-      })
-      .finally(() => {
-        reviewingNative.current = false;
-        setPreparingNative(false);
-        setBusy(false);
+        if (focusedRef.current) showError(error);
       });
   };
 
@@ -444,12 +430,7 @@ export function KeylessMigrationProgressPage() {
           <KeylessMigrationCloseButton
             galleryStep="step8"
             onRequestExit={() => {
-              if (reviewingNative.current) {
-                reviewingNative.current = false;
-                void backgroundApiProxy.serviceKeylessMigration
-                  .pauseMigration({ planId })
-                  .catch(() => undefined);
-              }
+              interrupt();
               if (isRunning || isWaitingAuth) void handlePause();
             }}
             onBeforeExit={async () => {
@@ -469,7 +450,7 @@ export function KeylessMigrationProgressPage() {
         progress={progress}
         pausing={pausing}
         busy={busy}
-        preparingNative={preparingNative}
+        waitingTokens={remaining}
         onPause={handlePause}
         onResume={execute}
         onRetry={handleRetryFailed}

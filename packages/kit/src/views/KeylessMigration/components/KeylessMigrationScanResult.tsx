@@ -15,16 +15,26 @@ import {
   YStack,
   useTheme,
 } from '@onekeyhq/components';
+import { Token } from '@onekeyhq/kit/src/components/Token';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { positiveValue } from '@onekeyhq/shared/src/utils/keylessMigrationOrder';
 import type {
   IKeylessMigrationFailedScan,
+  IKeylessMigrationFilteredToken,
+  IKeylessMigrationNetworkIssue,
   IKeylessNonDirectHoldingsSummary,
 } from '@onekeyhq/shared/types/keylessMigration';
 
 import { getKeylessMigrationCopy } from '../keylessSunsetCopy';
-import { holdingRows } from '../migrationResults';
+import { groupFailedScans, holdingRows } from '../migrationResults';
+import { formatAssetEstimate } from '../transfer/transferFacts';
 
-import { showMigrationReviewDetails } from './MigrationResultReview';
+import { MigrationSourceInfo } from './MigrationGroup';
+import {
+  MigrationFailedNetworkRow,
+  showMigrationReviewDetails,
+} from './MigrationResultReview';
 
 export type IScanResultProps = {
   scanScannedCount: number;
@@ -32,8 +42,10 @@ export type IScanResultProps = {
   foundAssetCount: number;
   remainingNetworkIds: string[];
   failedScans: IKeylessMigrationFailedScan[];
+  networkIssues?: IKeylessMigrationNetworkIssue[];
   retried?: boolean;
   filteredRiskyCount?: number;
+  filteredRiskyTokens?: IKeylessMigrationFilteredToken[];
   nonDirectHoldings?: IKeylessNonDirectHoldingsSummary;
   openingPreview?: boolean;
   onRetryScan: () => void;
@@ -130,13 +142,12 @@ function getScanSummary(
       };
     return { title: copy.noAddresses, detail: copy.checkAddresses };
   }
-  const title = found ? copy.foundAssetsCount(found) : copy.empty;
+  if (found) return { title: copy.foundAssetsCount(found), detail: undefined };
   const incomplete =
     failedScans.length || remainingNetworkIds.length || done < total;
-  if (!incomplete) return { title, detail: undefined };
   return {
-    title,
-    detail: total ? copy.checksPartial(done, total) : copy.noResultsHint,
+    title: incomplete ? copy.partialEmpty : copy.empty,
+    detail: undefined,
   };
 }
 
@@ -178,6 +189,60 @@ function ScanNotice({
   );
 }
 
+function FilteredTokenRow({
+  token,
+}: {
+  token: IKeylessMigrationFilteredToken;
+}) {
+  const fiat = positiveValue(token.fiatValue);
+  return (
+    <XStack alignItems="flex-start" gap="$2" py="$2" minWidth={0}>
+      <Token
+        tokenImageUri={token.logoURI || undefined}
+        networkImageUri={token.networkLogoURI}
+        symbol={token.symbol}
+        size="md"
+      />
+      <YStack flex={1} minWidth={0} gap="$0.5">
+        <XStack gap="$2" alignItems="flex-start">
+          <YStack flex={1} minWidth={0}>
+            <SizableText size="$bodyMdMedium" numberOfLines={1}>
+              {token.symbol || token.name || '--'}
+            </SizableText>
+            <SizableText size="$bodyXs" color="$textSubdued" numberOfLines={1}>
+              {token.networkName}
+            </SizableText>
+          </YStack>
+          <YStack alignItems="flex-end" maxWidth="55%" minWidth={0}>
+            <SizableText
+              size="$bodyMdMedium"
+              textAlign="right"
+              maxWidth="100%"
+              style={
+                platformEnv.isNative ? undefined : { overflowWrap: 'anywhere' }
+              }
+            >
+              {token.balanceParsed}
+            </SizableText>
+            {fiat ? (
+              <SizableText
+                size="$bodyXs"
+                color="$textSubdued"
+                numberOfLines={1}
+              >
+                {formatAssetEstimate(fiat)}
+              </SizableText>
+            ) : null}
+          </YStack>
+        </XStack>
+        <XStack>
+          <MigrationSourceInfo compact asset={token} />
+        </XStack>
+      </YStack>
+    </XStack>
+  );
+}
+
 function resultIcon(caution: boolean, found: number) {
   if (caution)
     return {
@@ -211,6 +276,7 @@ export function KeylessMigrationScanResult(props: IResult) {
     onRetryFailedNetworks,
     retried,
     filteredRiskyCount,
+    filteredRiskyTokens,
     nonDirectHoldings,
     onRetryScan,
   } = props;
@@ -221,11 +287,15 @@ export function KeylessMigrationScanResult(props: IResult) {
   );
   const copy = messages.step5;
   const remaining = remainingNetworkIds.length;
-  const failed = failedScans.length;
+  const failedNetworks = useMemo(
+    () => groupFailedScans(failedScans),
+    [failedScans],
+  );
+  const failed = failedNetworks.size;
   const retry = intl.formatMessage({ id: ETranslations.global_retry });
   const { title, detail } = getScanSummary(props, copy);
   const icon = resultIcon(failed > 0 || stage === 'failed', foundAssetCount);
-  const filtered = foundAssetCount ? 0 : filteredRiskyCount;
+  const filtered = filteredRiskyTokens?.length || filteredRiskyCount || 0;
   const holdings = foundAssetCount
     ? []
     : holdingRows(nonDirectHoldings, messages.progress.review);
@@ -234,23 +304,44 @@ export function KeylessMigrationScanResult(props: IResult) {
   );
   const hasNotices = remaining || failed || filtered || holdings.length;
 
+  const showFilteredDetails = () => {
+    if (!filteredRiskyTokens?.length) return;
+    Dialog.show({
+      title: copy.filteredTokensTitle(filteredRiskyTokens.length),
+      description: copy.filteredTokensHint,
+      showCancelButton: false,
+      onConfirmText: intl.formatMessage({ id: ETranslations.global_close }),
+      renderContent: (
+        <ScrollView maxHeight={280} testID="keyless-scan-filtered-list">
+          {filteredRiskyTokens.map((token) => (
+            <FilteredTokenRow key={token.id} token={token} />
+          ))}
+        </ScrollView>
+      ),
+    });
+  };
+
   const showDetails = () => {
+    const logos = new Map(
+      props.networkIssues?.map(({ networkId, networkLogoURI }) => [
+        networkId,
+        networkLogoURI,
+      ]),
+    );
     Dialog.show({
       title: copy.failedScansTitle(failed),
       description: copy.failedScansDesc,
       renderContent: (
         <ScrollView maxHeight={280}>
-          {failedScans.map(({ networkId, networkName, errorMessage }) => (
-            <XStack key={networkId} alignItems="center" gap="$3" py="$2.5">
-              <SizableText flex={1} size="$bodyMdMedium">
-                {networkName}
-              </SizableText>
-              <SizableText size="$bodySm" color="$textSubdued">
-                {/time(d)?\s*out|超时/i.test(errorMessage)
-                  ? copy.timeout
-                  : copy.balanceQueryFailed}
-              </SizableText>
-            </XStack>
+          {Array.from(failedNetworks, ([networkId, scans]) => (
+            <MigrationFailedNetworkRow
+              key={networkId}
+              networkId={networkId}
+              networkName={scans[0].networkName}
+              logoURI={logos.get(networkId)}
+              failedScans={scans}
+              copy={copy}
+            />
           ))}
         </ScrollView>
       ),
@@ -388,8 +479,21 @@ export function KeylessMigrationScanResult(props: IResult) {
                 </XStack>
               </ScanNotice>
             ) : null}
-            {filtered ? (
-              <ScanNotice caution title={copy.filteredTokens(filtered)} />
+            {filtered > 0 ? (
+              <ScanNotice caution title={copy.filteredTokens(filtered)}>
+                {filteredRiskyTokens?.length ? (
+                  <Button
+                    size="small"
+                    $md={noticeButtonMd}
+                    variant="tertiary"
+                    disabled={openingPreview}
+                    onPress={showFilteredDetails}
+                    testID="keyless-scan-filtered-details"
+                  >
+                    {intl.formatMessage({ id: ETranslations.global_details })}
+                  </Button>
+                ) : null}
+              </ScanNotice>
             ) : null}
             {holdings.length ? (
               <ScanNotice title={copy.separateHoldings(holdingNames)}>

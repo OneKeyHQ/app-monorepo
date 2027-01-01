@@ -1,6 +1,11 @@
 import BigNumber from 'bignumber.js';
+import { debounce, groupBy } from 'lodash';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { isMigrationSubmitted } from '@onekeyhq/shared/src/utils/keylessMigrationFees';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -14,6 +19,7 @@ import {
 
 import { readEvmReceipt } from './evmSweepConfirmation';
 import {
+  type IProtectedBroadcast,
   createBroadcastReview,
   sweepSourceKey,
 } from './migrationBroadcastProtection';
@@ -29,18 +35,23 @@ const MAX_IDLE_MS = 15_000;
 
 type ICheck = {
   coin: IAsset;
+  coins: IAsset[];
   tokens: IAsset[];
   remaining: number;
+  remainingTokens: number;
   lastBlock?: BigNumber;
   hold?: IMigrationSweepHold;
+  reverted?: boolean;
 };
 
 type IContext = {
   api: IBackgroundApi;
+  assets: IAsset[];
   planId: string;
   session: MigrationSession;
   signal: AbortSignal;
   stage: 'review' | 'execution';
+  reviewRequestId?: string;
   reviewedFailures?: ReadonlySet<IAsset>;
 };
 
@@ -72,6 +83,59 @@ export function readBeforeDeadline<T>(read: Promise<T>, signal: AbortSignal) {
   );
 }
 
+// Receipts and account advancement share one deadline, but only physical
+// receipt reads own txid slots. Native sweeps still settle the records.
+export async function waitForTokenReceipts(
+  api: IBackgroundApi,
+  tokens: IAsset[],
+  signal: AbortSignal,
+  sequenceReady: () => Promise<boolean>,
+) {
+  const done = Promise.withResolvers<boolean>();
+  let remaining = tokens.length;
+  let closed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const active = () => !closed && !signal.aborted;
+  async function pollSequence() {
+    if (!active()) return;
+    const ready = await sequenceReady().catch(() => false);
+    if (!active()) return;
+    if (ready) done.resolve(true);
+    else timer = setTimeout(() => void pollSequence(), POLL_MS);
+  }
+  let stopReceipts: (() => void) | undefined;
+  if (remaining) {
+    stopReceipts = scheduleSweepReceipts({
+      api,
+      sources: new Set([{ coin: tokens[0], tokens }]),
+      active,
+      pollMs: POLL_MS,
+      read: async (_, token) => {
+        const receipt = await readNonEvmReceipt(api, token).catch(() => null);
+        return receipt ? 'done' : 'retry';
+      },
+      onReceiptDone: () => {
+        remaining -= 1;
+        if (remaining) return;
+        stopReceipts?.();
+        stopReceipts = undefined;
+        void pollSequence();
+      },
+    });
+  } else void pollSequence();
+  try {
+    return await resolveBeforeTimeout(
+      waitForSweepRead(done.promise, signal),
+      MAX_IDLE_MS,
+    ).catch(() => false);
+  } finally {
+    closed = true;
+    clearTimeout(timer);
+    done.resolve(false);
+    stopReceipts?.();
+  }
+}
+
 async function readTokenReceipt(
   { api, signal }: IContext,
   native: IAsset,
@@ -85,6 +149,8 @@ async function readTokenReceipt(
 
 export function heldSweep(coin: IAsset, reason: IMigrationSweepHold): IAsset {
   const errors = {
+    priorNativePending: ConfirmationError.NativePending,
+    priorNativeUnresolved: ConfirmationError.NativeUnresolved,
     priorTokenTransferFailed: ConfirmationError.Reverted,
     priorTokenPending: ConfirmationError.Timeout,
     priorTokenUnavailable: ConfirmationError.Unavailable,
@@ -122,10 +188,24 @@ function groupChecks(coins: IAsset[], context: IContext) {
       bySource.set(key, rows);
     }
   }
-  return coins.map((coin): ICheck => {
-    const prior = bySource.get(sweepSourceKey(coin)) ?? [];
-    const tokens = prior.filter(isMigrationSubmitted);
-    const group: ICheck = { coin, tokens, remaining: tokens.length };
+  // One receipt queue per source. A provider can return a stale pending
+  // result if two account IDs query the same already-mined transaction.
+  const sources = groupBy(coins, sweepSourceKey);
+  return Object.entries(sources).map(([key, rows]): ICheck => {
+    const prior = bySource.get(key) ?? [];
+    const sweeps = Array.from(
+      new Set(rows.flatMap((row) => context.session.priorSweeps(row))),
+    );
+    const tokens = [...sweeps.map(({ token }) => token), ...prior].filter(
+      isMigrationSubmitted,
+    );
+    const group: ICheck = {
+      coin: rows[0],
+      coins: rows,
+      tokens,
+      remaining: tokens.length,
+      remainingTokens: tokens.filter((row) => !row.isNative).length,
+    };
     if (
       prior.some(
         (row) =>
@@ -133,6 +213,8 @@ function groupChecks(coins: IAsset[], context: IContext) {
       )
     ) {
       group.hold = 'priorTokenUnresolved';
+    } else if (sweeps.some((record) => !record.result)) {
+      group.hold = 'priorNativeUnresolved';
     } else if (
       context.stage === 'execution' &&
       prior.some(
@@ -152,11 +234,19 @@ function groupChecks(coins: IAsset[], context: IContext) {
 export async function checkNativeSweeps(
   context: IContext,
   coins: IAsset[],
-  consume: (group: ICheck) => Promise<'held' | 'proceed'>,
+  consume: (coin: IAsset, check: ICheck) => Promise<'held' | 'proceed'>,
 ) {
-  const { signal, stage, session, planId } = context;
+  const { signal, stage, session, planId, reviewRequestId } = context;
   const started = Date.now();
+  if (stage === 'execution') {
+    // Review is not a lock on this source. Check again before entering the signer.
+    await resolveBroadcasts(
+      context,
+      coins.flatMap((coin) => session.priorSweeps(coin)),
+    );
+  }
   const groups = new Set(groupChecks(coins, context));
+  let nativeBySource: Record<string, IAsset[]> | undefined;
   let wake: (() => void) | undefined;
   let closed = false;
   let reviewHeld = 0;
@@ -165,6 +255,43 @@ export async function checkNativeSweeps(
   signal.addEventListener('abort', interrupted, { once: true });
   const active = (group: ICheck) =>
     !closed && !signal.aborted && groups.has(group) && group.remaining > 0;
+
+  function applyConfirmedSweep(group: ICheck, evidence: IAsset) {
+    // The next selection can use another ID from this scan or a restored session.
+    nativeBySource ??= groupBy(
+      [
+        ...context.assets,
+        ...session.retained.values(),
+        ...session.history.values(),
+      ].filter((row) => row.isNative && row.isNativeMaxSweep),
+      sweepSourceKey,
+    );
+    const aliases = nativeBySource[sweepSourceKey(group.coin)] ?? [];
+    session.completePriorSweeps([...group.coins, ...aliases], evidence);
+  }
+
+  let remainingTokens = 0;
+  for (const group of groups) {
+    const confirmed = session.broadcasts.confirmedSweep(group.coin);
+    if (confirmed && !signal.aborted) {
+      applyConfirmedSweep(group, confirmed);
+      group.remaining = 0;
+    } else if (active(group)) {
+      remainingTokens += group.remainingTokens;
+    }
+  }
+  // Coalesce receipts that settle together. Only the originating page
+  // needs the count, never the transaction IDs or addresses.
+  const notify = (remaining: number) => {
+    if (reviewRequestId && !signal.aborted)
+      appEventBus.emit(EAppEventBusNames.KeylessMigrationTokenConfirmations, {
+        reviewRequestId,
+        remaining,
+      });
+  };
+  const reportWaiting =
+    remainingTokens && reviewRequestId ? debounce(notify) : undefined;
+  reportWaiting?.(remainingTokens);
 
   function record(
     group: ICheck,
@@ -175,20 +302,43 @@ export async function checkNativeSweeps(
     if (
       receipt &&
       receipt !== 'unavailable' &&
-      (receipt.reverted || stage === 'execution')
+      (receipt.reverted || (!token.isNative && stage === 'execution'))
     ) {
       session.broadcasts.settled(token);
     }
-    if (receipt === 'unavailable') group.hold ??= 'priorTokenUnavailable';
-    else if (!receipt) group.hold ??= 'priorTokenPending';
-    else if (receipt.reverted) {
-      session.reverted({ ...token, errorMessage: ConfirmationError.Reverted });
-      group.hold = 'priorTokenTransferFailed';
+    if (receipt === 'unavailable') {
+      group.hold ??= token.isNative
+        ? 'priorNativeUnresolved'
+        : 'priorTokenUnavailable';
+    } else if (!receipt) {
+      group.hold ??= token.isNative
+        ? 'priorNativePending'
+        : 'priorTokenPending';
+    } else if (token.isNative && !receipt.reverted) {
+      applyConfirmedSweep(group, token);
+      session.broadcasts.recordConfirmedSweep(token);
+    } else if (receipt.reverted) {
+      // A failed sweep paid no recipient. A different target may make a
+      // fresh approval, but never retry the old target's transfer.
+      if (!token.isNative)
+        session.reverted({
+          ...token,
+          errorMessage: ConfirmationError.Reverted,
+        });
+      // In review, consent to a revert can never waive a missing receipt
+      // for another token at this source. Execution still holds on any revert.
+      if (stage === 'execution') group.hold = 'priorTokenTransferFailed';
+      else group.reverted = true;
       reverted += 1;
     } else if (receipt.block) {
       group.lastBlock = BigNumber.max(group.lastBlock ?? 0, receipt.block);
     }
     group.remaining -= 1;
+    if (!token.isNative) {
+      group.remainingTokens -= 1;
+      remainingTokens -= 1;
+      reportWaiting?.(remainingTokens);
+    }
     if (!group.remaining) wake?.();
   }
 
@@ -210,7 +360,8 @@ export async function checkNativeSweeps(
       const receipt = await readTokenReceipt(context, group.coin, token).catch(
         () => 'unavailable' as const,
       );
-      if (receipt === null && stage === 'execution') return 'retry';
+      if (receipt === null && (stage === 'execution' || !token.isNative))
+        return 'retry';
       record(group, token, receipt);
       return 'done';
     },
@@ -218,12 +369,14 @@ export async function checkNativeSweeps(
   try {
     // Only time with no ready signer counts. More receipts may arrive while
     // the user is signing. Never grant another 15 seconds for each new group.
-    let budget = stage === 'review' ? POLL_MS : MAX_IDLE_MS;
+    let budget = stage === 'review' && !remainingTokens ? POLL_MS : MAX_IDLE_MS;
     while (groups.size && !signal.aborted) {
       if (budget <= 0) {
         for (const group of groups) {
           if (group.remaining) {
-            group.hold ??= 'priorTokenPending';
+            group.hold ??= group.remainingTokens
+              ? 'priorTokenPending'
+              : 'priorNativePending';
             group.remaining = 0;
           }
         }
@@ -231,11 +384,13 @@ export async function checkNativeSweeps(
       const next = Array.from(groups).find((group) => !group.remaining);
       if (next) {
         groups.delete(next);
-        // Review can allow a first pending receipt, while execution can
-        // discover a balance problem only after every receipt succeeded.
-        // eslint-disable-next-line no-await-in-loop
-        const decision = await consume(next);
-        if (stage === 'review' && decision === 'held') reviewHeld += 1;
+        if (next.reverted) next.hold ??= 'priorTokenTransferFailed';
+        for (const coin of next.coins) {
+          if (signal.aborted) break;
+          // eslint-disable-next-line no-await-in-loop
+          const decision = await consume(coin, next);
+          if (stage === 'review' && decision === 'held') reviewHeld += 1;
+        }
       } else {
         const idle = Date.now();
         // eslint-disable-next-line no-await-in-loop
@@ -248,6 +403,9 @@ export async function checkNativeSweeps(
   } finally {
     closed = true;
     stopReads();
+    reportWaiting?.cancel();
+    // Fee and balance checks can continue after the last receipt.
+    if (reportWaiting) notify(0);
     signal.removeEventListener('abort', interrupted);
     // An interrupted execution can retain coins that never reached consume.
     // A review instead counts only blocked selections, not existing reserves.
@@ -267,32 +425,25 @@ export async function checkNativeSweeps(
   }
 }
 
-// A user-initiated review can resolve a lost response, never resend it.
-// An unknown verdict (including a missing original record) stays protected.
-export async function reviewSweepSources(
+async function resolveBroadcasts(
   context: IContext,
-  selected: IAsset[],
-  risksOnly: boolean,
-  assertCurrent: () => void,
+  records: IProtectedBroadcast[],
+  uncertain: IAsset[] = [],
+  assertCurrent?: () => void,
 ) {
   const { session, api, signal } = context;
-  const sources = new Set(selected.map(sweepSourceKey));
-  const uncertain = [...session.history.values()].filter(
-    (row) =>
-      !row.isNative &&
-      sources.has(sweepSourceKey(row)) &&
-      session.isUncertain(row),
+  const foreign = Array.from(new Set(records)).filter(
+    (record) =>
+      !record.result &&
+      (record.token.isNative || !session.ownsBroadcast(record)),
   );
-  const foreign = session.broadcasts
-    .forSources(selected)
-    .filter((record) => !record.result && !session.ownsBroadcast(record));
   const reconciled: IAsset[] = [];
   if (uncertain.length || foreign.length) {
     const review = createBroadcastReview(api.serviceSend, signal);
     const check = () => {
       if (!review.active())
         throw new OneKeyLocalError(ConfirmationError.Unavailable);
-      assertCurrent();
+      assertCurrent?.();
     };
     try {
       // Only the shared pool starts provider calls. Waiting for each logical
@@ -333,55 +484,69 @@ export async function reviewSweepSources(
     } finally {
       review.close();
     }
-    assertCurrent();
   }
-  const blocked = new Map<string, IAsset>();
-  const unresolved = new Set(
-    [...session.history.values()]
-      .filter(
-        (row) =>
-          !row.isNative &&
-          (session.isUncertain(row) || row.failureReason === 'uncertain'),
-      )
-      .map(sweepSourceKey),
+  return reconciled;
+}
+
+// A user-initiated review can resolve a lost response, never resend it.
+// An unknown verdict (including a missing original record) stays protected.
+export async function reviewSweepSources(
+  context: IContext,
+  selected: IAsset[],
+  assertCurrent: () => void,
+) {
+  const { session } = context;
+  const sources = new Set(selected.map(sweepSourceKey));
+  const uncertain = [...session.history.values()].filter(
+    (row) =>
+      !row.isNative &&
+      sources.has(sweepSourceKey(row)) &&
+      session.isUncertain(row),
   );
-  const checks = risksOnly
-    ? selected
-    : selected.filter(
-        (coin) =>
-          unresolved.has(sweepSourceKey(coin)) ||
-          session.broadcasts.hasUnknown(coin),
-      );
-  if (checks.length) {
-    await checkNativeSweeps(context, checks, async ({ coin, hold }) => {
-      assertCurrent();
-      const previous = session.retained.get(coin.id);
-      // An ordinary broadcast can still settle during review and signing of
-      // other coins. After a timeout, avoid another trip through selection
-      // until Continue finds a result. An unknown broadcast never enters here.
-      if (hold === 'priorTokenPending' && !previous?.nativeSkipReason)
-        return 'proceed';
-      // If the first lookup already reveals a revert, include it in the new
-      // risk review. Only the user can approve leaving that token behind.
-      if (hold) {
-        const row = heldSweep(coin, hold);
-        if (hold !== 'priorTokenTransferFailed') blocked.set(coin.id, row);
-        session.retained.set(coin.id, row);
-      } else if (previous?.status === Status.Skipped) {
-        session.retained.set(coin.id, {
-          ...snapshotAsset(coin),
-          status: Status.Ready,
-          nativeSkipReason: undefined,
-          errorMessage: undefined,
-        });
-      }
-      return blocked.has(coin.id) ? 'held' : 'proceed';
-    });
+  const shared = session.broadcasts.forSources(selected);
+  const reconciled = await resolveBroadcasts(
+    context,
+    [...shared, ...selected.flatMap((coin) => session.priorSweeps(coin))],
+    uncertain,
+    assertCurrent,
+  );
+  assertCurrent();
+  const blocked = new Map<string, IAsset>();
+  // Both review paths need the same evidence, including local submissions
+  // and txids recovered by the UUID lookup above.
+  await checkNativeSweeps(context, selected, async (coin, { hold }) => {
     assertCurrent();
-  }
+    const completed = session.history.get(coin.id);
+    if (completed && isMigrationSubmitted(completed)) {
+      reconciled.push(snapshotAsset(completed));
+      return 'proceed';
+    }
+    const previous = session.retained.get(coin.id);
+    const pendingSweep = session.priorSweeps(coin).length > 0;
+    if (hold) {
+      const row = heldSweep(coin, hold);
+      if (pendingSweep || hold !== 'priorTokenTransferFailed')
+        blocked.set(coin.id, row);
+      session.retained.set(coin.id, row);
+    } else if (previous?.status === Status.Skipped) {
+      session.retained.set(coin.id, {
+        ...snapshotAsset(coin),
+        status: Status.Ready,
+        nativeSkipReason: undefined,
+        errorMessage: undefined,
+      });
+    }
+    return blocked.has(coin.id) ? 'held' : 'proceed';
+  });
+  assertCurrent();
   return {
-    allowed: selected.filter((coin) => !blocked.has(coin.id)),
+    allowed: selected.filter(
+      (coin) => !blocked.has(coin.id) && !session.completed(coin),
+    ),
     blocked: selected.flatMap((coin) => blocked.get(coin.id) ?? []),
-    reconciled,
+    // A recovered txid can already have reverted in this same review.
+    reconciled: reconciled.map((row) =>
+      snapshotAsset(session.history.get(row.id) ?? row),
+    ),
   };
 }

@@ -425,9 +425,46 @@ type INativeDialog = {
     checks: IMigrationNativeCheck[],
     latestReview: IMigrationNativeReview,
   ) => void;
-  onRefreshReview?: () => Promise<IMigrationNativeReview | undefined>;
+  onRefreshReview?: (
+    selectedItemIds: string[],
+  ) => Promise<IMigrationNativeReview | undefined>;
   ttlMs?: number;
 };
+
+function blockedNativeSummary(items: IAsset[], copy: ITransferCopy) {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const reason =
+      copy.heldReason(item.nativeSkipReason, true) ??
+      (item.failureReason && copy.failure[item.failureReason]) ??
+      (item.nativeSkipReason === 'nativeBalanceBelowFee'
+        ? copy.lowHelp
+        : copy.estimateHelp);
+    counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  }
+  return Array.from(
+    counts,
+    ([reason, count]) => `${copy.count(count)} · ${reason}`,
+  ).join('\n\n');
+}
+
+function blockedNativeDialog(items: IAsset[], copy: ITransferCopy) {
+  return {
+    title: copy.nativeBlocked,
+    description: blockedNativeSummary(items, copy),
+    onCancelText: copy.retryLater,
+    onConfirmText: copy.viewDetails,
+    onConfirm: () => showTransferDetails({ copy, items, title: copy.blocked }),
+  };
+}
+
+function nativeReviewGrossBalance(coin: IAsset) {
+  if (coin.approvedGrossBalance !== undefined) {
+    return new BigNumber(coin.approvedGrossBalance);
+  }
+  const balance = new BigNumber(coin.balanceParsed);
+  return coin.isNetAmount ? balance.plus(migrationSelfPay(coin) ?? 0) : balance;
+}
 
 function nativeReviewChanges(
   previous: IMigrationNativeReview,
@@ -449,7 +486,7 @@ function nativeReviewChanges(
       ids.size !== next[key].length || next[key].some((row) => !ids.has(row.id))
     );
   });
-  const exceedsCap = next.send.some((coin) => {
+  const authorizationChanged = next.send.some((coin) => {
     const prev = prevById.get(coin.id);
     if (!prev) return true;
     // Compare the exact authorization sent to the background. A lower quote
@@ -460,19 +497,25 @@ function nativeReviewChanges(
     if (!prior || !refreshed || !nextPay) return true;
     const previousCap = new BigNumber(prior.maxFeeNative);
     const nextCap = new BigNumber(refreshed.maxFeeNative);
+    // A lower fee can increase the net sweep without increasing the authorized balance.
+    const previousGross = nativeReviewGrossBalance(prev);
+    const nextGross = nativeReviewGrossBalance(coin);
     return (
       prev.networkId !== coin.networkId ||
       prev.sourceAddress !== coin.sourceAddress ||
       prev.targetAddress !== coin.targetAddress ||
       prev.estimatedFeeSymbol !== coin.estimatedFeeSymbol ||
       (prior.sponsored && !refreshed.sponsored) ||
+      !previousGross.isFinite() ||
+      !nextGross.isFinite() ||
+      nextGross.gt(previousGross) ||
       !previousCap.isFinite() ||
       !nextCap.isFinite() ||
       nextCap.lt(nextPay) ||
       nextCap.gt(previousCap)
     );
   });
-  return { degraded: reset.length > 0 || exceedsCap, reset };
+  return { degraded: reset.length > 0 || authorizationChanged, reset };
 }
 
 export function NativeApproval({
@@ -498,25 +541,21 @@ export function NativeApproval({
   const [isStale, setIsStale] = useState(
     () => Date.now() - (review.feeEstimatedAt ?? Date.now()) >= ttlMs,
   );
-  const [refreshing, setRefreshing] = useState(false);
-  const [awaitingSubmit, setAwaitingSubmit] = useState(false);
+  const [refreshState, setRefreshState] = useState<
+    'ready' | 'refreshing' | 'failed'
+  >('ready');
+  const refreshing = refreshState === 'refreshing';
   const [changedNotice, setChangedNotice] = useState(false);
 
-  const activeReviewRef = useRef(activeReview);
-  activeReviewRef.current = activeReview;
-  const checkedRef = useRef(checked);
-  checkedRef.current = checked;
+  const validReviewRef = useRef<IMigrationNativeReview | undefined>(review);
   const mountedRef = useRef(true);
-  const refreshSeqRef = useRef(0);
-  const inFlightRef = useRef<
-    Promise<{ degraded: boolean; next?: IMigrationNativeReview }> | undefined
-  >(undefined);
+  const inFlightRef = useRef<Promise<void> | undefined>(undefined);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      refreshSeqRef.current += 1;
+      inFlightRef.current = undefined;
     };
   }, []);
 
@@ -534,43 +573,55 @@ export function NativeApproval({
   }, [quotedAt, ttlMs]);
 
   const refreshOnConfirm = useCallback(() => {
-    if (!onRefreshReview || !mountedRef.current) return undefined;
-    if (inFlightRef.current) return inFlightRef.current;
-    refreshSeqRef.current += 1;
-    const seq = refreshSeqRef.current;
-    setRefreshing(true);
-    const task = onRefreshReview()
+    if (!onRefreshReview || !mountedRef.current || inFlightRef.current) return;
+    // Preparing a new quote invalidates the previous approval in the service.
+    // Keep the rows for retry, but reject even an already queued confirmation.
+    validReviewRef.current = undefined;
+    setRefreshState('refreshing');
+    const ids = [...activeReview.send, ...activeReview.blocked].map(
+      (row) => row.id,
+    );
+    const task = onRefreshReview(ids)
       .then((next) => {
-        if (!mountedRef.current || seq !== refreshSeqRef.current || !next) {
-          return { degraded: false, next: undefined };
-        }
-        const { degraded, reset } = nativeReviewChanges(
-          activeReviewRef.current,
-          next,
-        );
+        if (inFlightRef.current !== task || !next) return;
+        const { degraded, reset } = nativeReviewChanges(activeReview, next);
         if (reset.length) {
-          const kept = new Set(checkedRef.current);
-          for (const key of reset) kept.delete(key);
-          checkedRef.current = kept;
-          setChecked(kept);
+          setChecked((current) => {
+            const kept = new Set(current);
+            for (const key of reset) kept.delete(key);
+            return kept;
+          });
         }
-        activeReviewRef.current = next;
+        validReviewRef.current = next;
         setActiveReview(next);
         setQuotedAt(next.feeEstimatedAt ?? Date.now());
         setIsStale(false);
         setChangedNotice(degraded);
-        return { degraded, next };
       })
-      .catch(() => ({ degraded: false, next: undefined }))
+      .catch(() => {
+        if (inFlightRef.current === task) setIsStale(true);
+      })
       .finally(() => {
-        if (inFlightRef.current === task) inFlightRef.current = undefined;
-        if (mountedRef.current && seq === refreshSeqRef.current) {
-          setRefreshing(false);
-        }
+        if (inFlightRef.current !== task) return;
+        inFlightRef.current = undefined;
+        setRefreshState(validReviewRef.current ? 'ready' : 'failed');
       });
     inFlightRef.current = task;
-    return task;
-  }, [onRefreshReview]);
+  }, [activeReview, onRefreshReview]);
+
+  // A manual quote refresh can leave no eligible source in an open dialog.
+  if (!activeReview.send.length && activeReview.blocked.length) {
+    const { title, description, ...actions } = blockedNativeDialog(
+      activeReview.blocked,
+      copy,
+    );
+    return (
+      <>
+        <Dialog.Header title={title} description={description} />
+        <Dialog.Footer {...actions} />
+      </>
+    );
+  }
 
   const toggle = (key: IMigrationNativeCheck) =>
     setChecked((current) => {
@@ -580,6 +631,7 @@ export function NativeApproval({
       return next;
     });
   const complete =
+    refreshState === 'ready' &&
     activeReview.send.length > 0 &&
     activeReview.required.every((key) => checked.has(key));
   const keys: IMigrationNativeCheck[] = [
@@ -651,16 +703,21 @@ export function NativeApproval({
             </SizableText>
           )}
           {activeReview.blocked.length ? (
-            <XStack alignItems="center">
-              <SizableText flex={1} size="$bodySm">
-                {copy.blocked}
+            <YStack gap="$1">
+              <XStack alignItems="center">
+                <SizableText flex={1} size="$bodySmMedium">
+                  {copy.blocked}
+                </SizableText>
+                <More
+                  items={activeReview.blocked}
+                  copy={copy}
+                  title={copy.blocked}
+                />
+              </XStack>
+              <SizableText size="$bodySm" color="$textSubdued">
+                {blockedNativeSummary(activeReview.blocked, copy)}
               </SizableText>
-              <More
-                items={activeReview.blocked}
-                copy={copy}
-                title={copy.blocked}
-              />
-            </XStack>
+            </YStack>
           ) : null}
         </YStack>
         {keys
@@ -670,7 +727,7 @@ export function NativeApproval({
               key === 'omitted' || key === 'failed'
                 ? activeReview[key]
                 : undefined;
-            return (
+            const check = (
               <XStack key={key} alignItems="center" gap="$1">
                 <XStack
                   alignItems="flex-start"
@@ -708,6 +765,27 @@ export function NativeApproval({
                 ) : null}
               </XStack>
             );
+            if (key !== 'failed') return check;
+            return (
+              <YStack key={key} pb="$2">
+                {check}
+                <YStack
+                  gap="$1"
+                  pl="$7"
+                  testID="migration-native-failed-details"
+                >
+                  {activeReview.failed.map((token) => (
+                    <SizableText key={token.id} size="$bodySmMedium">
+                      {token.symbol} · {token.networkName} ·{' '}
+                      {token.sourceAccountName}
+                    </SizableText>
+                  ))}
+                  <SizableText size="$bodySm" color="$textCaution">
+                    {copy.nativeFailedHint}
+                  </SizableText>
+                </YStack>
+              </YStack>
+            );
           })}
       </ScrollView>
       <Dialog.Footer
@@ -722,14 +800,11 @@ export function NativeApproval({
               testID="migration-native-refresh-btn"
               copy={copy}
               refreshing={refreshing}
-              disabled={awaitingSubmit}
               refresh={{
-                count: activeReview.send.length,
+                count: activeReview.send.length + activeReview.blocked.length,
                 selected: true,
                 ttlMs,
-                onConfirm: () => {
-                  void refreshOnConfirm();
-                },
+                onConfirm: refreshOnConfirm,
               }}
             />
           ) : undefined
@@ -748,36 +823,18 @@ export function NativeApproval({
             : `${compact ? copy.submit : copy.nativeConfirm} (${activeReview.send.length})`
         }
         confirmButtonProps={{
-          disabled: !complete || awaitingSubmit,
-          loading: awaitingSubmit,
+          disabled: !complete,
           testID: 'migration-native-confirm',
           px: buttonPadding,
         }}
-        onConfirm={async (dialog) => {
+        onConfirm={(dialog) => {
           if (
+            !mountedRef.current ||
             !complete ||
-            awaitingSubmit ||
-            activeReviewRef.current !== activeReview
+            inFlightRef.current ||
+            validReviewRef.current !== activeReview
           ) {
             dialog.preventClose();
-            return;
-          }
-          if (inFlightRef.current) {
-            setAwaitingSubmit(true);
-            const outcome = await inFlightRef.current;
-            if (!mountedRef.current) return;
-            setAwaitingSubmit(false);
-            const latest = outcome.next;
-            if (
-              outcome.degraded ||
-              !latest?.send.length ||
-              !latest.required.every((key) => checkedRef.current.has(key))
-            ) {
-              // Returning normally would dismiss the dialog before re-confirmation.
-              dialog.preventClose();
-              return;
-            }
-            onApprove([...checkedRef.current], latest);
             return;
           }
           onApprove([...checked], activeReview);
@@ -788,19 +845,16 @@ export function NativeApproval({
 }
 
 export function showNativeApproval(props: INativeDialog) {
-  if (!props.review.send.length) {
-    if (!props.review.blocked.length) return;
-    showTransferDetails({
-      copy: props.copy,
-      items: props.review.blocked,
-      title: props.copy.blocked,
-    });
-    return;
-  }
-  Dialog.show({
-    title: props.copy.nativeTitle,
-    dismissOnOverlayPress: false,
-    onCloseStart: props.onCloseStart,
-    renderContent: <NativeApproval {...props} />,
-  });
+  const { review, copy } = props;
+  if (!review.send.length && !review.blocked.length) return;
+  Dialog.show(
+    review.send.length
+      ? {
+          title: copy.nativeTitle,
+          dismissOnOverlayPress: false,
+          onCloseStart: props.onCloseStart,
+          renderContent: <NativeApproval {...props} />,
+        }
+      : blockedNativeDialog(review.blocked, copy),
+  );
 }

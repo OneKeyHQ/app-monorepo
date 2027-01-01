@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import { useIntl } from 'react-intl';
 
 import {
@@ -12,9 +14,14 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { NetworkAvatarBase } from '@onekeyhq/kit/src/components/NetworkAvatar';
+import { getListedNetworkMap } from '@onekeyhq/shared/src/config/networkIds';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { positiveValue } from '@onekeyhq/shared/src/utils/keylessMigrationOrder';
-import { EKeylessMigrationItemStatus } from '@onekeyhq/shared/types/keylessMigration';
+import {
+  EKeylessMigrationItemStatus,
+  type IKeylessMigrationFailedScan,
+} from '@onekeyhq/shared/types/keylessMigration';
 
 import { formatPreviewValue } from '../migrationPreview';
 
@@ -58,6 +65,118 @@ const HOLDING_ICONS = {
   perps: 'ChartTrendingUpOutline',
   defi: 'CoinsOutline',
 } as const;
+
+export function MigrationFailedNetworkRow({
+  networkId,
+  networkName,
+  logoURI,
+  failedScans,
+  copy,
+  hint,
+}: {
+  networkId: string;
+  networkName: string;
+  logoURI?: string;
+  failedScans: IKeylessMigrationFailedScan[];
+  copy: ICopy['step5'];
+  hint?: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const timedOut =
+    failedScans.length > 0 &&
+    failedScans.every(({ errorMessage }) =>
+      /time(d)?\s*out|超时/i.test(errorMessage),
+    );
+  const status = timedOut ? copy.timeout : copy.balanceQueryFailed;
+  return (
+    <YStack testID={`keyless-review-network-${networkId}`} minWidth={0}>
+      <XStack
+        testID={`keyless-scan-error-toggle-${networkId}`}
+        render={
+          <button type="button" aria-label={`${networkName} · ${status}`} />
+        }
+        role="button"
+        focusable
+        aria-expanded={expanded}
+        onPress={() => setExpanded((open) => !open)}
+        cursor="pointer"
+        hoverStyle={{ bg: '$bgHover' }}
+        pressStyle={{ opacity: 0.7 }}
+        borderWidth={0}
+        borderRadius="$2"
+        bg="$transparent"
+        minHeight={44}
+        alignItems="center"
+        gap="$2"
+        px="$1"
+        py="$1.5"
+      >
+        <NetworkAvatarBase
+          size="$6"
+          networkName={networkName}
+          logoURI={logoURI || getListedNetworkMap()[networkId]?.logoURI || ''}
+        />
+        <SizableText
+          flex={1}
+          minWidth={0}
+          textAlign="left"
+          size="$bodyMdMedium"
+        >
+          {networkName}
+        </SizableText>
+        <SizableText
+          maxWidth="52%"
+          size="$bodySm"
+          textAlign="right"
+          color="$textCaution"
+        >
+          {status}
+        </SizableText>
+        <Icon
+          name={
+            expanded ? 'ChevronDownSmallOutline' : 'ChevronRightSmallOutline'
+          }
+          size="$4"
+          color="$iconSubdued"
+        />
+      </XStack>
+      {expanded ? (
+        <YStack gap="$2" p="$2.5" mb="$1" borderRadius="$2" bg="$bgSubdued">
+          {failedScans.length ? (
+            failedScans.map(({ accountId, accountName, errorMessage }) => (
+              <YStack key={accountId} gap="$0.5" minWidth={0}>
+                <SizableText size="$bodySmMedium">
+                  {accountName || accountId}
+                </SizableText>
+                <SizableText
+                  size="$bodySm"
+                  color="$textSubdued"
+                  selectable
+                  style={
+                    platformEnv.isNative
+                      ? undefined
+                      : { overflowWrap: 'anywhere' }
+                  }
+                >
+                  {errorMessage?.trim() ? errorMessage : copy.noErrorDetails}
+                </SizableText>
+              </YStack>
+            ))
+          ) : (
+            <SizableText size="$bodySm" color="$textSubdued">
+              {copy.noErrorDetails}
+            </SizableText>
+          )}
+        </YStack>
+      ) : null}
+      {hint ? (
+        <SizableText size="$bodySm" color="$textSubdued" pl="$9" pb="$2">
+          {hint}
+        </SizableText>
+      ) : null}
+    </YStack>
+  );
+}
 
 export function MigrationResultReviewRow({
   row,
@@ -129,6 +248,18 @@ export function MigrationResultReviewRow({
           />
         ) : null}
       </XStack>
+    );
+  }
+  if (row.type === 'reviewNetwork' && row.failedScans) {
+    return (
+      <MigrationFailedNetworkRow
+        networkId={row.id}
+        networkName={row.name}
+        logoURI={row.logoURI}
+        failedScans={row.failedScans}
+        copy={copy.step5}
+        hint={row.hint}
+      />
     );
   }
   const isNetwork = row.type === 'reviewNetwork';
