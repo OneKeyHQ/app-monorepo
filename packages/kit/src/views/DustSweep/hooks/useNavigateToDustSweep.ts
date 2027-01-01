@@ -14,6 +14,7 @@ import { useIntl } from 'react-intl';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 import type {
   IDustSweepEntry,
   IDustSweepRouteParams,
@@ -46,27 +47,66 @@ const DustSweepEntryCapabilitiesContext =
     isFocused: true,
   });
 
+// The last list that loaded, whoever asked for it. Home loads it for the token
+// list, so it is usually there by the time a menu opens.
+let lastSupportedNetworkIds: ReadonlySet<string> | undefined;
+
+async function loadSupportedNetworks() {
+  const { loadDustSweepEntryCapabilities } =
+    await import('../utils/loadNetworks');
+  const networks = await loadDustSweepEntryCapabilities();
+  lastSupportedNetworkIds = new Set(networks.map((item) => item.networkId));
+  return networks;
+}
+
+// How long a menu may wait for the first list before it opens without it.
+const FIRST_LOAD_WAIT_MS = 300;
+
+// For a menu, which has to know its entries before its first frame. Returns
+// the last list at once and refreshes it for the next opening, so a failed or
+// offline refresh keeps the entry. Without any list yet it waits briefly, then
+// resolves undefined: the entry stays out of this opening instead of popping
+// in. Never rejects.
+export async function resolveDustSweepSupportedNetworkIds() {
+  const known = lastSupportedNetworkIds;
+  const loading = loadSupportedNetworks().then(
+    () => lastSupportedNetworkIds,
+    () => undefined,
+  );
+  if (known) return known;
+  return resolveBeforeTimeout(loading, FIRST_LOAD_WAIT_MS);
+}
+
+// Hands a menu item the networks its menu resolved; they stay the same while
+// the menu is open.
+export function DustSweepEntryNetworksProvider({
+  children,
+  supportedNetworkIds,
+}: PropsWithChildren<{ supportedNetworkIds?: ReadonlySet<string> }>) {
+  const capabilities = useMemo(
+    () => ({ supportedNetworkIds, isFocused: true }),
+    [supportedNetworkIds],
+  );
+  return createElement(
+    DustSweepEntryCapabilitiesContext.Provider,
+    { value: capabilities },
+    children,
+  );
+}
+
 export function DustSweepEntryCapabilitiesProvider({
   children,
   isFocused,
 }: PropsWithChildren<{ isFocused: boolean }>) {
-  const { result } = usePromiseResult(
-    async () => {
-      const { loadDustSweepEntryCapabilities } =
-        await import('../utils/loadNetworks');
-      return loadDustSweepEntryCapabilities();
-    },
-    [],
-    {
-      checkIsMounted: true,
-      checkIsFocused: true,
-      watchLoading: true,
-      overrideIsFocused: (isPageFocused) => isPageFocused && isFocused,
-      revalidateOnFocus: true,
-      revalidateOnReconnect: true,
-      undefinedResultIfError: true,
-    },
-  );
+  const { result } = usePromiseResult(loadSupportedNetworks, [], {
+    checkIsMounted: true,
+    checkIsFocused: true,
+    watchLoading: true,
+    overrideIsFocused: (isPageFocused) => isPageFocused && isFocused,
+    revalidateOnFocus: true,
+    revalidateOnReconnect: true,
+    undefinedResultIfError: true,
+  });
   const supportedNetworkIds = useMemo(
     () => result && new Set(result.map((network) => network.networkId)),
     [result],

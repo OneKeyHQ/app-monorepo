@@ -17,7 +17,26 @@ describe('resolveWalletMoreGridSections', () => {
       resolveWalletMoreGridSections(zcashLike).map((s) => [s.id, s.keys]),
     ).toEqual([
       ['assets', ['bulkSend']],
-      ['tools', ['copy', 'bulkCopyAddresses', 'explorer', 'addressRiskCheck']],
+      ['tools', ['copy', 'explorer', 'bulkCopyAddresses', 'addressRiskCheck']],
+    ]);
+  });
+
+  it('keeps approvals above the Prime tools, side by side', () => {
+    const [tools] = resolveWalletMoreGridSections([
+      'addressRiskCheck',
+      'bulkCopyAddresses',
+      'sign',
+      'approvals',
+      'explorer',
+      'copy',
+    ]);
+    expect(tools.keys).toEqual([
+      'copy',
+      'explorer',
+      'approvals',
+      'sign',
+      'bulkCopyAddresses',
+      'addressRiskCheck',
     ]);
   });
 

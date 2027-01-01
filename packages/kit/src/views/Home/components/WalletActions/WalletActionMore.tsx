@@ -1,5 +1,5 @@
 import type { MutableRefObject } from 'react';
-import { useCallback, useContext, useMemo } from 'react';
+import { useCallback, useContext, useMemo, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -19,7 +19,8 @@ import {
 import { shouldHideBotWalletExport } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
 import type { IDustSweepScope } from '@onekeyhq/kit/src/views/DustSweep/hooks/useNavigateToDustSweep';
 import {
-  DustSweepEntryCapabilitiesProvider,
+  DustSweepEntryNetworksProvider,
+  resolveDustSweepSupportedNetworkIds,
   useActiveAccountDustSweep,
   useDustSweepScope,
 } from '@onekeyhq/kit/src/views/DustSweep/hooks/useNavigateToDustSweep';
@@ -29,11 +30,13 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IVaultSettings } from '@onekeyhq/kit-bg/src/vaults/types';
 import { getNetworksSupportBulkRevokeApproval } from '@onekeyhq/shared/src/config/presetNetworks';
+import { preloadLazyComponents } from '@onekeyhq/shared/src/lazyLoad';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 import { EHomeWalletTab } from '@onekeyhq/shared/types/wallet';
 
 import { HomeTestIDs } from '../../testIDs';
@@ -55,7 +58,10 @@ import { WalletActionCopy } from './WalletActionCopy';
 import { WalletActionExport } from './WalletActionExport';
 import { WalletActionPortfolioSync } from './WalletActionPortfolioSync';
 import { WalletActionRewardCenter } from './WalletActionRewardCenter';
-import { WalletActionSignAndVerify } from './WalletActionSignAndVerify';
+import {
+  WalletActionSignAndVerify,
+  resolveHasSignAccounts,
+} from './WalletActionSignAndVerify';
 import { WalletActionSwap } from './WalletActionSwap';
 import { WalletActionViewInExplorer } from './WalletActionViewInExplorer';
 import { WalletActionVote } from './WalletActionVote';
@@ -65,9 +71,17 @@ import {
   WalletMoreListLayout,
   indexEntriesByKey,
 } from './WalletMoreLayouts';
+import { getWalletMoreOpening } from './walletMoreOpening';
 import { WalletPortfolioSpotlight } from './WalletPortfolioSpotlight';
 
-const handleOpen = () => defaultLogger.wallet.walletMore.walletMoreOpened();
+import type { IWalletMoreOpening } from './walletMoreOpening';
+
+const LAZY_ENTRIES = [
+  LazyWalletActionBulkSend,
+  LazyWalletActionBulkCopyAddresses,
+  LazyWalletActionAddressRiskCheck,
+];
+const PRELOAD_WAIT_MS = 300;
 
 // The grid fills a full-width sheet, like a Dialog. On tablets too: the panel
 // anchored to the button there is too narrow for the tiles. No header: "More"
@@ -110,16 +124,17 @@ function WalletActionDustSweepItem({
 }
 
 // Dust sweep for the active account, shown only where it can open, as the
-// token list settings row is. The menu renders outside the list's own
-// capabilities provider, so it brings one.
+// token list settings row is.
 function WalletActionDustSweep({
-  onClose,
-  hostScope,
-}: IWalletActionDustSweepProps) {
+  supportedNetworkIds,
+  ...itemProps
+}: IWalletActionDustSweepProps & {
+  supportedNetworkIds?: ReadonlySet<string>;
+}) {
   return (
-    <DustSweepEntryCapabilitiesProvider isFocused>
-      <WalletActionDustSweepItem onClose={onClose} hostScope={hostScope} />
-    </DustSweepEntryCapabilitiesProvider>
+    <DustSweepEntryNetworksProvider supportedNetworkIds={supportedNetworkIds}>
+      <WalletActionDustSweepItem {...itemProps} />
+    </DustSweepEntryNetworksProvider>
   );
 }
 
@@ -127,6 +142,8 @@ type IRenderMoreItemsParams = {
   handleActionListClose: () => void | Promise<void>;
   resolvedVaultSettings?: IVaultSettings;
   resolvedIsBotWalletDeactivated?: boolean;
+  dustSweepNetworkIds?: ReadonlySet<string>;
+  hasSignAccounts?: boolean;
 };
 
 export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
@@ -134,7 +151,7 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
   const { activeAccount } = useActiveAccount({ num: 0 });
   const activeTabId = useContext(HomeStickyHeaderContext)?.activeTabId;
   const { sceneName, sceneUrl } = useAccountSelectorSceneInfo();
-  const { account, network } = activeAccount;
+  const { account, network, indexedAccount, isOthersWallet } = activeAccount;
   const isRouteFocused = useRouteIsFocused();
   const dustSweepScope = useDustSweepScope(isRouteFocused);
   // Read here, not in the item: menu items render outside this context.
@@ -200,6 +217,8 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
       handleActionListClose,
       resolvedVaultSettings = vaultSettings,
       resolvedIsBotWalletDeactivated = isBotWalletDeactivated,
+      dustSweepNetworkIds,
+      hasSignAccounts,
     }: IRenderMoreItemsParams) => {
       const groups = getMoreActionGroups();
       const resolvedIsCoinsEnabled =
@@ -249,6 +268,7 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
                   key="dustSweep"
                   onClose={handleActionListClose}
                   hostScope={dustSweepScope}
+                  supportedNetworkIds={dustSweepNetworkIds}
                 />
               );
             default:
@@ -264,11 +284,15 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
         const actions = toolsGroup.actions.filter((action) => {
           switch (action) {
             case 'explorer':
-              return !resolvedVaultSettings?.hideBlockExplorer;
+              // All Networks has an explorer per network, and asks which.
+              return (
+                network?.isAllNetworks ||
+                !resolvedVaultSettings?.hideBlockExplorer
+              );
             case 'copy':
               return !resolvedVaultSettings?.copyAddressDisabled;
             case 'sign':
-              return resolvedVaultSettings?.enabledInternalSignAndVerify;
+              return hasSignAccounts;
             case 'reward':
               return networkUtils.isTronNetworkByNetworkId(network?.id);
             case 'approvals':
@@ -447,6 +471,7 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
       account?.id,
       activeAccount?.wallet?.id,
       network?.id,
+      network?.isAllNetworks,
       config.moreActions,
       show,
       vaultSettings,
@@ -463,36 +488,87 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
     ],
   );
 
+  const openingRef = useRef<IWalletMoreOpening>({});
+  const handleOpen = useCallback(() => {
+    openingRef.current = {};
+    defaultLogger.wallet.walletMore.walletMoreOpened();
+  }, []);
+
+  // Settles everything that decides whether an entry shows, so the menu's
+  // first frame is complete and nothing is added or moves after it opens.
   const renderItemsAsync = useCallback(
     async ({
       handleActionListClose,
     }: Pick<IRenderMoreItemsParams, 'handleActionListClose'>) => {
       const walletId = activeAccount?.wallet?.id;
-      const [resolvedVaultSettings, resolvedIsBotWalletDeactivated] =
-        await Promise.all([
-          network?.id
-            ? backgroundApiProxy.serviceNetwork.getVaultSettings({
-                networkId: network.id,
-              })
-            : Promise.resolve(vaultSettings),
-          isBotWallet && walletId
-            ? backgroundApiProxy.serviceAccount.isBotWalletDeactivated({
-                walletId,
-              })
-            : Promise.resolve(isBotWalletDeactivated),
-        ]);
+      const opening = getWalletMoreOpening(openingRef, [
+        network?.id,
+        account?.id,
+        indexedAccount?.id,
+        isOthersWallet,
+      ]);
+      const loadSettings = async () => {
+        const settings = network?.id
+          ? await backgroundApiProxy.serviceNetwork.getVaultSettings({
+              networkId: network.id,
+            })
+          : vaultSettings;
+        if (!settings?.enabledInternalSignAndVerify) {
+          return { settings, hasSignAccounts: false };
+        }
+        opening.hasSignAccounts ??= resolveHasSignAccounts({
+          networkId: network?.id ?? '',
+          accountId: account?.id ?? '',
+          indexedAccountId: indexedAccount?.id ?? '',
+          isOthersWallet,
+        });
+        return {
+          settings,
+          hasSignAccounts: await opening.hasSignAccounts,
+        };
+      };
+      const loadDustSweepNetworkIds = () => {
+        // All Networks always has the entry.
+        if (network?.isAllNetworks) return undefined;
+        opening.dustSweepNetworkIds ??= resolveDustSweepSupportedNetworkIds();
+        return opening.dustSweepNetworkIds;
+      };
+      const [
+        { settings: resolvedVaultSettings, hasSignAccounts },
+        resolvedIsBotWalletDeactivated,
+        dustSweepNetworkIds,
+      ] = await Promise.all([
+        loadSettings(),
+        isBotWallet && walletId
+          ? backgroundApiProxy.serviceAccount.isBotWalletDeactivated({
+              walletId,
+            })
+          : isBotWalletDeactivated,
+        loadDustSweepNetworkIds(),
+        // An entry that is slow or fails to load here loads when it renders.
+        resolveBeforeTimeout(
+          preloadLazyComponents(LAZY_ENTRIES).catch(() => undefined),
+          PRELOAD_WAIT_MS,
+        ),
+      ]);
 
       return renderItems({
         handleActionListClose,
         resolvedVaultSettings,
         resolvedIsBotWalletDeactivated,
+        dustSweepNetworkIds,
+        hasSignAccounts,
       });
     },
     [
+      account?.id,
       activeAccount?.wallet?.id,
+      indexedAccount?.id,
       isBotWallet,
       isBotWalletDeactivated,
+      isOthersWallet,
       network?.id,
+      network?.isAllNetworks,
       renderItems,
       vaultSettings,
     ],
