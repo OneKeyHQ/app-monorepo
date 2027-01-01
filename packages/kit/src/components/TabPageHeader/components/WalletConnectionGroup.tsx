@@ -73,7 +73,10 @@ function AccountSelectorTriggerWithSpotlight({
         onConfirm: () => {
           void tourVisited(2);
         },
-        childrenPaddingVertical: 0,
+        // The desktop header's negative margins leave only the avatar height
+        // for the anchor, so let Spotlight add its default padding.
+        childrenPaddingVertical:
+          platformEnv.isDesktop && desktopHeader ? undefined : 0,
       }}
     />
   );
