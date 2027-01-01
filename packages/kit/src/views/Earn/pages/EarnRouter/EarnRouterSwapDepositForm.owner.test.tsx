@@ -9,6 +9,7 @@ import {
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnSwapRecovery } from '@onekeyhq/shared/types/earn/funding';
 import type { IFetchQuoteResult } from '@onekeyhq/shared/types/swap/types';
@@ -60,7 +61,7 @@ const mockReadSwapCredit = jest.fn<
   >,
   [unknown]
 >();
-const mockReadBalance = jest.fn<Promise<string>, [unknown]>();
+const mockReadBalance = jest.fn<Promise<string | undefined>, [unknown]>();
 const mockFinishUnquantified = jest.fn<Promise<void>, [unknown]>();
 const mockReconcile = jest.fn<Promise<unknown>, [IReconcileRequest]>();
 const mockPrepareSwap = jest.fn<
@@ -853,6 +854,105 @@ describe.each([
         // No window asks about an amount it cannot prove
         expect(mockShowDialog).not.toHaveBeenCalled();
         expect(mockFinishUnquantified).not.toHaveBeenCalled();
+      },
+    );
+
+    it('continues the same funded swap after an unavailable balance', async () => {
+      mockRetainedFunding = {
+        status: 'funded',
+        txId: 'old-swap',
+        receivedAmount: '7',
+      };
+      mockRefreshFunding.mockResolvedValue(mockRetainedFunding);
+      mockReadSwapCredit.mockResolvedValue({ type: 'credit', amount: '4' });
+      mockReadBalance
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce('3');
+      const onSwapped = jest.fn();
+      const onTransferHold = jest.fn();
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          summaryRequest={summary}
+          onSwapped={onSwapped}
+          onTransferHold={onTransferHold}
+        />,
+      );
+      await act(async () => {});
+      await act(async () => fireEvent.click(action()));
+      expect(mockReadBalance).toHaveBeenCalledTimes(1);
+      expect(onSwapped).not.toHaveBeenCalled();
+      expect(action().disabled).toBe(false);
+      expect(onTransferHold).toHaveBeenLastCalledWith(payToken);
+
+      await act(async () => fireEvent.click(action()));
+      expect(mockReadBalance).toHaveBeenCalledTimes(2);
+      expect(onSwapped).toHaveBeenCalledTimes(1);
+      expect(onSwapped).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: '3', fundingTxId: 'old-swap' }),
+      );
+      expect(mockFinishUnquantified).not.toHaveBeenCalled();
+      expect(mockReserveFunding).not.toHaveBeenCalled();
+      expect(mockPrepareSwap).not.toHaveBeenCalled();
+      expect(mockConfirmSwap).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      'refreshEarnFunding',
+      'readEarnSwapCredit',
+      'readEarnSwapBalance',
+      'finishUnquantifiedEarnSwap',
+    ])(
+      'logs only a sanitized local diagnostic when %s fails during recovery',
+      async (step) => {
+        mockRetainedFunding = {
+          status: 'funded',
+          txId: 'old-swap',
+          receivedAmount: '7',
+        };
+        mockRefreshFunding.mockResolvedValue(mockRetainedFunding);
+        mockReadSwapCredit.mockResolvedValue({ type: 'credit', amount: '4' });
+        mockReadBalance.mockResolvedValue('0');
+        const error = Object.assign(new Error('old-swap 0xowner'), {
+          code: 'ERR_NETWORK',
+          response: { amount: '7' },
+        });
+        if (step === 'refreshEarnFunding')
+          mockRefreshFunding.mockRejectedValue(error);
+        if (step === 'readEarnSwapCredit')
+          mockReadSwapCredit.mockRejectedValue(error);
+        if (step === 'readEarnSwapBalance')
+          mockReadBalance.mockRejectedValue(error);
+        if (step === 'finishUnquantifiedEarnSwap')
+          mockFinishUnquantified.mockRejectedValue(error);
+        const emit = jest
+          .spyOn(defaultLogger.staking.page, '_emitLog')
+          .mockImplementation(() => {});
+        try {
+          render(
+            <EarnRouterSwapDepositForm {...props} summaryRequest={summary} />,
+          );
+          await act(async () => {});
+          await act(async () => fireEvent.click(action()));
+          expect(emit).toHaveBeenCalledWith(
+            'workflowDiagnostic',
+            [
+              {
+                flow: 'funding',
+                step,
+                reason: 'recoveryFailed',
+                networkId: 'evm--1',
+                errorName: 'Error',
+                errorCode: 'ERR_NETWORK',
+              },
+            ],
+            [{ type: 'local', level: 'warn' }],
+          );
+          expect(action().disabled).toBe(false);
+          expect(mockReserveFunding).not.toHaveBeenCalled();
+        } finally {
+          emit.mockRestore();
+        }
       },
     );
 

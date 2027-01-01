@@ -33,6 +33,7 @@ import { isEarnWideDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useE
 import { useVerifiedExternalWalletOwner } from '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner';
 import { getBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone';
 import type { IBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone';
+import type { IEarnDefaultPaySymbolResolver } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnRouter.utils';
 import {
   EarnActionSkeleton,
   EarnSummarySkeleton,
@@ -104,69 +105,26 @@ export type IManagePositionPayWith = {
     payKey?: string;
   }) => void;
   onDefaultPayResolverChange?: (
-    resolver?: ((params: {
-      depositSymbol: string;
-      depositNetworkId: string;
-      preferSymbol?: string;
-      depositToken?: {
-        address?: string;
-        isNative?: boolean;
-        decimals?: number;
-        balanceMultiplier?: string;
-      };
-      swapOutputToken?: {
-        address?: string;
-        isNative?: boolean;
-        decimals?: number;
-        balanceMultiplier?: string;
-      };
-      zapInputs?: Array<{ address?: string; isNative?: boolean }>;
-      supportsSwapFunding?: boolean;
-      supportsStandaloneSwap?: boolean;
-      acrossNetworks?: boolean;
-    }) => string | undefined) & {
-      isAuthoritative?: boolean;
-      walletFingerprint?: string;
-    },
+    resolver?: IEarnDefaultPaySymbolResolver,
     depositToken?: {
       address?: string;
       isNative?: boolean;
       decimals?: number;
     },
   ) => void;
-  onTokenChange?: (token?: {
-    symbol: string;
-    networkId?: string;
-    address?: string;
-    isNative?: boolean;
-    isPicked: boolean;
-    directPayInputs?: Array<{ address?: string; isNative?: boolean }>;
-    resolveDefaultPaySymbol?: ((params: {
-      depositSymbol: string;
-      depositNetworkId: string;
-      preferSymbol?: string;
-      depositToken?: {
-        address?: string;
-        isNative?: boolean;
-        decimals?: number;
-        balanceMultiplier?: string;
-      };
-      swapOutputToken?: {
-        address?: string;
-        isNative?: boolean;
-        decimals?: number;
-        balanceMultiplier?: string;
-      };
-      zapInputs?: Array<{ address?: string; isNative?: boolean }>;
-      supportsSwapFunding?: boolean;
-      supportsStandaloneSwap?: boolean;
-      acrossNetworks?: boolean;
-    }) => string | undefined) & {
-      isAuthoritative?: boolean;
-      walletFingerprint?: string;
-      filterMask?: number;
-    };
-  }) => void;
+  onTokenChange?: (
+    token?: {
+      symbol: string;
+      networkId?: string;
+      address?: string;
+      isNative?: boolean;
+      isPicked: boolean;
+      isHeld?: boolean;
+      directPayInputs?: Array<{ address?: string; isNative?: boolean }>;
+      resolveDefaultPaySymbol?: IEarnDefaultPaySymbolResolver;
+    },
+    directPaymentAsset?: string,
+  ) => void;
   acrossNetworks?: boolean;
 };
 

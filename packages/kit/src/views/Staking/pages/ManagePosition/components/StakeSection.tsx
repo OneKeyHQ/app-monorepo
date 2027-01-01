@@ -1857,31 +1857,6 @@ const StakeSectionContent = ({
     reportedDepositToken,
     resolveDefaultPaySymbol,
   ]);
-  useEffect(() => {
-    onPayTokenChange?.(
-      reportedPaySymbol
-        ? {
-            symbol: reportedPaySymbol,
-            networkId: reportedPayNetworkId,
-            address: reportedPayAddress,
-            isNative: reportedPayIsNative,
-            isPicked: reportedPayIsPicked,
-            directPayInputs,
-            resolveDefaultPaySymbol,
-          }
-        : undefined,
-    );
-  }, [
-    directPayInputs,
-    onPayTokenChange,
-    reportedPayAddress,
-    reportedPayIsNative,
-    reportedPayIsPicked,
-    reportedPayNetworkId,
-    reportedPaySymbol,
-    resolveDefaultPaySymbol,
-  ]);
-
   const isPayAuthoritative =
     !canPayWith || Boolean(pay.isFreshLoaded ?? pay.isLoaded);
   isPayAuthoritativeRef.current = isPayAuthoritative;
@@ -2065,6 +2040,49 @@ const StakeSectionContent = ({
         stakeApprove?.approveTarget &&
         stakeApprove.approveType,
       ));
+  const isPaySourceHeld = Boolean(heldPayToken && !handoff);
+  // An empty wallet can still show a direct deposit. Report its identity
+  // without inventing a wallet holding or making a manual selection.
+  const directPaymentAsset =
+    !reportedPayToken &&
+    !payKey &&
+    payMode === 'direct' &&
+    canPayWith &&
+    hasRequiredData &&
+    isPayAuthoritative &&
+    !pay.hasError &&
+    isStakeAssetReady &&
+    !isWaitingForStakeAsset
+      ? getEarnPaymentAssetId({ ...effectiveStakeTokenInfo?.token, networkId })
+      : undefined;
+  useEffect(() => {
+    if (!reportedPaySymbol) {
+      onPayTokenChange?.(undefined, directPaymentAsset);
+      return;
+    }
+    onPayTokenChange?.({
+      symbol: reportedPaySymbol,
+      networkId: reportedPayNetworkId,
+      address: reportedPayAddress,
+      isNative: reportedPayIsNative,
+      isPicked: reportedPayIsPicked,
+      ...(isPaySourceHeld && { isHeld: true }),
+      directPayInputs,
+      resolveDefaultPaySymbol,
+    });
+  }, [
+    directPaymentAsset,
+    directPayInputs,
+    isPaySourceHeld,
+    onPayTokenChange,
+    reportedPayAddress,
+    reportedPayIsNative,
+    reportedPayIsPicked,
+    reportedPayNetworkId,
+    reportedPaySymbol,
+    resolveDefaultPaySymbol,
+  ]);
+
   // On the swap path, what this provider's own form asks for its card, so
   // the path shows that card for what reaches the provider
   const paySummaryRequest = useMemo<

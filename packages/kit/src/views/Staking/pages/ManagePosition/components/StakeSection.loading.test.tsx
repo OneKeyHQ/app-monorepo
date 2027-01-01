@@ -5834,6 +5834,9 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
     typedSwapProps?.onAmountChange?.('32');
     typedSwapProps?.onTransferHold?.(sUsde);
   });
+  expect(onHandoffTokenChange).toHaveBeenLastCalledWith(
+    expect.objectContaining({ symbol: 'sUSDe', isHeld: true }),
+  );
   // P1-R12-01: Wallet refreshes and removes sUSDe BEFORE user clicks Done on swap confirmation
   mockStakeRender.mockClear();
   onHandoffTokenChange.mockClear();
@@ -6090,4 +6093,64 @@ it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WE
   reverseControlView.rerender(drawReverseControl());
   expect(onEditDuringPendingSpy).toHaveBeenLastCalledWith('');
   reverseControlView.unmount();
+});
+
+it('reports a direct payment asset only after an empty wallet has been confirmed', () => {
+  const onTokenChange = jest.fn();
+  mockAvailablePayTokens = [];
+  const draw = () => (
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={tokenInfo}
+      protocolInfo={{ ...nativeProtocol, provider: 'Morpho' }}
+      payWith={{ acrossNetworks: true, onTokenChange }}
+    />
+  );
+  mockPayFreshLoaded = false;
+  const view = render(draw());
+  expect(onTokenChange.mock.lastCall?.[1]).toBeUndefined();
+  mockPayFreshLoaded = true;
+  view.rerender(draw());
+  expect(onTokenChange).toHaveBeenLastCalledWith(
+    undefined,
+    `evm--1|${EthereumWETH.toLowerCase()}`,
+  );
+  mockPayHasError = true;
+  view.rerender(draw());
+  expect(onTokenChange.mock.lastCall?.[1]).toBeUndefined();
+});
+
+it('does not publish the page token as a direct source after the vault asset request fails', async () => {
+  mockGetEarnAssetsList.mockRejectedValueOnce(
+    new OneKeyLocalError('asset request failed'),
+  );
+  const onTokenChange = jest.fn();
+  render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{
+        ...tokenInfo,
+        token: {
+          ...eth,
+          networkId: 'evm--1',
+          uniqueKey: 'evm--1|',
+          coingeckoId: 'ethereum',
+          logoURI: '',
+          totalSupply: '0',
+          riskLevel: 0,
+        },
+      }}
+      protocolInfo={{
+        ...nativeProtocol,
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307ece5ee04e79073416c',
+        symbol: 'ETH',
+      }}
+      payWith={{ acrossNetworks: true, onTokenChange }}
+    />,
+  );
+  await screen.findByTestId('stake-assets-retry');
+  expect(onTokenChange.mock.lastCall?.[1]).toBeUndefined();
 });

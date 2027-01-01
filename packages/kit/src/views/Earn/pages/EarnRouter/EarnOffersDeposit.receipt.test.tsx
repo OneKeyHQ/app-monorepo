@@ -39,6 +39,7 @@ import { readEarnOffersSheet } from './phone/earnOffersSheetStore';
 
 import type { IEarnDepositDoneInfo } from './EarnDepositDone';
 import type { IEarnNetworkAssets } from './useEarnNetworkAssets';
+import type { IManagePositionPayWith } from '../../../Staking/pages/ManagePosition/components/ManagePositionContent';
 import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
 
 const mockOnDeposited = jest.fn<
@@ -70,34 +71,9 @@ let mockCurrentForm: {
       symbol: string;
       payKey?: string;
     }) => void;
-    onDefaultPayResolverChange?: (
-      resolver?: ((params: {
-        depositSymbol: string;
-        depositNetworkId: string;
-        preferSymbol?: string;
-      }) => string | undefined) & {
-        isAuthoritative?: boolean;
-        walletFingerprint?: string;
-      },
-      depositToken?: {
-        address?: string;
-        isNative?: boolean;
-        decimals?: number;
-      },
-    ) => void;
-    onTokenChange?: (token?: {
-      symbol: string;
-      networkId?: string;
-      address?: string;
-      isNative?: boolean;
-      isPicked: boolean;
-      directPayInputs?: Array<{ address?: string; isNative?: boolean }>;
-      resolveDefaultPaySymbol?: (params: {
-        depositSymbol: string;
-        depositNetworkId: string;
-        preferSymbol?: string;
-      }) => string | undefined;
-    }) => void;
+    onDefaultPayResolverChange?: IManagePositionPayWith['onDefaultPayResolverChange'];
+    onTokenChange?: IManagePositionPayWith['onTokenChange'];
+    initialAmountPayAsset?: string;
     initialAmountPaySymbol?: string;
   };
 } = {};
@@ -5330,4 +5306,231 @@ it('sends the original payment currency and owner with the protocol details draf
     initialAmountPayAsset:
       'evm--42161|0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9',
   });
+});
+
+it.each(['confirmation', 'funded recovery'])(
+  'keeps the automatic swap source during %s and rechecks the default on release',
+  (phase) => {
+    const networkId = 'evm--1';
+    const eth = {
+      $key: 'eth',
+      symbol: 'ETH',
+      name: 'Ethereum',
+      address: '',
+      networkId,
+      decimals: 18,
+      isNative: true,
+    };
+    const usdc = {
+      $key: 'usdc',
+      symbol: 'USDC',
+      name: 'USD Coin',
+      address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+      networkId,
+      decimals: 6,
+      isNative: false,
+    };
+    const { createEarnDefaultPaySymbolResolver } =
+      jest.requireActual<typeof import('./earnRouter.utils')>(
+        './earnRouter.utils',
+      );
+    const report = (landed: boolean, isHeld = false) => {
+      const resolver = createEarnDefaultPaySymbolResolver({
+        groups: [
+          {
+            networkId,
+            accountId: 'wallet-a',
+            tokens: landed ? [eth, usdc] : [eth],
+            map: {
+              eth: {
+                balance: landed ? '990000000000000000' : '1000000000000000000',
+                balanceParsed: landed ? '0.99' : '1',
+                fiatValue: landed ? '2970' : '3000',
+                price: 3000,
+              },
+              usdc: {
+                balance: '30000000',
+                balanceParsed: '30',
+                fiatValue: '30',
+                price: 1,
+              },
+            },
+          },
+        ],
+      });
+      expect(
+        resolver({
+          depositSymbol: 'USDC',
+          depositNetworkId: networkId,
+          depositToken: usdc,
+        }),
+      ).toBe(landed ? 'USDC' : 'ETH');
+      mockCurrentForm.payWith?.onDefaultPayResolverChange?.(resolver, usdc);
+      mockCurrentForm.payWith?.onTokenChange?.({
+        ...eth,
+        isHeld,
+        isPicked: false,
+        resolveDefaultPaySymbol: resolver,
+      });
+    };
+    mockVisibleOffers = [
+      {
+        ...mockOffers[0],
+        item: {
+          ...mockOffers[0].item,
+          provider: {
+            name: 'Morpho',
+            vaultName: 'Morpho USDC',
+            vault: '0x7777777777777777777777777777777777777777',
+          },
+        },
+      },
+    ];
+    const onAmountChange = jest.fn();
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId={networkId}
+        offerKey="a"
+        onAmountChange={onAmountChange}
+      />,
+    );
+    act(() => report(false));
+    act(() => mockCurrentForm.onAmountChange?.('0.01'));
+    let finish: (() => void) | undefined;
+    act(() => {
+      if (phase === 'confirmation') finish = mockBeginRunning?.();
+      report(false, true);
+    });
+    const mounts = mockFormMountCount;
+    act(() => report(true, true));
+    expect(mockFormMountCount).toBe(mounts);
+    expect(onAmountChange).not.toHaveBeenCalledWith('');
+    act(() => {
+      finish?.();
+      report(true);
+    });
+    expect(onAmountChange).toHaveBeenLastCalledWith('');
+  },
+);
+
+it('keeps an automatic USDC draft bound to its original contract through account changes and mount echoes', async () => {
+  mockColumns = true;
+  mockUseExternalActive = true;
+  platformEnv.isDesktop = true;
+  selectHdAccount('A');
+  const desktop = {
+    ...mockOffers[0],
+    key: 'protocol:usdc-a',
+    catalogOffer: { disable: false },
+  };
+  mockHoldingFrame = [desktop];
+  mockVisibleOffers = [{ ...mockOffers[0], key: 'evm--1-A-0xa' }];
+  const draw = () => (
+    <EarnOffersDeposit
+      routesBeside
+      symbol="USDC"
+      networkId="evm--1"
+      offerKey={desktop.key}
+    />
+  );
+  const view = render(draw());
+  const switchTo = (name: string) => {
+    act(() => selectHdAccount(name));
+    view.rerender(draw());
+  };
+  const address = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
+  act(() => {
+    mockCurrentForm.payWith?.onTokenChange?.({
+      symbol: 'USDC',
+      networkId: 'evm--42161',
+      address,
+      isNative: false,
+      isPicked: false,
+    });
+    mockCurrentForm.onAmountChange?.('5.00');
+  });
+  switchTo('B');
+  expect(mockCurrentForm.initialAmount).toBeUndefined();
+  switchTo('A');
+  expect(mockCurrentForm.payWith?.selectedKey).toBeUndefined();
+  const original = `evm--42161|${address.toLowerCase()}`;
+  expect(mockCurrentForm.payWith?.initialAmountPayAsset).toBe(original);
+  act(() => {
+    mockCurrentForm.payWith?.onTokenChange?.({
+      symbol: 'USDC',
+      networkId: 'evm--1',
+      address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+      isNative: false,
+      isPicked: false,
+    });
+    mockCurrentForm.onAmountChange?.('5');
+  });
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole('button', { name: 'details-protocol:usdc-a' }),
+    );
+  });
+  expect(mockPushProtocolDetails.mock.lastCall?.[1]).toMatchObject({
+    amount: '5',
+    initialAmountPayAsset: original,
+  });
+  switchTo('B');
+  switchTo('A');
+  expect(mockCurrentForm.payWith?.initialAmountPayAsset).toBe(original);
+  mockIsPhoneSheet = true;
+  view.rerender(draw());
+  expect(mockCurrentForm.catalogProtocol).toBeUndefined();
+  expect(mockCurrentForm.initialAmount).toBe('5');
+  expect(mockCurrentForm.payWith?.initialAmountPayAsset).toBe(original);
+});
+
+it('sends the confirmed direct deposit asset to details without picking a wallet token', async () => {
+  mockColumns = true;
+  render(
+    <EarnOffersDeposit
+      routesBeside
+      symbol="USDC"
+      networkId="evm--1"
+      offerKey="a"
+    />,
+  );
+  const directAsset = 'evm--1|0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
+  act(() => {
+    mockCurrentForm.payWith?.onTokenChange?.(undefined, directAsset);
+    mockCurrentForm.onAmountChange?.('5');
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'details-a' }));
+  });
+  expect(mockPushProtocolDetails.mock.lastCall?.[1]).toMatchObject({
+    amount: '5',
+    initialAmountPaySymbol: 'USDC',
+    draftAccountId: 'indexed-a',
+    initialAmountPayAsset: directAsset,
+  });
+});
+
+it('drops a pending details navigation when a direct asset becomes unresolved', async () => {
+  mockColumns = true;
+  render(
+    <EarnOffersDeposit
+      routesBeside
+      symbol="USDC"
+      networkId="evm--1"
+      offerKey="a"
+    />,
+  );
+  act(() => {
+    mockCurrentForm.payWith?.onTokenChange?.(
+      undefined,
+      'evm--1|0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+    );
+    mockCurrentForm.onAmountChange?.('5');
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'details-a' }));
+    mockCurrentForm.payWith?.onTokenChange?.(undefined);
+  });
+  expect(mockPushProtocolDetails).not.toHaveBeenCalled();
 });

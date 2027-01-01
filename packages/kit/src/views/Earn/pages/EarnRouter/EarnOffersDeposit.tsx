@@ -759,6 +759,15 @@ function getOfferDirectInputsKey(
   return `${scope}|${netId}|${provider}|${vault}`;
 }
 
+type IEarnOfferDraft = {
+  amount?: string;
+  amountPayCurrency?: string;
+  amountPayKey?: string;
+  amountPayAsset?: string;
+  payKey?: string;
+  strategyPickedPayKey?: string;
+};
+
 /**
  * The deposit modal opened for a token on one network (a row of Earns on
  * your holding, or a better rate after a withdrawal): every offer for it
@@ -791,6 +800,7 @@ function EarnOffersDepositContent({
   startStrategyPickedPayKey,
   startAmountPayCurrency,
   startAmountPayKey,
+  getScopedAmountPayAsset,
   hasInitialAmountProp,
   onLeaveForDetails,
   onScopedPayKeyChange,
@@ -869,6 +879,7 @@ function EarnOffersDepositContent({
   startStrategyPickedPayKey?: string;
   startAmountPayCurrency?: string;
   startAmountPayKey?: string;
+  getScopedAmountPayAsset: () => string | undefined;
   hasInitialAmountProp?: boolean;
   draftOwner?: { accountId: string; ownerToken: string };
   onScopedPayKeyChange?: (
@@ -879,6 +890,7 @@ function EarnOffersDepositContent({
     amount: string;
     amountPayCurrency?: string;
     amountPayKey?: string;
+    amountPayAsset?: string;
   }) => void;
   isScopedDraftCurrent?: () => boolean;
   // Details closes the window for an offer's page: what the window held, so
@@ -1124,6 +1136,7 @@ function EarnOffersDepositContent({
   const activeResolverParamsRef = useRef<
     Parameters<IEarnDefaultPaySymbolResolver>[0] | undefined
   >(undefined);
+  const paymentAssetRef = useRef<string | undefined>(undefined);
   const currentResolvedPayCurrencyRef = useRef<string | undefined>(undefined);
   const amountPayCurrencyRef = useRef<string | undefined>(undefined);
   const isPendingPayCurrencyResolutionRef = useRef(false);
@@ -1219,6 +1232,7 @@ function EarnOffersDepositContent({
     address?: string;
     isNative?: boolean;
     isPicked: boolean;
+    isHeld?: boolean;
     ownerPayKey?: string;
     observedPayKey?: string;
     ownerOfferKey?: string;
@@ -1285,6 +1299,7 @@ function EarnOffersDepositContent({
         if (!resolved) {
           setPayToken((prev) =>
             prev &&
+            !prev.isHeld &&
             !prev.isPicked &&
             !prev.ownerPayKey &&
             prev.observedPayKey === undefined
@@ -1300,8 +1315,11 @@ function EarnOffersDepositContent({
   const handlePayTokenChange = useCallback<
     NonNullable<IManagePositionPayWith['onTokenChange']>
   >(
-    (token) => {
+    (token, directPaymentAsset) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
+      paymentAssetRef.current = token
+        ? getEarnPaymentAssetId(token)
+        : directPaymentAsset;
       const observedPayKey = activeEffectivePayKeyRef.current;
       const effectiveOwnerPayKey = token?.isPicked ? observedPayKey : undefined;
       const ownerOfferKey = activeSelectedOfferKeyRef.current;
@@ -2099,6 +2117,7 @@ function EarnOffersDepositContent({
         amount: landedAmount,
         amountPayCurrency: normalizedSymbol,
         amountPayKey: landedPayKey ?? activeEffectivePayKeyRef.current,
+        amountPayAsset: undefined,
       });
       onAmountChange?.(landedAmount);
     },
@@ -2110,6 +2129,12 @@ function EarnOffersDepositContent({
       onScopedAmountChange,
     ],
   );
+  // A responsive layout can replace an offer's catalog key without a
+  // new payment selection. Keep the source attached to the amount.
+  const initialAmountPayAsset =
+    startAmount && !effectivePayKey && !effectiveHandoffPayCurrency
+      ? getScopedAmountPayAsset()
+      : undefined;
   const payWithWithStrategy = useMemo<IManagePositionPayWith>(
     () => ({
       ...payWith,
@@ -2117,12 +2142,14 @@ function EarnOffersDepositContent({
       selectedKey: effectivePayKey,
       onSelectedKeyChange: handleFormSelectedPayKeyChange,
       onHandoffAmount: handleHandoffAmount,
+      initialAmountPayAsset,
       initialAmountPaySymbol,
     }),
     [
       effectivePayKey,
       handleFormSelectedPayKeyChange,
       handleHandoffAmount,
+      initialAmountPayAsset,
       initialAmountPaySymbol,
       payWith,
       prefersOpeningDepositToken,
@@ -2536,6 +2563,11 @@ function EarnOffersDepositContent({
         selectedDepositRoute &&
         payToken?.ownerDepositRoute === selectedDepositRoute,
       );
+    // A wallet refresh can select the newly purchased token while the
+    // confirmation is still open. The form owns the source until release.
+    if (payToken?.isHeld && matchesSelectedOfferOrRoute) {
+      return payToken.symbol.toUpperCase();
+    }
     if (!prefersOpeningDepositToken) {
       if (
         payToken &&
@@ -3037,6 +3069,10 @@ function EarnOffersDepositContent({
         amount: value,
         amountPayCurrency: nextPayCurrency,
         amountPayKey: nextPayKey,
+        ...(!isMountEcho && {
+          amountPayAsset:
+            value && !nextPayKey ? paymentAssetRef.current : undefined,
+        }),
       });
       onAmountChange?.(value);
     },
@@ -3418,7 +3454,8 @@ function EarnOffersDepositContent({
         const typed = typedAmountRef.current;
         const selectedPayKey = payKeyRef.current;
         const currency = amountPayCurrencyRef.current;
-        const paymentAsset = getEarnPaymentAssetId(payTokenRef.current);
+        const paymentAsset = paymentAssetRef.current;
+        const draftAsset = getScopedAmountPayAsset();
         const indexedAccountId =
           detailsSelection.indexedAccountId ||
           detailsAccount.indexedAccount?.id;
@@ -3443,7 +3480,8 @@ function EarnOffersDepositContent({
           !isCurrent() ||
           isScopedDraftCurrent?.() === false ||
           amountPayCurrencyRef.current !== currency ||
-          getEarnPaymentAssetId(payTokenRef.current) !== paymentAsset ||
+          paymentAssetRef.current !== paymentAsset ||
+          getScopedAmountPayAsset() !== draftAsset ||
           typedAmountRef.current !== typed ||
           payKeyRef.current !== selectedPayKey
         )
@@ -3503,7 +3541,10 @@ function EarnOffersDepositContent({
           ...carried,
           draftAccountId:
             detailsSelection.othersWalletAccountId || indexedAccountId,
-          initialAmountPayAsset: paymentAsset,
+          // A provisional wallet default cannot rebind an existing draft.
+          initialAmountPayAsset: paymentAsset
+            ? (draftAsset ?? paymentAsset)
+            : undefined,
           initialAmountPaySymbol: currency?.startsWith('KEY:')
             ? undefined
             : currency,
@@ -3518,6 +3559,7 @@ function EarnOffersDepositContent({
       detailsSelection.othersWalletAccountId,
       detailsOwner,
       detailsScope,
+      getScopedAmountPayAsset,
       isScopedDraftCurrent,
       isPhoneSheet,
       logoOf,
@@ -3945,7 +3987,7 @@ function EarnOffersDepositContent({
 
 type IEarnOffersDepositProps = Omit<
   ComponentProps<typeof EarnOffersDepositContent>,
-  'onScopedPayKeyChange' | 'isScopedDraftCurrent'
+  'onScopedPayKeyChange' | 'isScopedDraftCurrent' | 'getScopedAmountPayAsset'
 >;
 
 export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
@@ -3963,18 +4005,7 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
       : undefined;
   const initialIdentity = useRef(currentIdentity);
   const initialSelection = useRef(selector.captured.selectionKey);
-  const drafts = useRef(
-    new Map<
-      string,
-      {
-        amount?: string;
-        amountPayCurrency?: string;
-        amountPayKey?: string;
-        payKey?: string;
-        strategyPickedPayKey?: string;
-      }
-    >(),
-  );
+  const drafts = useRef(new Map<string, IEarnOfferDraft>());
   const seeded = useRef(false);
   const ready = isExternal
     ? Boolean(owner.isReady && owner.ownerToken && owner.isCurrent())
@@ -3992,16 +4023,7 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
               initialIdentity.current === currentIdentity,
       )
     : !props.draftOwner && initialSelection.current === ownerKey;
-  const initialDraft = useMemo<
-    | {
-        amount?: string;
-        amountPayCurrency?: string;
-        amountPayKey?: string;
-        payKey?: string;
-        strategyPickedPayKey?: string;
-      }
-    | undefined
-  >(
+  const initialDraft = useMemo<IEarnOfferDraft | undefined>(
     () =>
       canUseInitial
         ? {
@@ -4034,16 +4056,14 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
   const isScopedDraftCurrent = isExternal
     ? () => ready && owner.isCurrent() && selector.isCurrent()
     : selector.isSelectionCurrent;
-  const updateDraft = (change: {
-    amount?: string;
-    amountPayCurrency?: string;
-    amountPayKey?: string;
-    payKey?: string;
-    strategyPickedPayKey?: string;
-  }) => {
+  const updateDraft = (change: IEarnOfferDraft) => {
     if (!isScopedDraftCurrent()) return;
     const previous = drafts.current.get(ownerKey) ?? draft ?? {};
-    drafts.current.set(ownerKey, { ...previous, ...change });
+    const next = { ...previous, ...change };
+    if (!next.amount || next.amountPayKey || next.payKey) {
+      next.amountPayAsset = undefined;
+    }
+    drafts.current.set(ownerKey, next);
   };
   const form = (
     <EarnOffersDepositContent
@@ -4060,13 +4080,10 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
       startAmountPayCurrency={draft?.amountPayCurrency}
       startAmountPayKey={draft?.amountPayKey}
       isScopedDraftCurrent={isScopedDraftCurrent}
-      onScopedAmountChange={(meta) =>
-        updateDraft({
-          amount: meta.amount,
-          amountPayCurrency: meta.amountPayCurrency,
-          amountPayKey: meta.amountPayKey,
-        })
+      getScopedAmountPayAsset={() =>
+        drafts.current.get(ownerKey)?.amountPayAsset
       }
+      onScopedAmountChange={updateDraft}
       onScopedPayKeyChange={(value, strategyPickedValue) =>
         updateDraft({
           payKey: value,

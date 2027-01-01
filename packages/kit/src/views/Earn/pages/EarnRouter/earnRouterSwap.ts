@@ -13,6 +13,7 @@ import type {
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -2029,13 +2030,35 @@ export async function readEarnSwapBalance({
   token: ISwapToken;
   account: IEarnSwapAccount;
 }): Promise<string | undefined> {
-  const result = await checkSwapLatestBalanceSufficient({
-    token,
-    amount: '0',
-    accountId: account.accountId,
-    accountAddress: account.address,
-  }).catch(() => undefined);
-  return result?.balance;
+  try {
+    const { balance } = await checkSwapLatestBalanceSufficient({
+      token,
+      amount: '0',
+      accountId: account.accountId,
+      accountAddress: account.address,
+      throwOnError: true,
+    });
+    if (balance !== undefined) return balance;
+    defaultLogger.staking.page.workflowDiagnostic({
+      flow: 'funding',
+      step: 'readEarnSwapBalance',
+      reason: 'balanceUnavailable',
+      networkId: token.networkId,
+    });
+  } catch (error) {
+    // The background proxy checks autoToast after rejecting this silent read.
+    errorToastUtils.toastIfErrorDisable(error);
+    defaultLogger.staking.page.workflowDiagnostic(
+      {
+        flow: 'funding',
+        step: 'readEarnSwapBalance',
+        reason: 'readFailed',
+        networkId: token.networkId,
+      },
+      error,
+    );
+  }
+  return undefined;
 }
 
 const BALANCE_TRIES = 10;
