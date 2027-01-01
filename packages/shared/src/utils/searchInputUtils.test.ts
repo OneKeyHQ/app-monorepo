@@ -137,6 +137,7 @@ describe('canUseSearchText', () => {
     ['Spanish', spanish],
     ['11 Spanish words', spanish.replace(' abierto', '')],
     ['decomposed Spanish', spanish.normalize('NFD')],
+    ['Italian', `${'avvolgere '.repeat(11)}abaco`],
     ['French', `${'abaisser '.repeat(11)}abeille`],
     ['Korean', `${'가격 '.repeat(11)}가능`],
     ['decomposed Korean', `${'가격 '.repeat(11)}가능`.normalize('NFD')],
@@ -339,6 +340,7 @@ describe('canUseSearchText', () => {
     // Addresses
     '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
     `0x7b22${'0'.repeat(36)}`,
+    '0xDeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD0000',
     '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa',
     'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
     'bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr',
@@ -390,6 +392,7 @@ describe('canUseSearchText', () => {
     'liquid staking pool',
     'my transaction is still pending after two hours',
     'why is my balance not showing in the app after update',
+    'test bitcoin addresses, public keys and message signing with different paths',
     // Numbers, but no list of bytes
     '1, 2, 3, 5, 8, 13, 21, 34',
     JSON.stringify(BYTES.map((byte) => byte + 1000)),

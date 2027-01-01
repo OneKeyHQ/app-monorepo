@@ -31,8 +31,10 @@ const WORDS =
 // into short runs of letters too.
 const WORD_SEPARATORS =
   /[^0-9a-z\u00df-\u024f\uac00-\ud7a3\u3041-\u3096\u3400-\u9fff]+/;
+// Nine letters only with a final vowel, as on the Italian list: in other
+// languages many ordinary words are that long.
 const SHORT_WORD =
-  /^(?:[a-z\u00df-\u024f]{3,8}|[\uac00-\ud7a3\u3041-\u3096]{2,8})$/;
+  /^(?:[a-z\u00df-\u024f]{3,8}|[a-z]{8}[aeio]|[\uac00-\ud7a3\u3041-\u3096]{2,8})$/;
 // Chinese text has no spaces, so single characters apart are a list as well.
 const SINGLE_HAN = /^[\u3400-\u9fff]$/;
 // A list whose separators are lost is at least this long, and list words make
@@ -51,6 +53,8 @@ const PREFIXED_VALUE =
   /^(?:[xyztuv]prv|[lm]tpv|dgpv|nsec1|[a-z]*privkey1)[0-9a-z]{55,}$/i;
 // 32 bytes in hex, also with the leading zeros after 0x left out.
 const HEX_32_BYTES = /^(?:0x[0-9a-f]{41,64}|[0-9a-f]{64})$/i;
+// An address of this form can have letters only, in which words are found.
+const EVM_ADDRESS = /^0x[0-9a-f]{40}$/i;
 const BASE58_64_BYTES = /^[1-9A-HJ-NP-Za-km-z]{85,88}$/;
 // Values known by their length and alphabet only. Addresses in these alphabets
 // have other lengths, except 32-byte hex.
@@ -224,7 +228,7 @@ export function canUseSearchText(
   networkId?: string,
 ): boolean {
   const text = normalizeText(input);
-  if (!text) {
+  if (!text || EVM_ADDRESS.test(text)) {
     return true;
   }
   const isHex = HEX_32_BYTES.test(text);

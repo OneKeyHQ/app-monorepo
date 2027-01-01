@@ -265,6 +265,15 @@ describe('extractCrossNetworkSearchQuery', () => {
     });
   });
 
+  test('a long list of network names is not searched for one', () => {
+    const keywords = 'ethereum '.repeat(40_000).trim();
+    const startedAt = performance.now();
+    expect(extractCrossNetworkSearchQuery({ keywords, networks })).toEqual({
+      keywords,
+    });
+    expect(performance.now() - startedAt).toBeLessThan(1000);
+  });
+
   test('a network name is taken from a 32-byte hex value only where a contract has that form', () => {
     const hex = 'ab'.repeat(32);
     const search = (keywords: string) => {

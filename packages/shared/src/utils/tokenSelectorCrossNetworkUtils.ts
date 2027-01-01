@@ -189,7 +189,13 @@ export function extractCrossNetworkSearchQuery({
   networks: IServerNetwork[];
 }): { networkId?: string; keywords: string } {
   const words = tokenizeTokenSearchKeywords(keywords);
-  if (words.length < 2) {
+  // A long text that is no search is not worth the scan below. With fewer words
+  // the rest can be a single value, which is checked on its own at the end.
+  if (
+    words.length < 2 ||
+    (words.length > MAX_NETWORK_NAME_WORDS + 1 &&
+      !canUseSearchText(keywords, ESearchTextUse.Local))
+  ) {
     return { keywords };
   }
 
