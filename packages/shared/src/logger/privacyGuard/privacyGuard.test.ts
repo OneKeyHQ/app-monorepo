@@ -284,6 +284,39 @@ describe('recovery phrases', () => {
     }
   });
 
+  it('keeps the fields beside a phrase', () => {
+    for (const text of [PHRASE_12, WORDS_12]) {
+      const payload = { pageName: 'TokenDetails', text, tab: 'Portfolios' };
+      expect(maskedText(payload, 'server')).toBe(
+        '{"pageName":"TokenDetails","text":"[redacted recovery phrase]","tab":"Portfolios"}',
+      );
+    }
+  });
+
+  it('masks a misspelled word inside a split phrase', () => {
+    const words = WORDS_12.slice();
+    words[5] = 'sausagge';
+    expect(maskedText({ words })).toBe(
+      '{"words":"[redacted recovery phrase]"}',
+    );
+  });
+
+  it('does not look for a phrase in text that is left out', () => {
+    const rows = splitWords(WORDS_12, [4, 4, 4]).map((row) => row.join(' '));
+    const list = [
+      ...Array.from({ length: 340 }, () => 'a '.repeat(150)),
+      ...rows,
+    ];
+    const { payload, findings } = sanitizeLogPayload(
+      { list },
+      { destination: 'server', event: 'e' },
+    );
+    expect(findings).toEqual([]);
+    expect(payload.list.slice(-3)).toEqual(
+      rows.map(() => '[omitted: too large to check]'),
+    );
+  });
+
   it('masks a list of numbered words', () => {
     const payload = { list: WORDS_12.map((word, i) => `${i + 1}. ${word}`) };
     expect(maskedText(payload)).toBe('{"list":"[redacted recovery phrase]"}');

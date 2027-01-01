@@ -117,16 +117,23 @@ function hasPhraseWords(text: string): boolean {
  */
 export function findPhraseWords(words: readonly string[]): Set<number> {
   const found = new Set<number>();
+  const isListWord = (index: number) => {
+    const { isBip39, isSlip39 } = lookUpWord(words[index]);
+    return isBip39 || isSlip39;
+  };
   scanPhraseWords(words, (first, last) => {
-    for (let index = first; index <= last; index += 1) {
+    // Another word at an end is not a misspelled one, but text beside it. A
+    // match has at most one, so this skips no more than that.
+    const start = isListWord(first) ? first : first + 1;
+    const end = isListWord(last) ? last : last - 1;
+    for (let index = start; index <= end; index += 1) {
       found.add(index);
     }
     return false;
   });
   if (found.size) {
     const addNeighbor = (index: number, neighbor: number) => {
-      const { isBip39, isSlip39 } = lookUpWord(words[index]);
-      if (found.has(neighbor) && (isBip39 || isSlip39)) {
+      if (found.has(neighbor) && isListWord(index)) {
         found.add(index);
       }
     };

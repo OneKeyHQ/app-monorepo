@@ -362,15 +362,19 @@ function sanitizeValue(
   state.nodes += 1;
   if (typeof value === 'string') {
     state.textCount += 1;
+    const findingCount = state.findings.length;
+    const safe = sanitizeText(value, field, path, state);
     if (state.phraseTexts.has(state.textCount)) {
+      state.findings.length = findingCount;
       state.findings.push({
         field: path,
         kind: ELogPrivacyKind.recoveryPhrase,
       });
       return mask(ELogPrivacyKind.recoveryPhrase);
     }
-    addWords(value, state);
-    return sanitizeText(value, field, path, state);
+    // Text over the limit is left out, so its words are not read either.
+    addWords(safe === OMITTED ? OMITTED : value, state);
+    return safe;
   }
   if (typeof value !== 'object' || value === null) {
     return value;
