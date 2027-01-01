@@ -5,6 +5,8 @@ import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discov
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import { isUnsearchableInput } from '@onekeyhq/shared/src/utils/searchInputUtils';
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type { IDApp } from '@onekeyhq/shared/types/discovery';
 
 import { useActiveTabId } from './useWebTabs';
@@ -18,6 +20,28 @@ interface IHandleWebSiteParams {
   useCurrentWindow?: boolean;
   enterMethod: EEnterMethod;
   tabId?: string;
+}
+
+// Typed text that is no address opens a web search, whose address and title
+// repeat the text. Only a listed dApp is logged as it is.
+function getEntryForAnalytics({
+  url,
+  title,
+  dApp,
+}: {
+  url: string;
+  title: string;
+  dApp?: IDApp;
+}) {
+  if (dApp && !dApp.isExactUrl) {
+    return { dappDomain: url, dappName: title };
+  }
+  const dappDomain = uriUtils.getHostNameFromUrl({
+    url: uriUtils.validateUrl(url, { allowLocalhostUrl: true }),
+  });
+  const isTypedTitle =
+    Boolean(dApp) || title === url || /(?:^|\.)google\.com$/.test(dappDomain);
+  return { dappDomain, dappName: isTypedTitle ? dappDomain : title };
 }
 
 export const useWebSiteHandler = () => {
@@ -45,6 +69,15 @@ export const useWebSiteHandler = () => {
         return;
       }
 
+      // Typed text comes as its own title, with itself or a web search as url.
+      if (
+        !isDapp &&
+        isUnsearchableInput(title) &&
+        (url === title || url === uriUtils.buildGoogleSearchUrl(title))
+      ) {
+        return;
+      }
+
       if (useSystemBrowser) {
         openUrlExternal(url, { useSystemBrowser: true });
       } else {
@@ -58,8 +91,7 @@ export const useWebSiteHandler = () => {
       }
 
       defaultLogger.discovery.dapp.enterDapp({
-        dappDomain: url,
-        dappName: title,
+        ...getEntryForAnalytics({ url, title, dApp }),
         enterMethod,
       });
     },

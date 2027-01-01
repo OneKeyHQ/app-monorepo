@@ -90,7 +90,8 @@ export function UniversalSearchDappItem({
       source,
       searchText: getSearchInput(),
       type: item.type,
-      itemId: dappId ?? '',
+      // The row of a typed address is no listed dApp, whatever ID it has.
+      itemId: item.payload.isExactUrl ? '' : (dappId ?? ''),
       itemTitle: name,
     });
 

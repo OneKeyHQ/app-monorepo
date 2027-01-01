@@ -2,7 +2,13 @@
 
 import type { ReactNode } from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IMarketWatchListItemV2 } from '@onekeyhq/shared/types/market';
@@ -23,16 +29,18 @@ import { UniversalSearch } from './UniversalSearch';
 let mockWatchlistItems: IMarketWatchListItemV2[] = [];
 let mockResults: IUniversalSearchBatchResult = {};
 let mockStocks: IMarketStockPublicItem[] = [];
-const mockSearch = jest.fn(async () => mockResults);
+const mockSearch = jest.fn(async (_params: { input: string }) => mockResults);
+const mockStockQuery = jest.fn<void, [string]>();
 const mockUniversalSearchQuery = jest.fn<void, unknown[]>();
 const mockHelpCenterSearch = jest.fn<
   Promise<{ items: IUniversalSearchResultItem[] }>,
-  []
+  [{ input: string }]
 >(async () => ({ items: [] }));
 const mockFetchAssetDetail = jest.fn<
   Promise<unknown>,
   [{ assetId: string; autoHandleError: boolean }]
 >();
+let mockRecentText = '';
 let mockGtMd = true;
 let mockIsNative = false;
 let mockBodyWidth = 0;
@@ -155,15 +163,18 @@ jest.mock('@onekeyhq/components', () => {
     SectionList: ({
       sections,
       renderItem,
+      ListHeaderComponent,
       ListEmptyComponent,
       ListFooterComponent,
     }: {
       sections: { data: IUniversalSearchResultItem[] }[];
       renderItem: (info: { item: IUniversalSearchResultItem }) => ReactNode;
+      ListHeaderComponent?: ReactNode;
       ListEmptyComponent?: ReactNode;
       ListFooterComponent?: ReactNode;
     }) => (
       <div data-testid="results">
+        {ListHeaderComponent}
         {sections.length === 0
           ? ListEmptyComponent
           : sections.flatMap((section) =>
@@ -182,8 +193,9 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceUniversalSearch: {
-      universalSearch: () => mockSearch(),
-      universalSearchOfHelpCenter: () => mockHelpCenterSearch(),
+      universalSearch: (params: { input: string }) => mockSearch(params),
+      universalSearchOfHelpCenter: (params: { input: string }) =>
+        mockHelpCenterSearch(params),
       universalSearchRecommend: async () => ({}),
     },
     serviceToken: { getAllAggregateTokenInfo: async () => ({}) },
@@ -237,7 +249,19 @@ jest.mock(
 );
 jest.mock('./UniversalSearchProviderMirror', () => ({}));
 jest.mock('./components/RecentSearched', () => ({
-  RecentSearched: () => null,
+  RecentSearched: ({
+    onSearchTextFill,
+  }: {
+    onSearchTextFill: (text: string) => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="recent-search"
+      onClick={() => onSearchTextFill(mockRecentText)}
+    >
+      Recent
+    </button>
+  ),
 }));
 jest.mock('../components/MarketTableHeader', () => ({
   MarketTableHeader: ({
@@ -362,10 +386,10 @@ jest.mock(
 jest.mock(
   '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/TokenSelector/useMarketStockSelectorList',
   () => ({
-    useMarketStockSelectorList: ({ query }: { query: string }) => ({
-      ...mockStockResult,
-      items: query ? mockStocks : [],
-    }),
+    useMarketStockSelectorList: ({ query }: { query: string }) => {
+      if (query) mockStockQuery(query);
+      return { ...mockStockResult, items: query ? mockStocks : [] };
+    },
   }),
 );
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
@@ -431,6 +455,7 @@ beforeEach(() => {
   mockHelpCenterSearch.mockReset();
   mockHelpCenterSearch.mockImplementation(async () => ({ items: [] }));
   mockUniversalSearchQuery.mockClear();
+  mockStockQuery.mockClear();
   mockFetchAssetDetail.mockReset();
   mockStockResult.isLoading = false;
   mockStockResult.canLoadMore = false;
@@ -668,4 +693,131 @@ it('keeps Watchlist hidden for DApp-only searches', async () => {
   expect(
     screen.queryByRole('button', { name: ETranslations.global_watchlist }),
   ).toBeNull();
+});
+
+describe('search text', () => {
+  // Public test vectors: BIP39 reference phrases and private key 1.
+  const PHRASE =
+    'legal winner thank year wave sausage worth useful legal winner thank yellow';
+  const HEX_32 = `0x${'0'.repeat(63)}1`;
+  const unsearchable = [
+    PHRASE,
+    PHRASE.toUpperCase().split(' ').join(', '),
+    PHRASE.split(' ').slice(0, 11).join(' '),
+    PHRASE.replace('sausage', 'sausge'),
+    `${'abandon '.repeat(23)}art`,
+    HEX_32,
+    'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn',
+    `xprv${'9s21ZrQH'.repeat(13)}`,
+  ];
+  let consoleOutput: jest.SpyInstance[] = [];
+
+  beforeEach(() => {
+    consoleOutput = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
+      (method) => jest.spyOn(console, method).mockImplementation(() => {}),
+    );
+  });
+
+  afterEach(() => {
+    consoleOutput.forEach((spy) => spy.mockRestore());
+  });
+
+  const type = (value: string) =>
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), {
+      target: { value },
+    });
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+  const expectNoConsoleOutput = () =>
+    consoleOutput.forEach((spy) => expect(spy).not.toHaveBeenCalled());
+
+  const expectNothingSent = () => {
+    expect(mockSearch).not.toHaveBeenCalled();
+    expect(mockHelpCenterSearch).not.toHaveBeenCalled();
+    expect(mockStockQuery).not.toHaveBeenCalled();
+    expect(mockUniversalSearchQuery).not.toHaveBeenCalled();
+    expectNoConsoleOutput();
+  };
+
+  it.each(unsearchable)(
+    'shows no results and sends nothing for %j',
+    async (text) => {
+      render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
+      type(text);
+      await settle();
+      expect(screen.getByText(ETranslations.global_no_results)).toBeTruthy();
+      expectNothingSent();
+    },
+  );
+
+  it('sends nothing for such text from a recent search', async () => {
+    mockRecentText = PHRASE.split(' ').join('\n');
+    render(
+      <UniversalSearch
+        source={EUniversalSearchSource.Unknown}
+        filterTypes={[EUniversalSearchType.Dapp]}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('recent-search'));
+    await settle();
+    expect(screen.getByText(ETranslations.global_no_results)).toBeTruthy();
+    expectNothingSent();
+  });
+
+  it('drops the results of the text before it and searches the next text', async () => {
+    mockHelpCenterSearch.mockImplementation(async () => ({
+      items: [helpCenterArticle],
+    }));
+    render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
+    type('backup');
+    await waitFor(() =>
+      expect(screen.getByText('Backup article')).toBeTruthy(),
+    );
+    type(PHRASE);
+    await settle();
+    expect(screen.queryByText('Backup article')).toBeNull();
+    type('backup again');
+    await waitFor(() =>
+      expect(screen.getByText('Backup article')).toBeTruthy(),
+    );
+    expect(mockHelpCenterSearch.mock.calls).toEqual([
+      [{ input: 'backup' }],
+      [{ input: 'backup again' }],
+    ]);
+  });
+
+  it.each([
+    'usdc',
+    'Lido Staked Ether',
+    '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    `https://etherscan.io/tx/${HEX_32}`,
+    'app.uniswap.org',
+    'how to buy bitcoin with credit card',
+    '如何质押以太坊',
+  ])('searches %j and logs the query without it', async (text) => {
+    render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
+    type(text);
+    await waitFor(() =>
+      expect(mockUniversalSearchQuery).toHaveBeenCalledTimes(1),
+    );
+    expect(mockSearch).toHaveBeenCalledWith(
+      expect.objectContaining({ input: text }),
+    );
+    expect(mockHelpCenterSearch).toHaveBeenCalledWith({ input: text });
+    expect(mockStockQuery).toHaveBeenCalledWith(text);
+    expect(mockUniversalSearchQuery.mock.calls).toEqual([
+      [
+        {
+          source: EUniversalSearchSource.Unknown,
+          resultCount: 0,
+          exposedTypes: '',
+        },
+      ],
+    ]);
+    expectNoConsoleOutput();
+  });
 });

@@ -88,6 +88,10 @@ const testGlobal = globalThis as IUseSearchModalDataMockGlobal;
 const serviceDiscoveryMock = testGlobal.__useSearchModalDataMock
   ?.serviceDiscovery as IServiceDiscoveryMock;
 
+// Public test vectors: a BIP39 reference phrase and private key 1.
+const WORD_LIST_TEXT = `${'abandon '.repeat(11)}about`;
+const HEX_32 = `0x${'0'.repeat(63)}1`;
+
 describe('useSearchModalData', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -489,6 +493,19 @@ describe('useSearchModalData', () => {
       ]),
     );
   });
+
+  it.each([WORD_LIST_TEXT, HEX_32])(
+    'offers no web search for %s',
+    async (text) => {
+      const { result } = renderHook(() => useSearchModalData(text));
+
+      await waitFor(() => {
+        expect(serviceDiscoveryMock.getHistoryData).toHaveBeenCalled();
+      });
+
+      expect(result.current.searchList).toEqual([]);
+    },
+  );
 
   it('returns an empty search list for empty query', async () => {
     reviewControlMock.mockReturnValue(true);

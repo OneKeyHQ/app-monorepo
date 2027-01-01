@@ -202,8 +202,8 @@ export class PageScene extends BaseScene {
 
   @LogToServer()
   @LogToLocal({ level: 'info' })
-  public chainListSearchPerformed({ keywords }: { keywords: string }) {
-    return { keywords };
+  public chainListSearchPerformed() {
+    return {};
   }
 
   @LogToServer()

@@ -15,6 +15,7 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { isUnsearchableInput } from '@onekeyhq/shared/src/utils/searchInputUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { ENetworkStatus, type IServerNetwork } from '@onekeyhq/shared/types';
@@ -792,6 +793,9 @@ class ServiceCustomRpc extends ServiceBase {
     page?: number;
   }): Promise<IChainListItem[]> {
     const requestParams = this.buildChainListRequestParams(params);
+    if (isUnsearchableInput(requestParams.keywords)) {
+      return [];
+    }
     if (requestParams.keywords) {
       const client = await this.getClient(EServiceEndpointEnum.Wallet);
       const resp = await client.get<{ data: IChainListItem[] }>(

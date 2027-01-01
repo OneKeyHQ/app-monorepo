@@ -962,3 +962,63 @@ describe('ServiceSwap token search', () => {
     expect(showToast).toHaveBeenCalledTimes(1);
   });
 });
+
+// Public test vectors: a BIP39 reference phrase and private key 1.
+const WORD_LIST_TEXT = `${'abandon '.repeat(11)}about`;
+const HEX_32 = `0x${'0'.repeat(63)}1`;
+
+describe('ServiceSwap token search text', () => {
+  const previousBackgroundScope = globalThis.$onekeyIsInBackground;
+
+  beforeAll(() => {
+    globalThis.$onekeyIsInBackground = true;
+  });
+
+  afterAll(() => {
+    globalThis.$onekeyIsInBackground = previousBackgroundScope;
+  });
+
+  async function search(keywords: string) {
+    const sent: unknown[] = [];
+    const client = axios.create({
+      adapter: async (config) => {
+        sent.push((config.params as IFetchTokenListParams).keywords);
+        return {
+          data: { data: [] },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        };
+      },
+    });
+    const service = new ServiceSwap({
+      backgroundApi: {
+        serviceAccountProfile: { _getWalletTypeHeader: async () => ({}) },
+      },
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue(client);
+    const tokens = await service.fetchSwapTokens({
+      keywords,
+      networkId: 'evm--1',
+      currency: 'usd',
+      onlySwapTokens: true,
+    });
+    return { sent, tokens };
+  }
+
+  it.each([WORD_LIST_TEXT, HEX_32])(
+    'requests nothing for %s',
+    async (keywords) => {
+      await expect(search(keywords)).resolves.toEqual({ sent: [], tokens: [] });
+    },
+  );
+
+  it('requests an ordinary keyword', async () => {
+    // One request for the list and one for the wallet's own tokens.
+    await expect(search('usdc')).resolves.toEqual({
+      sent: ['usdc', 'usdc'],
+      tokens: [],
+    });
+  });
+});

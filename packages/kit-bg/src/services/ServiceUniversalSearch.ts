@@ -30,6 +30,7 @@ import {
   PROMISE_CONCURRENCY_LIMIT,
   promiseAllSettledEnhanced,
 } from '@onekeyhq/shared/src/utils/promiseUtils';
+import { isUnsearchableInput } from '@onekeyhq/shared/src/utils/searchInputUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   getFilteredTokenBySearchKey,
@@ -365,6 +366,9 @@ class ServiceUniversalSearch extends ServiceBase {
 
   @backgroundMethod()
   async universalSearchOfV2MarketToken(query: string) {
+    if (isUnsearchableInput(query)) {
+      return [];
+    }
     return this.backgroundApi.serviceMarket.searchV2Token(query);
   }
 

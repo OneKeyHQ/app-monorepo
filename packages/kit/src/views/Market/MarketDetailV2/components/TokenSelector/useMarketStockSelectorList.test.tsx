@@ -265,6 +265,23 @@ it('does not load the default stock list for whitespace search-only queries', as
   expect(searchStocks).not.toHaveBeenCalled();
 });
 
+// Public test vectors: a BIP39 reference phrase and private key 1.
+const WORD_LIST_TEXT = `${'abandon '.repeat(11)}about`;
+const HEX_32 = `0x${'0'.repeat(63)}1`;
+
+it.each([
+  { query: WORD_LIST_TEXT, searchOnly: true },
+  { query: WORD_LIST_TEXT, searchOnly: false },
+  { query: HEX_32, searchOnly: true },
+])('requests nothing for %j', async (params) => {
+  const { result } = renderHook(() => useMarketStockSelectorList(params));
+
+  await waitFor(() => expect(result.current.isLoading).toBe(false));
+  expect(result.current.items).toEqual([]);
+  expect(fetchList).not.toHaveBeenCalled();
+  expect(searchStocks).not.toHaveBeenCalled();
+});
+
 it('passes the normalized query and cursor to search pages', async () => {
   searchStocks.mockImplementation(async (params) =>
     params.cursor ? secondPage : firstPage,

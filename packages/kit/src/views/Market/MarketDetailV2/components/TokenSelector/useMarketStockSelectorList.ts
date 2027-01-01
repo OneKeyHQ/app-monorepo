@@ -12,6 +12,7 @@ import {
   DEFAULT_MARKET_STOCK_SORT_TYPE,
 } from '@onekeyhq/shared/src/consts/marketConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { isUnsearchableInput } from '@onekeyhq/shared/src/utils/searchInputUtils';
 import {
   swrCacheUtils,
   swrKeys,
@@ -299,7 +300,10 @@ export function useMarketStockSelectorList({
     async () => {
       const requestQueryKey = queryKey;
       try {
-        if (searchOnly && !normalizedQuery) {
+        if (
+          (searchOnly && !normalizedQuery) ||
+          isUnsearchableInput(normalizedQuery)
+        ) {
           if (queryKeyRef.current === requestQueryKey) {
             remoteQueryKeyRef.current = requestQueryKey;
           }

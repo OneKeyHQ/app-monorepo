@@ -9,7 +9,10 @@ import { LogToLocal, LogToServer } from '../../../base/decorators';
 export class TokenSelectorSearchScene extends BaseScene {
   @LogToServer()
   @LogToLocal({ level: 'info' })
-  public swapTokenSelectorSearch(params: {
+  public swapTokenSelectorSearch({
+    query: _query,
+    ...params
+  }: {
     query: string;
     resultCount: number;
     networkId: string;

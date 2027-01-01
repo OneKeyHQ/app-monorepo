@@ -77,6 +77,7 @@ import type {
 } from '@onekeyhq/shared/src/routes/universalSearch';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { isMarketSearchStockListing } from '@onekeyhq/shared/src/utils/marketSearchStock';
+import { isUnsearchableInput } from '@onekeyhq/shared/src/utils/searchInputUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
@@ -811,7 +812,6 @@ export function UniversalSearch({
         .join(',');
       defaultLogger.universalSearch.search.universalSearchQuery({
         source,
-        searchText: input,
         resultCount,
         exposedTypes,
       });
@@ -868,8 +868,11 @@ export function UniversalSearch({
   ]);
 
   const handleTextChange = useDebouncedCallback(async (val: string) => {
-    console.log('[universalSearch] handleTextChange: ', val);
     const input = val?.trim?.() || '';
+    // Every request, event and saved search of this page starts below.
+    if (isUnsearchableInput(input)) {
+      return;
+    }
     searchRunRef.current += 1;
     const run = searchRunRef.current;
     setSearchRun(run);
@@ -1017,8 +1020,15 @@ export function UniversalSearch({
   }, SEARCH_DEBOUNCE_MS);
 
   const handleChangeText = useCallback((val: string) => {
-    console.log('[universalSearch] handleChangeText');
     setSearchValue(val); // Update search value state immediately
+    if (isUnsearchableInput(val)) {
+      // Drops the results of the text before it and shows "No results".
+      searchInputRef.current = '';
+      setSections([]);
+      setStockQuery('');
+      setSearchStatus(ESearchStatus.done);
+      return;
+    }
     searchInputRef.current = val.trim();
     if (val.trim()) {
       setSearchStatus(ESearchStatus.loading);
@@ -1031,14 +1041,12 @@ export function UniversalSearch({
 
   const handleSearchTextFill = useCallback(
     (text: string) => {
-      setSearchValue(text);
-      searchInputRef.current = text.trim();
       // Set loading status to show skeleton screen
-      setSearchStatus(ESearchStatus.loading);
+      handleChangeText(text);
       // Trigger search with the filled text
       void handleTextChange(text);
     },
-    [handleTextChange],
+    [handleChangeText, handleTextChange],
   );
 
   const filterSections = useMemo(() => {
