@@ -698,15 +698,26 @@ function buildHistoryActivityRowUnchecked({
     const width = receiptWidth || 350;
     const leadingWidth =
       (40 + 2 * 12) * (androidReceipt && width < 400 ? 0.9 : 1);
+    const primaryText = amounts[0]?.text ?? '';
+    let primaryWidth = estimateTextWidthPx(primaryText, 16);
+    if (platformEnv.isNativeIOS && !tableLayout) {
+      // In BrandSans Medium, capitals other than M and W average 0.6203em,
+      // matching the 0.62em estimate. Round up only the wider glyphs' deficit.
+      for (const glyph of primaryText) {
+        if (glyph === 'M' || glyph === 'W') {
+          const advanceEm = glyph === 'M' ? 0.862 : 0.994;
+          primaryWidth += Math.ceil(
+            advanceEm * 16 - estimateTextWidthPx(glyph, 16),
+          );
+        }
+      }
+    }
     const available =
       width -
       2 * 20 -
       leadingWidth -
       18 - // Allow for font differences and tabular digits in the time.
-      Math.max(
-        estimateTextWidthPx(amounts[0]?.text ?? '', 16),
-        estimateTextWidthPx(amounts[1]?.text ?? '', 14),
-      );
+      Math.max(primaryWidth, estimateTextWidthPx(amounts[1]?.text ?? '', 14));
     const shorten = (head: number) =>
       body.length > head + 4
         ? `${body.slice(0, head)}…${body.slice(-4)}`

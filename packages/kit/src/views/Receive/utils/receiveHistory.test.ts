@@ -3,6 +3,7 @@ import { createIntl } from 'react-intl';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import enCatalog from '@onekeyhq/shared/src/locale/json/en_US.json';
 import ruCatalog from '@onekeyhq/shared/src/locale/json/ru.json';
+import zhCatalog from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { TX_RISKY_LEVEL_SCAM } from '@onekeyhq/shared/src/walletConnect/constant';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
@@ -565,6 +566,76 @@ describe('Receipt amounts and direction', () => {
   );
 });
 
+describe('iOS receive history layout', () => {
+  const { isNative, isNativeIOS } = platformEnv;
+  const zh = createIntl({ locale: 'zh-CN', messages: zhCatalog });
+  const payer = '0x7b0d131234567890abcdef1234567890abcda044';
+  beforeEach(() => {
+    platformEnv.isNative = true;
+    platformEnv.isNativeIOS = true;
+  });
+  afterEach(() => {
+    platformEnv.isNative = isNative;
+    platformEnv.isNativeIOS = isNativeIOS;
+  });
+
+  it.each([
+    // Number of title lines at 375, 390 and 402pt. The extra line holds
+    // the time so the payer can move below it without clipping the symbol.
+    ['219.6488', 'CMD', [2, 1, 1]],
+    ['176.9172', 'CMD', [2, 1, 1]],
+    ['21.6488', 'WMMW', [2, 2, 1]],
+    ['219.6488', 'ETH', [1, 1, 1]],
+    ['12.345', 'USDC', [1, 1, 1]],
+    ['10344533.7835', 'CMD', [2, 2, 2]],
+  ] as const)(
+    'fits +%s %s beside the payer when possible',
+    (amount, symbol, lines) => {
+      const history = incoming(symbol === 'ETH' ? '' : symbol, {
+        from: payer,
+        amount,
+        symbol,
+        price: symbol === 'CMD' ? undefined : '1',
+      });
+      [375, 390, 402].forEach((receiptWidth, i) => {
+        const receipt = buildHistoryActivityRow({
+          history,
+          intl: zh,
+          tableLayout: false,
+          receiveHistory: true,
+          compactReceipt: true,
+          receiptWidth,
+          currency: '$',
+          hideValue: false,
+        }).row;
+        expect(receipt.amounts[0].text.replace(/,/g, '')).toBe(
+          `+${amount} ${symbol}`,
+        );
+        expect(receipt.style?.title?.lines).toBe(lines[i]);
+        expect(receipt.description).toMatch(/7b0d(13)?…a044$/);
+        expect(lines[i] === 2 ? receipt.title : receipt.description).toMatch(
+          /\d\d:\d\d:\d\d/,
+        );
+      });
+    },
+  );
+
+  it.each([375, 390, 402])(
+    'keeps the full amount in the model without a payer at %ipt',
+    (width) => {
+      const tx = incoming('CMD', {
+        from: '',
+        amount: '10344533.7835',
+        symbol: 'CMD',
+        price: undefined,
+      });
+      const receipt = row(tx, true, true, width);
+      expect(receipt.amounts[0].text).toBe('+10,344,533.7835 CMD');
+      expect(receipt.description).toMatch(/^\d\d:\d\d:\d\d$/);
+    },
+  );
+});
+
 describe('Android receive history layout', () => {
   const { isNative, isNativeAndroid } = platformEnv;
   beforeEach(() => {
@@ -622,5 +693,16 @@ describe('Android receive history layout', () => {
     expect(row(tx, true, false).style?.secondaryAmount?.fontSize).toBe(14);
     expect(row(tx, false).style?.primaryAmount?.fontSize).toBeUndefined();
     expect(row(tx, false).heightRounding).toBeUndefined();
+  });
+
+  it('keeps the Android layout for wide symbols at 375dp', () => {
+    const tx = incoming('WMMW', {
+      from: '0x7b0d131234567890abcdef1234567890abcda044',
+      amount: '21.6488',
+      symbol: 'WMMW',
+    });
+    const receipt = row(tx, true, true, 375);
+    expect(receipt.style?.title?.lines).toBe(1);
+    expect(receipt.description).toMatch(/\d\d:\d\d:\d\d • 7b0d…a044$/);
   });
 });
