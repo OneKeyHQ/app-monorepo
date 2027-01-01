@@ -308,6 +308,80 @@ describe('SizeInput minimum order action', () => {
     },
   );
 
+  it.each([
+    ['usd', 'usd', '$10.50', '10.50', '0.00021'],
+    ['token', 'token', '0.00021 BTC', '0.00021', '0.00021'],
+    ['token', 'usd', '0.00021 BTC', '10.50', '0.00021'],
+    ['usd', 'margin', '$10.50', '1.00', '0.0002'],
+  ] as const)(
+    'fills the BBO shortcut advertised in %s into the active %s field',
+    (inputMode, activeMode, label, value, size) => {
+      mockSizeInputUnit = inputMode;
+      const onChange = jest.fn();
+      const minimumOrderActionRef: {
+        current: ISizeInputMinimumOrderAction | undefined;
+      } = { current: undefined };
+      const input = () => (
+        <SizeInput
+          testID="size"
+          value=""
+          side="long"
+          symbol="BTC"
+          onChange={onChange}
+          onBboUsdAmountChange={jest.fn()}
+          activeAsset={{ universe: { szDecimals: 5 } } as IPerpsActiveAssetAtom}
+          isAssetCtxReady
+          referencePrice="50000"
+          sizeInputMode={EPerpsSizeInputMode.MANUAL}
+          sliderPercent={0}
+          leverage={10}
+          minimumOrderActionRef={minimumOrderActionRef}
+        />
+      );
+      const view = render(input());
+      const action = minimumOrderActionRef.current?.forPrice?.(
+        new BigNumber(49_999),
+      );
+      expect(action?.amountLabel).toBe(label);
+      expect(onChange).not.toHaveBeenCalled();
+      mockSizeInputUnit = activeMode;
+      view.rerender(input());
+      act(() => action?.onPress());
+      expect(view.getByTestId('size').props.value).toBe(value);
+      expect(onChange).toHaveBeenCalledWith(size);
+    },
+  );
+
+  it('clears a BBO draft after submission even when the reference side rounded to zero', () => {
+    const onChange = jest.fn();
+    const onBboUsdAmountChange = jest.fn();
+    const input = (amount?: string) => (
+      <SizeInput
+        testID="size"
+        value=""
+        side="long"
+        symbol="ETH"
+        onChange={onChange}
+        bboUsdAmount={amount}
+        onBboUsdAmountChange={onBboUsdAmountChange}
+        activeAsset={{ universe: { szDecimals: 2 } } as IPerpsActiveAssetAtom}
+        isAssetCtxReady
+        referencePrice="1001"
+        sizeInputMode={EPerpsSizeInputMode.MANUAL}
+        sliderPercent={0}
+        leverage={10}
+      />
+    );
+    const view = render(input());
+    fireEvent.changeText(view.getByTestId('size'), '10');
+    expect(onChange).toHaveBeenCalledWith('');
+    expect(onBboUsdAmountChange).toHaveBeenLastCalledWith('10');
+    view.rerender(input('10'));
+    expect(view.getByTestId('size').props.value).toBe('10');
+    view.rerender(input());
+    expect(view.getByTestId('size').props.value).toBe('');
+  });
+
   it('switches a slider value to the precision-safe minimum manual value', () => {
     const onChange = jest.fn();
     const onRequestManualMode = jest.fn();

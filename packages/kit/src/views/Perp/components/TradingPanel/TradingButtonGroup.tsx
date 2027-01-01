@@ -1151,9 +1151,10 @@ function SideButtonInternal({
         }
       }
 
+      const manualSize = latestFormData.bboUsdAmount ?? latestFormData.size;
       const hasSizeEmpty = isSliderMode
         ? !latestFormData.sizePercent || latestFormData.sizePercent <= 0
-        : !latestFormData.size || latestFormData.size.trim() === '';
+        : !manualSize?.trim();
       const shouldSkipComputedSizeValidation =
         shouldSkipPerpsOrderPanelComputedSizeValidation({
           shouldValidateBboPriceError,
@@ -1165,7 +1166,10 @@ function SideButtonInternal({
           (!latestComputedSizeForSide.gt(0) ||
             latestIsMinimumOrderNotMetForSide))
       ) {
-        const minimumOrderAction = minimumOrderActionRef?.current;
+        const action = minimumOrderActionRef?.current;
+        const minimumOrderAction = action?.forPrice
+          ? action.forPrice(latestEffectivePriceBN)
+          : action;
         Toast.message({
           title: intl.formatMessage(
             { id: ETranslations.perp_order_size_small },

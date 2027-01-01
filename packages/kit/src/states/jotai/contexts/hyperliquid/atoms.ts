@@ -485,6 +485,7 @@ export interface ITradingFormData {
 
   // BBO limit price mode
   bboPriceMode?: IBBOPriceMode;
+  bboUsdAmount?: string;
   limitTif?: HL.ITIF;
 
   // Standard-limit reduce-only; trigger/scale/twap have their own fields below.
@@ -584,6 +585,7 @@ export type ITradingFormCalculationParams = Pick<
   | 'orderMode'
   | 'sizeInputMode'
   | 'size'
+  | 'bboUsdAmount'
   | 'sizePercent'
   | 'triggerReduceOnly'
   | 'scaleReduceOnly'
@@ -633,6 +635,7 @@ function isTradingFormCalculationParamsEqual(
     a.orderMode === b.orderMode &&
     a.sizeInputMode === b.sizeInputMode &&
     a.size === b.size &&
+    a.bboUsdAmount === b.bboUsdAmount &&
     a.sizePercent === b.sizePercent &&
     a.triggerReduceOnly === b.triggerReduceOnly &&
     a.scaleReduceOnly === b.scaleReduceOnly &&
@@ -683,6 +686,7 @@ const tradingFormCalculationParamsSelectedAtom = selectAtom(
       orderMode: form.orderMode,
       sizeInputMode: form.sizeInputMode,
       size: form.size,
+      bboUsdAmount: form.bboUsdAmount,
       sizePercent: form.sizePercent,
       triggerReduceOnly: form.triggerReduceOnly,
       scaleReduceOnly: form.scaleReduceOnly,

@@ -3156,6 +3156,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       (prev): ITradingFormData => ({
         ...prev,
         size: '',
+        bboUsdAmount: undefined,
         tpTriggerPx: '',
         tpGainPercent: '',
         slTriggerPx: '',
@@ -3460,6 +3461,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     set(tradingFormAtom(), {
       ...current,
       size: '',
+      bboUsdAmount: undefined,
       sizeInputMode: EPerpsSizeInputMode.MANUAL,
       sizePercent: 0,
       hasTpsl: false,

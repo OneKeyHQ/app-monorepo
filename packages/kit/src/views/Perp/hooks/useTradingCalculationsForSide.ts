@@ -20,6 +20,8 @@ import {
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid/types';
 
+import { convertPerpsSizeDisplayValueToToken } from '../components/TradingPanel/inputs/sizeInputConversion';
+
 import { useOrderPrice } from './useOrderPrice';
 import { usePerpsAccountScopedActivePositions } from './usePerpsAccountScopedActivePositions';
 import { useTradingPrice } from './useTradingPrice';
@@ -275,9 +277,21 @@ export function useTradingCalculationsForSide(side: 'long' | 'short') {
         ? manualBN.decimalPlaces(spotSzDecimals, BigNumber.ROUND_FLOOR)
         : new BigNumber(0);
     }
+    // The form's token size uses its reference side. Both BBO buttons
+    // must instead size the original USD amount at their own price.
+    const manualSize =
+      formData.bboUsdAmount === undefined
+        ? formData.size
+        : convertPerpsSizeDisplayValueToToken({
+            displayValue: formData.bboUsdAmount,
+            inputMode: 'usd',
+            referencePrice: effectivePriceBN.toFixed(),
+            leverage,
+            szDecimals: activeAsset?.universe?.szDecimals ?? 2,
+          });
     return resolveTradingSizeBN({
       sizeInputMode: formData.sizeInputMode ?? EPerpsSizeInputMode.MANUAL,
-      manualSize: formData.size,
+      manualSize,
       sizePercent: formData.sizePercent,
       side,
       maxSize: maxPositionSizeBN,
@@ -286,6 +300,9 @@ export function useTradingCalculationsForSide(side: 'long' | 'short') {
   }, [
     formData.sizeInputMode,
     formData.size,
+    formData.bboUsdAmount,
+    effectivePriceBN,
+    leverage,
     formData.sizePercent,
     side,
     activeAsset?.universe?.szDecimals,

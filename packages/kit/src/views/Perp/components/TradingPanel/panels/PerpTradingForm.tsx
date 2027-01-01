@@ -1248,6 +1248,17 @@ function PerpTradingForm({
     }
   }, [tradingComputed.sizeInputMode, updateForm]);
 
+  const isPerpBbo =
+    !isSpot &&
+    formData.orderMode === 'standard' &&
+    formData.type === 'limit' &&
+    !!formData.bboPriceMode;
+  const handleBboUsdAmountChange = useCallback(
+    (amount?: string) =>
+      updateForm({ bboUsdAmount: isPerpBbo ? amount : undefined }),
+    [isPerpBbo, updateForm],
+  );
+
   const handleManualSizeChange = useCallback(
     (value: string) => {
       updateForm({
@@ -3074,6 +3085,12 @@ function PerpTradingForm({
             symbol={activeBaseName || perpsSelectedDisplayName}
             value={formData.size}
             onChange={handleManualSizeChange}
+            bboUsdAmount={formData.bboUsdAmount}
+            onBboUsdAmountChange={
+              isPerpBbo || formData.bboUsdAmount !== undefined
+                ? handleBboUsdAmountChange
+                : undefined
+            }
             sizeInputMode={tradingComputed.sizeInputMode}
             sliderPercent={tradingComputed.sizePercent}
             onSliderPercentChange={
