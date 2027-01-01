@@ -293,12 +293,72 @@ describe('recovery phrases', () => {
     }
   });
 
-  it('masks a misspelled word inside a split phrase', () => {
+  it.each([0, 5, 11])('masks a misspelled word %i of a split phrase', (at) => {
     const words = WORDS_12.slice();
-    words[5] = 'sausagge';
-    expect(maskedText({ words })).toBe(
-      '{"words":"[redacted recovery phrase]"}',
+    words[at] = 'zzyzx';
+    const form = Object.fromEntries(words.map((w, i) => [`word${i}`, w]));
+    for (const destination of ['local', 'server'] as const) {
+      expect(maskedText({ pageName: 'TokenDetails', words }, destination)).toBe(
+        '{"pageName":"TokenDetails","words":"[redacted recovery phrase]"}',
+      );
+      for (const payload of [
+        { form, pageName: 'TokenDetails' },
+        { list: words.map((word) => ({ word })), pageName: 'TokenDetails' },
+      ]) {
+        const text = maskedText(payload, destination);
+        expect(text).not.toContain('zzyzx');
+        expect(text).toContain('TokenDetails');
+      }
+    }
+  });
+
+  it('leaves no half of a phrase split over the parts of an error', () => {
+    const halves = splitWords(WORDS_12, [6, 6]).map((half) => half.join(' '));
+    const inOneError = Object.assign(new Error('failed'), {
+      data: halves[0],
+      cause: ['n/a', 'n/a'],
+      info: halves[1],
+    });
+    for (const payload of [
+      [inOneError],
+      [{ error: inOneError }],
+      halves.map((half) => new Error(half)),
+      halves.map((half) => new TypeError(half)),
+      [{ errors: halves.map((half) => new OneKeyLocalError(half)) }],
+    ]) {
+      for (const destination of ['local', 'server'] as const) {
+        const { payload: safe } = sanitizeLogPayload(payload, {
+          destination,
+          event: 'e',
+        });
+        for (const text of [stringifyFunc(...safe), JSON.stringify(safe)]) {
+          expect(WORDS_12.filter((word) => text.includes(word))).toEqual([]);
+        }
+      }
+    }
+    expect(maskedText([new Error(halves[0]), new Error(halves[1])])).toContain(
+      '"message":"[redacted recovery phrase]","name":"Error"',
     );
+  });
+
+  it('leaves no half of a phrase beside text that is left out', () => {
+    const halves = splitWords(WORDS_12, [6, 6]).map((half) => half.join(' '));
+    const filler = Array.from({ length: 12 }, () => '- '.repeat(4000));
+    const list = [...filler, '- '.repeat(1980), ...halves];
+    const nodes = Array.from({ length: 2999 }, (_, index) => index);
+    for (const payload of [
+      { list, tab: 'home' },
+      { nodes, last: halves[0], more: halves[1] },
+    ]) {
+      const result = sanitizeLogPayload(payload, {
+        destination: 'server',
+        event: 'e',
+      });
+      const text = JSON.stringify(result.payload);
+      expect(WORDS_12.filter((word) => text.includes(word))).toEqual([]);
+      expect(text).toContain('omitted');
+      expect(result.findings).toEqual([]);
+    }
   });
 
   it('does not look for a phrase in text that is left out', () => {
@@ -591,7 +651,7 @@ describe('wallet addresses', () => {
   it.each(['alice.near', 'alice.eth', `0x${'0'.repeat(30)}${'12'.repeat(5)}`])(
     'masks the account of an account page by its place: %s',
     (account) => {
-      const page = 'https://app.example.com/url-account/eth';
+      const page = 'https://localhost/url-account/eth';
       for (const url of [
         `${page}/${account}?tab=1`,
         encodeURIComponent(`${page}/${account}`),

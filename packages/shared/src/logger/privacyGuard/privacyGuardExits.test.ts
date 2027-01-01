@@ -300,6 +300,28 @@ describe('log and analytics exits', () => {
     }
   });
 
+  it('runs toJSON once, also when it returns its own object', async () => {
+    let calls = 0;
+    const value = {
+      step: 'kept',
+      toJSON() {
+        calls += 1;
+        return calls === 1 ? value : { text: PHRASE };
+      },
+    };
+    mockPost.mockImplementationOnce((...args: unknown[]) => {
+      // As the HTTP client does.
+      expect(JSON.stringify(args)).toContain('"order":{"step":"kept"}');
+      return Promise.resolve();
+    });
+    createAnalytics().trackEvent('direct', { order: value });
+    await flush();
+
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(sent()).toContain('"order":{"step":"kept"}');
+    expect(calls).toBe(1);
+  });
+
   it('masks an event that waits for init', async () => {
     const analytics = new Analytics();
     analytics.trackEvent('early', { from: WALLET });

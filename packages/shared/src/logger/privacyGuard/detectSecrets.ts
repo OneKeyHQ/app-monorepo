@@ -55,6 +55,11 @@ const JSON_KEY = /\\*["'][\w$-]{1,40}\\*["']\s*:/g;
 // A line break or tab written as an escape would join the word after it.
 const ESCAPED_WHITESPACE = /\\+[nrt]/g;
 
+export function isPhraseWord(word: string): boolean {
+  const { isBip39, isSlip39 } = lookUpWord(word);
+  return isBip39 || isSlip39;
+}
+
 // Calls `onMatch` with the first and last index of each group of words that looks
 // like part of a phrase, until it returns true.
 function scanPhraseWords(
@@ -113,19 +118,22 @@ function hasPhraseWords(text: string): boolean {
 
 /**
  * The indexes of all words that belong to a phrase. List words right beside a
- * match belong to it too: they are the rest of the phrase.
+ * match belong to it too: they are the rest of the phrase. Another word at the
+ * end of a match is a misspelled one or text beside the phrase, which
+ * `isSamePlace` tells from the word next to it.
  */
-export function findPhraseWords(words: readonly string[]): Set<number> {
+export function findPhraseWords(
+  words: readonly string[],
+  isSamePlace: (index: number, neighbor: number) => boolean,
+): Set<number> {
   const found = new Set<number>();
-  const isListWord = (index: number) => {
-    const { isBip39, isSlip39 } = lookUpWord(words[index]);
-    return isBip39 || isSlip39;
-  };
+  const isListWord = (index: number) => isPhraseWord(words[index]);
   scanPhraseWords(words, (first, last) => {
-    // Another word at an end is not a misspelled one, but text beside it. A
-    // match has at most one, so this skips no more than that.
-    const start = isListWord(first) ? first : first + 1;
-    const end = isListWord(last) ? last : last - 1;
+    // A match has at most one word that is not on the list.
+    const start =
+      isListWord(first) || isSamePlace(first, first + 1) ? first : first + 1;
+    const end =
+      isListWord(last) || isSamePlace(last, last - 1) ? last : last - 1;
     for (let index = start; index <= end; index += 1) {
       found.add(index);
     }

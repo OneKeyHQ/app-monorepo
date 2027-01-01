@@ -8,6 +8,7 @@ import {
   findPhraseWords,
   findUrlCredentials,
   getTextVariants,
+  isPhraseWord,
 } from './detectSecrets';
 import { ELogPrivacyKind } from './types';
 
@@ -36,6 +37,9 @@ const URL_PART = /:\/\/|[=%]/;
 // words, maybe numbered. 24 words have up to 215 characters.
 const WORDS_ONLY = /^[\s\d.):#-]*[A-Za-z][A-Za-z\s]*$/;
 const MAX_WORDS_TEXT = 300;
+// Beside a part that is left out, this many list words in a row are left out
+// too. They can be the other half of a phrase.
+const MIN_HALF_PHRASE = 3;
 
 export type ILogPrivacyFinding = {
   // The path of the field: `order.error.message`.
@@ -51,11 +55,14 @@ type IState = {
   textLength: number;
   ancestors: object[];
   // The texts are counted in the order they are read. `words` has every word
-  // that can be part of a split phrase, with the number of its text, and
-  // `phraseTexts` the numbers of the texts to mask because they are such parts.
+  // that can be part of a split phrase, with the number of its text and the name
+  // of its field. `splitTexts` has the texts that are such parts, with what to
+  // log instead, and `lastSplit` the last of them that was replaced.
   textCount: number;
-  words: { word: string; text: number }[];
-  phraseTexts: ReadonlySet<number>;
+  words: { word: string; text: number; name: string }[];
+  splitTexts: ReadonlyMap<number, string>;
+  splitCount: number;
+  lastSplit: string;
 };
 
 function mask(kind: ELogPrivacyKind): string {
@@ -140,14 +147,22 @@ function sanitizeText(
     : masked;
 }
 
-function addWords(text: string, state: IState) {
+// Leaves out what lies past a limit. It also ends a run of words.
+function omit(state: IState): string {
+  state.words.push({ word: OMITTED, text: -1, name: '' });
+  return OMITTED;
+}
+
+function addWords(text: string, field: string | undefined, state: IState) {
   if (text.length <= MAX_WORDS_TEXT && WORDS_ONLY.test(text)) {
     for (const word of text.match(/[A-Za-z]+/g) ?? []) {
-      state.words.push({ word, text: state.textCount });
+      // `word1`, `word2` and so on are one name.
+      const name = field?.replace(/\d+$/, '') ?? '';
+      state.words.push({ word, text: state.textCount, name });
     }
   } else if (!/^[\d\s]*$/.test(text)) {
     // Any other text ends a run of words.
-    state.words.push({ word: '', text: -1 });
+    state.words.push({ word: '', text: -1, name: '' });
   }
 }
 
@@ -185,7 +200,7 @@ function sanitizeArray(
   const result: unknown[] = [];
   for (let index = 0; index < value.length; index += 1) {
     if (state.nodes > MAX_NODES) {
-      result.push(OMITTED);
+      result.push(omit(state));
       break;
     }
     result.push(sanitizeValue(value[index], field, `${path}[${index}]`, state));
@@ -193,7 +208,7 @@ function sanitizeArray(
   // A list of the words of one phrase is one finding.
   const phraseMask = mask(ELogPrivacyKind.recoveryPhrase);
   if (
-    state.phraseTexts.size &&
+    state.splitTexts.size &&
     result.length > 1 &&
     result.every((item) => item === phraseMask)
   ) {
@@ -213,7 +228,7 @@ function sanitizeRecord(
   const entries: [string, unknown][] = [];
   for (const key of Object.keys(value)) {
     if (state.nodes > MAX_NODES) {
-      entries.push(['omitted', OMITTED]);
+      entries.push(['omitted', omit(state)]);
       break;
     }
     const safeKey = sanitizeText(key, field, `${path || 'log'} (a key)`, state);
@@ -228,28 +243,37 @@ function sanitizeRecord(
 
 // An error is logged in two forms: the fields `stringifyFunc` and the console
 // print, and its JSON inside another object. Both are checked. A local log gets
-// an error again, which gives the same two forms.
+// an error again, which gives the same two forms. Of an error that holds a part
+// of a split phrase only the name is kept: the stack and the two forms repeat the
+// part, and each of them alone does not show that it is one.
 function sanitizeError(
   error: Error,
   field: string | undefined,
   path: string,
   state: IState,
 ): unknown {
-  const { stack, ...printed } = toPlainErrorObject(error) as Record<
+  const { stack, name, ...printed } = toPlainErrorObject(error) as Record<
     string,
     unknown
   >;
+  const { splitCount } = state;
   const { cause, errors, toJSON } = error as {
     cause?: unknown;
     errors?: unknown;
     toJSON?: unknown;
   };
-  const fields = sanitizeRecord(
+  let fields = sanitizeRecord(
     { ...printed, cause, errors },
     field,
     path,
     state,
   );
+  // The name is that of a class. It is no part of a phrase, though `error` is a
+  // list word, and does not stand between two parts of one.
+  fields.name =
+    typeof name === 'string'
+      ? sanitizeText(name, 'name', `${path}.name`, state)
+      : undefined;
   // Its first line repeats the message.
   fields.stack =
     typeof stack === 'string'
@@ -257,7 +281,7 @@ function sanitizeError(
       : undefined;
   const ownJson: unknown =
     typeof toJSON === 'function' ? toJSON.call(error) : error;
-  const json =
+  let json =
     ownJson === error
       ? sanitizeRecord(
           error as unknown as Record<string, unknown>,
@@ -266,8 +290,13 @@ function sanitizeError(
           state,
         )
       : sanitizeValue(ownJson, field, path, state);
+  const isSplit = state.splitCount > splitCount;
   if (state.destination === 'server') {
-    return json;
+    return isSplit ? state.lastSplit : json;
+  }
+  if (isSplit) {
+    fields = { name: fields.name, message: state.lastSplit };
+    json = {};
   }
   const copy = Object.create(Error.prototype) as object;
   const add = (values: object, enumerable: boolean) => {
@@ -280,7 +309,7 @@ function sanitizeError(
       }
     }
   };
-  if (ownJson === error) {
+  if (ownJson === error || isSplit) {
     add(json as object, true);
   } else {
     add({ toJSON: () => json }, false);
@@ -302,6 +331,7 @@ function sanitizeCollection(
   const entries: unknown[][] = [];
   for (const entry of value as Iterable<unknown>) {
     if (state.nodes > MAX_NODES) {
+      omit(state);
       break;
     }
     const itemPath = `${path}[${entries.length}]`;
@@ -364,17 +394,29 @@ function sanitizeValue(
     state.textCount += 1;
     const findingCount = state.findings.length;
     const safe = sanitizeText(value, field, path, state);
-    if (state.phraseTexts.has(state.textCount)) {
+    const split = state.splitTexts.get(state.textCount);
+    if (split !== undefined) {
+      state.splitCount += 1;
+      state.lastSplit = split;
       state.findings.length = findingCount;
+      if (split === OMITTED) {
+        return omit(state);
+      }
       state.findings.push({
         field: path,
         kind: ELogPrivacyKind.recoveryPhrase,
       });
-      return mask(ELogPrivacyKind.recoveryPhrase);
+      return split;
     }
-    // Text over the limit is left out, so its words are not read either.
-    addWords(safe === OMITTED ? OMITTED : value, state);
+    if (safe === OMITTED) {
+      return omit(state);
+    }
+    addWords(value, field, state);
     return safe;
+  }
+  if (typeof value === 'function') {
+    // JSON has no functions, but it would call one named toJSON.
+    return undefined;
   }
   if (typeof value !== 'object' || value === null) {
     return value;
@@ -383,7 +425,7 @@ function sanitizeValue(
     return '[circular]';
   }
   if (state.ancestors.length >= MAX_DEPTH) {
-    return OMITTED;
+    return omit(state);
   }
   state.ancestors.push(value);
   try {
@@ -396,14 +438,39 @@ function sanitizeValue(
   }
 }
 
-// The texts that together hold a phrase: ['abandon', …], [{ index, word }, …].
-function findPhraseTexts({ words }: IState): Set<number> {
-  const found = new Set<number>();
-  for (const index of findPhraseWords(words.map(({ word }) => word))) {
-    if (words[index].text >= 0) {
-      found.add(words[index].text);
-    }
+// The texts that together hold a phrase, such as ['abandon', …] or
+// [{ index, word }, …], and those that can hold half of one.
+function findSplitTexts({ words }: IState): Map<number, string> {
+  const found = new Map<number, string>();
+  const phraseWords = findPhraseWords(
+    words.map(({ word }) => word),
+    (index, neighbor) =>
+      words[index].text === words[neighbor].text ||
+      (words[index].name !== '' && words[index].name === words[neighbor].name),
+  );
+  for (const index of phraseWords) {
+    found.set(words[index].text, mask(ELogPrivacyKind.recoveryPhrase));
   }
+  words.forEach(({ word }, omitted) => {
+    if (word !== OMITTED) {
+      return;
+    }
+    for (const step of [-1, 1]) {
+      const texts: number[] = [];
+      let index = omitted + step;
+      while (words[index] && isPhraseWord(words[index].word)) {
+        texts.push(words[index].text);
+        index += step;
+      }
+      if (texts.length >= MIN_HALF_PHRASE) {
+        for (const text of texts) {
+          found.set(text, found.get(text) ?? OMITTED);
+        }
+      }
+    }
+  });
+  // Not a text, but what stands between two.
+  found.delete(-1);
   return found;
 }
 
@@ -418,7 +485,7 @@ export function sanitizeLogPayload<T extends unknown[] | object>(
     event,
   }: { destination: ILogPrivacyDestination; event: string },
 ): { payload: T; findings: ILogPrivacyFinding[] } {
-  const run = (phraseTexts: ReadonlySet<number>) => {
+  const run = (splitTexts: ReadonlyMap<number, string>) => {
     const state: IState = {
       destination,
       event,
@@ -428,17 +495,20 @@ export function sanitizeLogPayload<T extends unknown[] | object>(
       ancestors: [],
       textCount: 0,
       words: [],
-      phraseTexts,
+      splitTexts,
+      splitCount: 0,
+      lastSplit: '',
     };
     return { safe: sanitizeValue(payload, undefined, '', state), state };
   };
-  let { safe, state } = run(new Set());
-  const phraseTexts = findPhraseTexts(state);
-  if (phraseTexts.size) {
-    ({ safe, state } = run(phraseTexts));
-    if (findPhraseTexts(state).size) {
+  let { safe, state } = run(new Map());
+  const splitTexts = findSplitTexts(state);
+  if (splitTexts.size) {
+    ({ safe, state } = run(splitTexts));
+    const phraseMask = mask(ELogPrivacyKind.recoveryPhrase);
+    if (Array.from(findSplitTexts(state).values()).includes(phraseMask)) {
       // A getter gave other texts the second time.
-      safe = mask(ELogPrivacyKind.recoveryPhrase);
+      safe = phraseMask;
     }
   }
   if (typeof safe !== 'object' || safe === null) {
