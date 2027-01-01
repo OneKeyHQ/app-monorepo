@@ -151,6 +151,46 @@ describe('getPerpsOrderPanelActivationReview', () => {
     });
   });
 
+  describe.each([EPerpsSizeInputMode.MANUAL, EPerpsSizeInputMode.SLIDER])(
+    'spot TWAP during activation (%s)',
+    (sizeInputMode) => {
+      it.each([
+        ['50000', 49_999, 50_001, { blocked: true }],
+        ['50000', 50_001, 49_999, { blocked: true }],
+        // With five size decimals, perp precision would truncate 1.236 to 1.2.
+        ['1.236', 1.235, 1.237, { blocked: true }],
+        ['50000', 49_999, 49_998, {}],
+        ['50000', 49_999, 50_000, {}],
+        ['50000', 50_000, 50_001, {}],
+        ['50000', Number.NaN, 50_001, {}],
+        ['50000', 49_999, Number.NaN, {}],
+        ['', 49_999, 50_001, {}],
+      ] as const)(
+        'only stops a reversal of trigger "%s" when the mark moves from %s to %s',
+        (twapTriggerPrice, start, end, expected) => {
+          const press = {
+            ...before,
+            isSpot: true,
+            formData: {
+              orderMode: 'twap' as const,
+              sizeInputMode,
+              twapTriggerPrice,
+            },
+            twapTriggerReferencePriceBN: new BigNumber(start),
+          };
+          const activated = {
+            ...press,
+            twapTriggerReferencePriceBN: new BigNumber(end),
+            computedSizeForSide: new BigNumber('0.004'),
+          };
+          expect(
+            getPerpsOrderPanelActivationReview(press, activated, false),
+          ).toEqual(expected);
+        },
+      );
+    },
+  );
+
   it('stops a spot limit switched to market during activation, preserving an unchanged market order', () => {
     const limit = {
       ...before,
@@ -172,6 +212,82 @@ describe('getPerpsOrderPanelActivationReview', () => {
       {},
     );
   });
+
+  it.each(['usd', 'margin'] as const)(
+    'uses the current conversion of unchanged manual %s after activation',
+    (unit) => {
+      const press = {
+        ...before,
+        formData: {
+          orderMode: 'standard' as const,
+          type: 'market' as const,
+          sizeInputMode: EPerpsSizeInputMode.MANUAL,
+          size: '0.002',
+          leverage: 10,
+        },
+        manualInput: { unit, value: unit === 'usd' ? '100' : '10' },
+      };
+      const activated = {
+        ...press,
+        manualInput: { ...press.manualInput },
+        formData: { ...press.formData, size: '0.00199' },
+        midPriceBN: new BigNumber(50_002),
+        computedSizeForSide: new BigNumber('0.00199'),
+      };
+      expect(
+        getPerpsOrderPanelActivationReview(press, activated, false),
+      ).toEqual({});
+      // The quote can render before SizeInput writes its conversion back.
+      for (const [mid, pendingSize, expected] of [
+        [50_500, '0.00202', '0.00198'],
+        [49_500, '0.00198', '0.00202'],
+        [50_002, '0.002', '0.00199'],
+        [50_000.5, '0.00199', '0.002'],
+        // The price can return to the press price before the size catches up.
+        [50_000, '0.00199', '0.002'],
+      ] as const) {
+        const pending = {
+          ...activated,
+          midPriceBN: new BigNumber(mid),
+          formData: { ...press.formData, size: pendingSize },
+          computedSizeForSide: new BigNumber(pendingSize),
+        };
+        expect(
+          getPerpsOrderPanelActivationReview(press, pending, false),
+        ).toEqual({
+          manualSize: expected,
+        });
+      }
+      for (const change of [
+        { midPriceBN: press.midPriceBN, manualInput: { unit, value: '9' } },
+        { manualInput: { unit, value: '9' } },
+        {
+          manualInput: {
+            unit: unit === 'usd' ? ('margin' as const) : ('usd' as const),
+            value: press.manualInput.value,
+          },
+        },
+        { manualInput: undefined },
+        { formData: { ...activated.formData, leverage: 5 } },
+        { formData: { ...activated.formData, hasTpsl: true } },
+      ]) {
+        expect(
+          getPerpsOrderPanelActivationReview(
+            press,
+            { ...activated, ...change },
+            false,
+          ),
+        ).toEqual({ blocked: true });
+      }
+      expect(
+        getPerpsOrderPanelActivationReview(
+          { ...press, manualInput: null },
+          { ...activated, manualInput: null },
+          false,
+        ),
+      ).toEqual({ blocked: true });
+    },
+  );
 
   it('keeps the activation capacity check for TWAP', () => {
     const order = {

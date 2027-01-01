@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -152,6 +153,7 @@ import { getTradingButtonStyleValues } from '../../utils/styleUtils';
 import { PerpsFirstDepositPromptCard } from './components/PerpsFirstDepositPromptCard';
 import {
   type ISizeInputMinimumOrderAction,
+  ManualOrderInputContext,
   getMinimumOrderToastActionProps,
 } from './inputs/SizeInput';
 import { showEnableTradingStepsDialog } from './modals/EnableTradingStepsDialog';
@@ -497,6 +499,7 @@ function SideButtonInternal({
   const [perpsAccountLoading] = usePerpsAccountLoadingInfoAtom();
   const [perpsCustomSettings] = usePerpsCustomSettingsAtom();
   const [formData] = useTradingFormAtom();
+  const manualInput = useContext(ManualOrderInputContext);
   const [tradingPreferences] = usePerpsTradingPreferencesAtom();
   const [activeTradeInstrumentForMode] = useActiveTradeInstrumentAtom();
   const tradingMode = activeTradeInstrumentForMode.mode;
@@ -832,6 +835,7 @@ function SideButtonInternal({
     activeTradeInstrument,
     computedSizeForSide,
     maxPositionSize: calculations.maxPositionSize,
+    isPerpMarginInsufficient: calculations.isPerpMarginInsufficient,
     effectivePriceBN,
     formData,
     isMinimumOrderNotMetForSide,
@@ -861,6 +865,7 @@ function SideButtonInternal({
     activeTradeInstrument,
     computedSizeForSide,
     maxPositionSize: calculations.maxPositionSize,
+    isPerpMarginInsufficient: calculations.isPerpMarginInsufficient,
     effectivePriceBN,
     formData,
     isMinimumOrderNotMetForSide,
@@ -1481,6 +1486,7 @@ function SideButtonInternal({
       };
 
       const preEnableOrderPanelState = latestOrderPanelStateRef.current;
+      const inputAtPress = manualInput?.current;
       if (
         preEnableOrderPanelState.isTwapMode &&
         preEnableOrderPanelState.formData.side !== side &&
@@ -1505,6 +1511,7 @@ function SideButtonInternal({
         return;
       }
       let hasLoggedDeferredClick = false;
+      let insufficientMargin = false;
 
       if (shouldEnableTradingBeforeOrder) {
         const isDepositRequired =
@@ -1556,10 +1563,7 @@ function SideButtonInternal({
         if (postEnableTradingResult === 'stop') {
           return;
         }
-        if (postEnableTradingResult === 'noEnoughMargin') {
-          showNoEnoughMarginToast(postEnableState.isSpot);
-          return;
-        }
+        insufficientMargin = postEnableTradingResult === 'noEnoughMargin';
       }
 
       // Validate the order only AFTER trading is enabled (matching the
@@ -1568,7 +1572,7 @@ function SideButtonInternal({
       // wrongly raise the "minimum $10" toast and swallow the enable-trading
       // dialog. Running validation here covers both the just-enabled path and
       // accounts that can already trade.
-      const submitState = latestOrderPanelStateRef.current;
+      let submitState = latestOrderPanelStateRef.current;
       const aggressiveLimitPriceWarning = getAggressiveLimitPriceWarning({
         formData: submitState.formData,
         side,
@@ -1581,12 +1585,29 @@ function SideButtonInternal({
       const review =
         shouldEnableTradingBeforeOrder && !showConfirmation
           ? getPerpsOrderPanelActivationReview(
-              preEnableOrderPanelState,
-              submitState,
+              { ...preEnableOrderPanelState, manualInput: inputAtPress },
+              { ...submitState, manualInput: manualInput?.current },
               !submitState.isSpot &&
                 Boolean(getPerpTradeReduceOnly(submitState.formData)),
             )
           : undefined;
+      if (review?.manualSize !== undefined) {
+        const size = new BigNumber(review.manualSize);
+        const value = size.multipliedBy(submitState.effectivePriceBN);
+        insufficientMargin = submitState.isPerpMarginInsufficient(size);
+        submitState = {
+          ...submitState,
+          formData: { ...submitState.formData, size: review.manualSize },
+          computedSizeForSide: size,
+          orderValue: value,
+          isMinimumOrderNotMetForSide: isBelowMinimumOrderValue(value),
+          isNoEnoughMargin: insufficientMargin,
+        };
+      }
+      if (insufficientMargin) {
+        showNoEnoughMarginToast(submitState.isSpot);
+        return;
+      }
       if (review?.blocked) {
         Toast.error({
           title: intl.formatMessage({
@@ -1706,7 +1727,10 @@ function SideButtonInternal({
           aggressiveLimitPriceWarning,
         });
       } else {
-        void handleConfirmRef.current(side, review?.reviewedSize);
+        void handleConfirmRef.current(
+          side,
+          review?.manualSize ?? review?.reviewedSize,
+        );
       }
     },
     1000,

@@ -44,7 +44,10 @@ import {
   formatPriceToSignificantDigits,
   formatSpotPriceToValid,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
-import { ETriggerOrderType } from '@onekeyhq/shared/types/hyperliquid/types';
+import {
+  EPerpsSizeInputMode,
+  ETriggerOrderType,
+} from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { getPerpsMinimumOrderSuggestion } from '../components/TradingPanel/inputs/sizeInputConversion';
 import {
@@ -154,7 +157,7 @@ function useOrderConfirmWithMarketDataFreshness({
       }
 
       const side = overrideSide ?? formData.side;
-      // When confirmation is skipped, use the size from the button press.
+      // A skipped confirmation can supply the pressed slider size or a repriced manual size.
       const calculated =
         side === 'long'
           ? longCalculations.computedSizeForSide
@@ -164,6 +167,10 @@ function useOrderConfirmWithMarketDataFreshness({
       const formDataSnapshot = {
         ...formData,
         side,
+        size:
+          formData.sizeInputMode === EPerpsSizeInputMode.MANUAL
+            ? (reviewedSize ?? formData.size)
+            : formData.size,
         reviewedSize: orderSize.toFixed(),
       };
 

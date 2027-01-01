@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 
@@ -304,6 +304,53 @@ export function useTradingCalculationsForSide(side: 'long' | 'short') {
     [orderValue, leverage],
   );
 
+  const isPerpMarginInsufficient = useCallback(
+    (size: BigNumber) => {
+      // Margin conclusions need the account feed: in TWAP mode markPxBN can come
+      // from the market-wide ctx feed before activeAssetData has (re)loaded.
+      if (!activeAssetData) {
+        return false;
+      }
+
+      // No margin for this side (guard on markPxBN to skip initial loading)
+      if (markPxBN.gt(0) && availableMarginBN.lte(0)) {
+        return true;
+      }
+
+      // Slider set but computed size rounds to 0 after szDecimals truncation
+      const isSlider =
+        (formData.sizeInputMode ?? EPerpsSizeInputMode.MANUAL) ===
+        EPerpsSizeInputMode.SLIDER;
+      if (isSlider && (formData.sizePercent ?? 0) > 0 && size.lte(0)) {
+        return true;
+      }
+
+      if (
+        !size.isFinite() ||
+        size.lte(0) ||
+        !calculationPriceBN.isFinite() ||
+        calculationPriceBN.lte(0)
+      ) {
+        return false;
+      }
+
+      const requiredMargin = size
+        .multipliedBy(calculationPriceBN)
+        .dividedBy(leverage || 1);
+
+      return requiredMargin.isFinite() && requiredMargin.gt(availableMarginBN);
+    },
+    [
+      activeAssetData,
+      calculationPriceBN,
+      availableMarginBN,
+      leverage,
+      markPxBN,
+      formData.sizeInputMode,
+      formData.sizePercent,
+    ],
+  );
+
   const isNoEnoughMargin = useMemo(() => {
     if (isSpot) {
       const isSlider =
@@ -342,51 +389,11 @@ export function useTradingCalculationsForSide(side: 'long' | 'short') {
       return false;
     }
 
-    // Margin conclusions need the account feed: in TWAP mode markPxBN can come
-    // from the market-wide ctx feed before activeAssetData has (re)loaded.
-    if (!activeAssetData) {
-      return false;
-    }
-
-    // No margin for this side (guard on markPxBN to skip initial loading)
-    if (markPxBN.gt(0) && availableMarginBN.lte(0)) {
-      return true;
-    }
-
-    // Slider set but computed size rounds to 0 after szDecimals truncation
-    const isSlider =
-      (formData.sizeInputMode ?? EPerpsSizeInputMode.MANUAL) ===
-      EPerpsSizeInputMode.SLIDER;
-    if (
-      isSlider &&
-      (formData.sizePercent ?? 0) > 0 &&
-      computedSizeForSide.lte(0)
-    ) {
-      return true;
-    }
-
-    if (
-      !computedSizeForSide.isFinite() ||
-      computedSizeForSide.lte(0) ||
-      !calculationPriceBN.isFinite() ||
-      calculationPriceBN.lte(0)
-    ) {
-      return false;
-    }
-
-    const requiredMargin = computedSizeForSide
-      .multipliedBy(calculationPriceBN)
-      .dividedBy(leverage || 1);
-
-    return requiredMargin.isFinite() && requiredMargin.gt(availableMarginBN);
+    return isPerpMarginInsufficient(computedSizeForSide);
   }, [
-    activeAssetData,
     computedSizeForSide,
-    calculationPriceBN,
     effectivePriceBN,
-    availableMarginBN,
-    leverage,
-    markPxBN,
+    isPerpMarginInsufficient,
     formData.orderMode,
     formData.scaleReduceOnly,
     formData.sizeInputMode,
@@ -407,6 +414,7 @@ export function useTradingCalculationsForSide(side: 'long' | 'short') {
     maxTradeSz: maxTradeSzBN.toNumber(),
     maxPositionSize,
     isNoEnoughMargin,
+    isPerpMarginInsufficient,
     leverage,
     effectivePriceBN,
     priceError,

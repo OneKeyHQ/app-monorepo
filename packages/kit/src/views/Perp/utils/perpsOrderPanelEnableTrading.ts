@@ -12,8 +12,11 @@ import {
   formatTwapPriceForOrder,
   getTwapTriggerAbove,
 } from '@onekeyhq/shared/src/utils/hyperliquidTwapUtils';
+import { formatPriceToSignificantDigits } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
 import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid/types';
+
+import { convertPerpsSizeDisplayValueToToken } from '../components/TradingPanel/inputs/sizeInputConversion';
 
 import type BigNumber from 'bignumber.js';
 
@@ -303,8 +306,11 @@ export function shouldSkipPerpsOrderPanelComputedSizeValidation({
   return !shouldValidateBboPriceError && hasBboPriceError;
 }
 
+export type IManualOrderInput = { unit: 'usd' | 'margin'; value: string };
+
 type IActivationOrder = {
   isSpot?: boolean;
+  manualInput?: IManualOrderInput | null;
   formData: Partial<ITradingFormData>;
   szDecimals: number;
   twapTriggerReferencePriceBN: BigNumber;
@@ -319,41 +325,77 @@ export function getPerpsOrderPanelActivationReview(
   before: IActivationOrder,
   after: IActivationOrder,
   reduceOnly: boolean,
-): { blocked?: boolean; reviewedSize?: string } {
-  const { formData, computedSizeForSide: size, midPriceBN: mid } = before;
+): { blocked?: boolean; reviewedSize?: string; manualSize?: string } {
+  const {
+    formData: pressed,
+    computedSizeForSide: size,
+    midPriceBN: mid,
+  } = before;
+  // A quote tick can change the token size without changing the amount entered.
+  const manualInput =
+    !before.isSpot &&
+    pressed.orderMode === 'standard' &&
+    pressed.type === 'market' &&
+    pressed.sizeInputMode === EPerpsSizeInputMode.MANUAL &&
+    (!mid.eq(after.midPriceBN) || pressed.size !== after.formData.size) &&
+    before.manualInput?.value &&
+    isEqual(before.manualInput, after.manualInput)
+      ? before.manualInput
+      : undefined;
+  const formData = manualInput
+    ? { ...pressed, size: after.formData.size }
+    : pressed;
   if (!isEqual(formData, after.formData)) return { blocked: true };
-  if (
-    before.isSpot &&
-    (formData.orderMode !== 'standard' || formData.type !== 'limit')
-  )
-    return {};
+
+  // SizeInput writes in an effect. A new quote can render before that write.
+  if (manualInput) {
+    const manualSize = convertPerpsSizeDisplayValueToToken({
+      displayValue: manualInput.value,
+      inputMode: manualInput.unit,
+      referencePrice: formatPriceToSignificantDigits(
+        after.midPriceBN,
+        after.szDecimals,
+      ),
+      leverage: pressed.leverage ?? 1,
+      szDecimals: after.szDecimals,
+    });
+    return manualSize && !after.computedSizeForSide.eq(manualSize)
+      ? { manualSize }
+      : {};
+  }
 
   const twap =
     formData.orderMode === 'twap' && formData.twapTriggerPrice?.trim();
-  if (formData.orderMode === 'trigger' || twap) {
+  if (twap || (!before.isSpot && formData.orderMode === 'trigger')) {
     const triggerPrice = twap
       ? formatTwapPriceForOrder({
           price: twap,
           szDecimals: before.szDecimals,
-          assetType: 'perp',
+          assetType: before.isSpot ? 'spot' : 'perp',
         })
       : formData.triggerPrice;
     const direction = getTwapTriggerAbove({
       triggerPrice: triggerPrice ?? '',
       markPrice: twap ? before.twapTriggerReferencePriceBN : mid,
     });
+    const latestDirection = getTwapTriggerAbove({
+      triggerPrice: triggerPrice ?? '',
+      markPrice: twap ? after.twapTriggerReferencePriceBN : after.midPriceBN,
+    });
+    // Spot leaves missing or equal marks to the existing order form validation.
     if (
-      direction === undefined ||
-      direction !==
-        getTwapTriggerAbove({
-          triggerPrice: triggerPrice ?? '',
-          markPrice: twap
-            ? after.twapTriggerReferencePriceBN
-            : after.midPriceBN,
-        })
+      before.isSpot &&
+      (direction === undefined || latestDirection === undefined)
     )
+      return {};
+    if (direction === undefined || direction !== latestDirection)
       return { blocked: true };
   }
+  if (
+    before.isSpot &&
+    (formData.orderMode !== 'standard' || formData.type !== 'limit')
+  )
+    return {};
   if (!size.isFinite() || !size.gt(0)) return {};
   if (formData.sizeInputMode !== EPerpsSizeInputMode.SLIDER) return {};
   if (formData.orderMode === 'twap') {
