@@ -230,6 +230,7 @@ class ServiceUniversalSearch extends ServiceBase {
     accountId,
     indexedAccountId,
     searchTypes: requestedTypes,
+    isLocalOnly,
     tokenListCache,
     tokenListCacheMap,
     aggregateTokenListCacheMap,
@@ -239,14 +240,18 @@ class ServiceUniversalSearch extends ServiceBase {
     accountId?: string;
     indexedAccountId?: string;
     searchTypes: EUniversalSearchType[];
+    /** Nothing is requested; for text that isLookedUpOnRequest. */
+    isLocalOnly?: boolean;
     tokenListCache?: IAccountToken[];
     tokenListCacheMap?: Record<string, ITokenFiat>;
     aggregateTokenListCacheMap?: Record<string, { tokens: IAccountToken[] }>;
   }): Promise<IUniversalSearchBatchResult> {
     const result: IUniversalSearchBatchResult = {};
     const searchTypes = new Set(
-      requestedTypes.filter((type) =>
-        canUseSearchText(input, SEARCH_TEXT_USES[type]),
+      requestedTypes.filter(
+        (type) =>
+          canUseSearchText(input, SEARCH_TEXT_USES[type]) &&
+          (!isLocalOnly || SEARCH_TEXT_USES[type] === ESearchTextUse.Local),
       ),
     );
     const promiseResults = await Promise.allSettled([
@@ -263,6 +268,8 @@ class ServiceUniversalSearch extends ServiceBase {
         ? this.universalSearchOfMarketToken(input)
         : Promise.resolve([]),
       searchTypes.has(EUniversalSearchType.AccountAssets) &&
+      // Without the cached list the tokens are fetched.
+      (!isLocalOnly || (tokenListCache && tokenListCacheMap)) &&
       accountId &&
       networkId &&
       indexedAccountId

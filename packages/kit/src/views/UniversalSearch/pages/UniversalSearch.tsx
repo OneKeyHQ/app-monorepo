@@ -80,6 +80,7 @@ import { isMarketSearchStockListing } from '@onekeyhq/shared/src/utils/marketSea
 import {
   ESearchTextUse,
   canUseSearchText,
+  isLookedUpOnRequest,
 } from '@onekeyhq/shared/src/utils/searchInputUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
@@ -568,6 +569,13 @@ export function UniversalSearch({
   const searchInputRef = useRef<string>('');
   const getSearchInput = useCallback(() => searchInputRef.current, []);
   const isInputRejectedRef = useRef(false);
+  // The text whose lookup the user asked for, until the next change of it.
+  const [lookedUpText, setLookedUpText] = useState('');
+  const lookedUpTextRef = useRef('');
+  const updateLookedUpText = useCallback((text: string) => {
+    lookedUpTextRef.current = text;
+    setLookedUpText(text);
+  }, []);
 
   const effectivePrimaryTypes = useMemo(
     () =>
@@ -886,7 +894,9 @@ export function UniversalSearch({
     setSearchRun(run);
     // Late responses of a superseded run, even of the same query, are dropped
     // so they cannot overwrite this run's results or pending analytics.
+    const lookedUpTextOfRun = lookedUpTextRef.current;
     const isResponseStale = () =>
+      lookedUpTextRef.current !== lookedUpTextOfRun ||
       !isSearchResponseCurrent({
         run,
         input,
@@ -898,6 +908,7 @@ export function UniversalSearch({
       let primarySections: IUniversalSection[] = [];
       const searchParams = {
         input,
+        isLocalOnly: isLookedUpOnRequest(input) && lookedUpTextOfRun !== input,
         networkId: activeAccount?.network?.id,
         accountId: activeAccount?.account?.id,
         indexedAccountId: activeAccount?.indexedAccount?.id,
@@ -1027,26 +1038,30 @@ export function UniversalSearch({
     }
   }, SEARCH_DEBOUNCE_MS);
 
-  const handleChangeText = useCallback((val: string) => {
-    setSearchValue(val); // Update search value state immediately
-    isInputRejectedRef.current = !canUseSearchText(val, ESearchTextUse.Local);
-    if (isInputRejectedRef.current) {
-      // Drops the results of the text before it and shows "No results".
-      searchInputRef.current = '';
-      setSections([]);
-      setStockQuery('');
-      setSearchStatus(ESearchStatus.done);
-      return;
-    }
-    searchInputRef.current = val.trim();
-    if (val.trim()) {
-      setSearchStatus(ESearchStatus.loading);
-    } else {
-      setSections([]);
-      setStockQuery('');
-      setSearchStatus(ESearchStatus.init);
-    }
-  }, []);
+  const handleChangeText = useCallback(
+    (val: string) => {
+      setSearchValue(val); // Update search value state immediately
+      updateLookedUpText('');
+      isInputRejectedRef.current = !canUseSearchText(val, ESearchTextUse.Local);
+      if (isInputRejectedRef.current) {
+        // Drops the results of the text before it and shows "No results".
+        searchInputRef.current = '';
+        setSections([]);
+        setStockQuery('');
+        setSearchStatus(ESearchStatus.done);
+        return;
+      }
+      searchInputRef.current = val.trim();
+      if (val.trim()) {
+        setSearchStatus(ESearchStatus.loading);
+      } else {
+        setSections([]);
+        setStockQuery('');
+        setSearchStatus(ESearchStatus.init);
+      }
+    },
+    [updateLookedUpText],
+  );
 
   const handleSearchTextFill = useCallback(
     (text: string) => {
@@ -1057,6 +1072,22 @@ export function UniversalSearch({
     },
     [handleChangeText, handleTextChange],
   );
+
+  const typedText = searchValue.trim();
+  const canLookUp =
+    isLookedUpOnRequest(typedText) &&
+    lookedUpText !== typedText &&
+    (allowedSearchTypeSet.has(EUniversalSearchType.Address) ||
+      (allowedSearchTypeSet.has(EUniversalSearchType.V2MarketToken) &&
+        canUseSearchText(typedText, ESearchTextUse.Token)));
+  const handleLookup = useCallback(() => {
+    if (searchInputRef.current !== typedText) {
+      return;
+    }
+    updateLookedUpText(typedText);
+    setSearchStatus(ESearchStatus.loading);
+    void handleTextChange(typedText);
+  }, [handleTextChange, typedText, updateLookedUpText]);
 
   const filterSections = useMemo(() => {
     if (isInAllTab) {
@@ -1628,7 +1659,7 @@ export function UniversalSearch({
               sections={filterSections}
               renderSectionHeader={renderSectionHeader}
               renderSectionFooter={renderSectionFooter}
-              ListEmptyComponent={noResultsComponent}
+              ListEmptyComponent={canLookUp ? null : noResultsComponent}
               renderItem={renderItem}
               keyExtractor={keyExtractor}
               estimatedItemSize="$16"
@@ -1637,6 +1668,16 @@ export function UniversalSearch({
             />
           );
         }
+        const lookupRow = canLookUp ? (
+          <ListItem
+            testID={UniversalSearchTestIDs.lookupBtn}
+            icon="SearchOutline"
+            title={intl.formatMessage({
+              id: ETranslations.history_search_address_or_hash__title,
+            })}
+            onPress={handleLookup}
+          />
+        ) : null;
         return (
           <>
             {visibleTabTitles.length > 1 || isMarketSearch ? (
@@ -1652,10 +1693,14 @@ export function UniversalSearch({
               // Every tab keeps the selector's fixed 10px under the tab bar;
               // only the list below it scrolls.
               <YStack flex={1} pt="$2.5">
+                {lookupRow}
                 {content}
               </YStack>
             ) : (
-              content
+              <>
+                {lookupRow}
+                {content}
+              </>
             )}
           </>
         );
@@ -1698,6 +1743,8 @@ export function UniversalSearch({
     tokensTabTitle,
     renderMarketAll,
     handleStockRowPress,
+    canLookUp,
+    handleLookup,
   ]);
 
   return (

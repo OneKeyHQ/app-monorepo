@@ -24,12 +24,15 @@ import type {
   IUniversalSearchV2MarketToken,
 } from '@onekeyhq/shared/types/search';
 
+import { UniversalSearchTestIDs } from '../testIDs';
+
 import { UniversalSearch } from './UniversalSearch';
 
 let mockWatchlistItems: IMarketWatchListItemV2[] = [];
 let mockResults: IUniversalSearchBatchResult = {};
 let mockStocks: IMarketStockPublicItem[] = [];
-const mockSearch = jest.fn(async (_params: { input: string }) => mockResults);
+type IMockSearchParams = { input: string; isLocalOnly?: boolean };
+const mockSearch = jest.fn(async (_params: IMockSearchParams) => mockResults);
 const mockStockQuery = jest.fn<void, [string]>();
 const mockUniversalSearchQuery = jest.fn<void, unknown[]>();
 const mockHelpCenterSearch = jest.fn<
@@ -194,7 +197,7 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceUniversalSearch: {
-      universalSearch: (params: { input: string }) => mockSearch(params),
+      universalSearch: (params: IMockSearchParams) => mockSearch(params),
       universalSearchOfHelpCenter: (params: { input: string }) =>
         mockHelpCenterSearch(params),
       universalSearchRecommend: async () => ({}),
@@ -240,7 +243,21 @@ jest.mock('../../../states/jotai/contexts/tokenList/cells', () => ({
   useHomeTokenListSnapshot: () => ({ map: {}, tokens: [] }),
 }));
 jest.mock('../../../components/AccountSelector', () => ({}));
-jest.mock('../../../components/ListItem', () => ({ ListItem: () => null }));
+jest.mock('../../../components/ListItem', () => ({
+  ListItem: ({
+    title,
+    testID,
+    onPress,
+  }: {
+    title?: string;
+    testID?: string;
+    onPress?: () => void;
+  }) => (
+    <button type="button" data-testid={testID} onClick={onPress}>
+      {title}
+    </button>
+  ),
+}));
 jest.mock('../../Home/components/HomeTokenListProvider', () => ({}));
 jest.mock('../../Market/MarketWatchListProviderMirror', () => ({}));
 jest.mock('../../Market/MarketWatchListProviderMirrorV2', () => ({}));
@@ -849,8 +866,7 @@ describe('search text', () => {
     '如何备份助记词',
     '0xdAC17F958D2ee523a2206206994597C13D831ec7',
     `${HEX_32}::usdc::USDC`,
-    // The service and the stock list limit where these go.
-    HEX_32,
+    // The service and the stock list send this one nowhere.
     '4'.repeat(87),
   ])('searches %j and logs the query without it', async (text) => {
     render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
@@ -859,8 +875,9 @@ describe('search text', () => {
       expect(mockUniversalSearchQuery).toHaveBeenCalledTimes(1),
     );
     expect(mockSearch).toHaveBeenCalledWith(
-      expect.objectContaining({ input: text }),
+      expect.objectContaining({ input: text, isLocalOnly: false }),
     );
+    expect(screen.queryByTestId(UniversalSearchTestIDs.lookupBtn)).toBeNull();
     expect(mockHelpCenterSearch).toHaveBeenCalledWith({ input: text });
     expect(mockStockQuery).toHaveBeenCalledWith(text);
     expect(mockUniversalSearchQuery.mock.calls).toEqual([
@@ -873,5 +890,130 @@ describe('search text', () => {
       ],
     ]);
     expectNoConsoleOutput();
+  });
+
+  describe('32 bytes in hex', () => {
+    const ADDRESS = `0x${'ab'.repeat(32)}`;
+    const OTHER_ADDRESS = `0x${'cd'.repeat(32)}`;
+    const lookupRow = () =>
+      screen.queryByTestId(UniversalSearchTestIDs.lookupBtn);
+    // What goes out: the searches that are not limited to the app.
+    const lookups = () =>
+      mockSearch.mock.calls
+        .filter(([{ isLocalOnly }]) => !isLocalOnly)
+        .map(([{ input }]) => input);
+    const pressLookup = async () => {
+      fireEvent.click(screen.getByTestId(UniversalSearchTestIDs.lookupBtn));
+      await settle();
+    };
+    const addressResult = (name: string) => ({
+      [EUniversalSearchType.Address]: {
+        items: [
+          {
+            type: EUniversalSearchType.Address,
+            payload: { name },
+          } as unknown as IUniversalSearchResultItem,
+        ],
+      },
+    });
+
+    beforeEach(() => {
+      mockSearch.mockImplementation(async ({ isLocalOnly }) =>
+        isLocalOnly ? {} : addressResult('Address row'),
+      );
+    });
+
+    it.each([HEX_32, HEX_32.slice(2), ADDRESS])(
+      'looks %s up when asked',
+      async (text) => {
+        render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
+        type(text);
+        await settle();
+        expect(mockSearch).toHaveBeenCalled();
+        expect(lookups()).toEqual([]);
+        expect(lookupRow()?.textContent).toBe(
+          ETranslations.history_search_address_or_hash__title,
+        );
+        expect(screen.queryByText(ETranslations.global_no_results)).toBeNull();
+        expect(screen.queryByText('Address row')).toBeNull();
+
+        await pressLookup();
+        expect(new Set(lookups())).toEqual(new Set([text]));
+        expect(screen.getByText('Address row')).toBeTruthy();
+        expect(lookupRow()).toBeNull();
+        expect(JSON.stringify(mockUniversalSearchQuery.mock.calls)).not.toMatch(
+          /[0-9a-f]{20}/i,
+        );
+        expectNoConsoleOutput();
+      },
+    );
+
+    it('asks again after every change of the text', async () => {
+      render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
+      type(ADDRESS);
+      await settle();
+      await pressLookup();
+      mockSearch.mockClear();
+
+      for (const text of [OTHER_ADDRESS, ADDRESS, `${ADDRESS} `]) {
+        type(text);
+        await settle();
+        expect(lookupRow()).toBeTruthy();
+        expect(screen.queryByText('Address row')).toBeNull();
+      }
+      expect(mockSearch).toHaveBeenCalled();
+      expect(lookups()).toEqual([]);
+    });
+
+    it('asks for text from a recent search', async () => {
+      mockRecentText = ADDRESS;
+      render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
+      fireEvent.click(screen.getByTestId('recent-search'));
+      await settle();
+      expect(lookupRow()).toBeTruthy();
+      expect(lookups()).toEqual([]);
+      await pressLookup();
+      expect(new Set(lookups())).toEqual(new Set([ADDRESS]));
+    });
+
+    it('does not show a response that arrives after a change', async () => {
+      const responses: (() => void)[] = [];
+      mockSearch.mockImplementation(async ({ isLocalOnly }) => {
+        if (!isLocalOnly) {
+          await new Promise<void>((resolve) => {
+            responses.push(resolve);
+          });
+          return addressResult('Late row');
+        }
+        return {};
+      });
+      render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
+      type(ADDRESS);
+      await settle();
+      await pressLookup();
+      expect(responses).toHaveLength(1);
+
+      // Back to the same text, which was not asked for again.
+      type(OTHER_ADDRESS);
+      type(ADDRESS);
+      responses.forEach((respond) => respond());
+      await settle();
+      expect(screen.queryByText('Late row')).toBeNull();
+      expect(lookupRow()).toBeTruthy();
+      expect(responses).toHaveLength(1);
+    });
+
+    it('offers no lookup where neither addresses nor tokens are searched', async () => {
+      render(
+        <UniversalSearch
+          source={EUniversalSearchSource.Unknown}
+          filterTypes={[EUniversalSearchType.Dapp]}
+        />,
+      );
+      type(ADDRESS);
+      await settle();
+      expect(lookupRow()).toBeNull();
+      expect(lookups()).toEqual([]);
+    });
   });
 });

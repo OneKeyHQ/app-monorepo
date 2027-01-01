@@ -1,6 +1,7 @@
 import { getNetworkIdsMap } from '../config/networkIds';
 
 import { memoFn } from './cacheUtils';
+import { ESearchTextUse, canUseSearchText } from './searchInputUtils';
 
 import type { IServerNetwork } from '../../types';
 import type { IAccountToken } from '../../types/token';
@@ -184,7 +185,8 @@ export function extractCrossNetworkSearchQuery({
   networks: IServerNetwork[];
 }): { networkId?: string; keywords: string } {
   const words = tokenizeTokenSearchKeywords(keywords);
-  if (words.length < 2) {
+  // Text that is no search stays whole, so the request check still sees it.
+  if (words.length < 2 || !canUseSearchText(keywords, ESearchTextUse.Local)) {
     return { keywords };
   }
 

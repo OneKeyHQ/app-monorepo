@@ -257,6 +257,13 @@ describe('extractCrossNetworkSearchQuery', () => {
     ).toEqual({ networkId: 'tron--0x2b6653dc', keywords: 'usdt' });
   });
 
+  test('a word list keeps its network name', () => {
+    const keywords = 'legal winner base thank year';
+    expect(extractCrossNetworkSearchQuery({ keywords, networks })).toEqual({
+      keywords,
+    });
+  });
+
   test('single-word queries are never extracted', () => {
     expect(
       extractCrossNetworkSearchQuery({ keywords: 'trx', networks }),

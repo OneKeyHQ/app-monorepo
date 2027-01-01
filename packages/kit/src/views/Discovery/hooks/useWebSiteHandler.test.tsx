@@ -115,6 +115,26 @@ describe('useWebSiteHandler', () => {
   );
 
   it.each([
+    `${uriUtils.buildGoogleSearchUrl(HEX_32)}&hl=en`,
+    `${uriUtils.buildGoogleSearchUrl(BASE58_64_BYTES)}&hl=en`,
+    `${uriUtils.buildGoogleSearchUrl('')}%E0%A4%A&hl=en`,
+  ])('opens the saved page %s in the app and logs its host', (url) => {
+    openTyped(url, 'Transaction');
+    expect(mockOpenUrlExternal).not.toHaveBeenCalled();
+    expect(mockHandleOpenWebSite).toHaveBeenCalledWith(
+      expect.objectContaining({
+        webSite: expect.objectContaining({ url }),
+      }),
+    );
+    expect(mockEnterDapp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dappDomain: 'www.google.com',
+        dappName: 'www.google.com',
+      }),
+    );
+  });
+
+  it.each([
     ['how to stake eth', 'www.google.com'],
     ['如何质押', 'www.google.com'],
     ['app.uniswap.org/swap', 'app.uniswap.org'],

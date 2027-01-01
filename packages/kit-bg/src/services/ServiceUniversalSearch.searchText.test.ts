@@ -9,6 +9,9 @@ yarn jest packages/kit-bg/src/services/ServiceUniversalSearch.searchText.test.ts
 */
 
 jest.mock('@onekeyhq/shared/src/utils/imageUtils', () => ({}));
+jest.mock('../vaults/settings', () => ({
+  getVaultSettings: async () => ({ watchingAccountEnabled: true }),
+}));
 jest.mock('../vaults/localWallet/isLocalWalletNetwork', () => ({
   isLocalWalletNetwork: async () => false,
   mayBeLocalWalletAddress: async () => false,
@@ -44,10 +47,18 @@ describe('ServiceUniversalSearch search text', () => {
     globalThis.$onekeyIsInBackground = previousBackgroundScope;
   });
 
-  async function searchAll(input: string) {
+  async function searchAll(
+    input: string,
+    {
+      isLocalOnly,
+      validNetworkIds = [],
+    }: { isLocalOnly?: boolean; validNetworkIds?: string[] } = {},
+  ) {
     // Every request with the text in it, by path.
     const sent: string[] = [];
+    let requestCount = 0;
     const request = (path: string) => async (params: unknown) => {
+      requestCount += 1;
       if (JSON.stringify(params).includes(input.trim())) {
         sent.push(path);
       }
@@ -60,7 +71,16 @@ describe('ServiceUniversalSearch search text', () => {
       },
       post: async (url: string, body: unknown) => {
         await request(url)(body);
-        return { data: { data: { isValid: false, networkIds: [] } } };
+        return {
+          data: {
+            data: Object.fromEntries(
+              validNetworkIds.map((networkId) => [
+                networkId,
+                { isValid: true },
+              ]),
+            ),
+          },
+        };
       },
     };
     const withClient = <T extends object>(service: T) =>
@@ -68,6 +88,15 @@ describe('ServiceUniversalSearch search text', () => {
     const serviceValidator = withClient(
       new ServiceValidator({ backgroundApi: {} }),
     );
+    const validate = async ({ address }: { address: string }) => ({
+      isValid: true,
+      displayAddress: address,
+      normalizedAddress: address,
+    });
+    Object.assign(serviceValidator, {
+      localValidateAddress: validate,
+      localValidateWatchingAddress: validate,
+    });
     const serviceDiscovery = withClient(
       Object.create(ServiceDiscovery.prototype) as ServiceDiscovery,
     );
@@ -81,12 +110,24 @@ describe('ServiceUniversalSearch search text', () => {
             searchV2Token: request('market v2'),
           },
           serviceMarketV2: { searchMarketStocks: request('stocks') },
+          serviceNetwork: {
+            getNetworkSafe: async ({ networkId }: { networkId: string }) =>
+              networkId
+                ? { id: networkId, impl: networkId.split('--')[0] }
+                : undefined,
+          },
+          serviceToken: {
+            abortFetchAccountTokens: request('abort tokens'),
+            fetchAccountTokens: request('account tokens'),
+            getLocalAggregateTokenListMap: async () => undefined,
+          },
         },
       }),
     );
     Object.assign(service, {
       getUniversalValidateNetworkIds: async () => ['aptos--1'],
       searchAccountsByName: async () => ({ items: [] }),
+      findInternalWalletAccounts: async () => [],
       universalSearchOfPerpCached: async (query: string) => {
         await request('perps')(query);
         return { items: [] };
@@ -95,6 +136,14 @@ describe('ServiceUniversalSearch search text', () => {
     const result = await service.universalSearch({
       input,
       searchTypes: Object.values(EUniversalSearchType),
+      isLocalOnly,
+      ...(isLocalOnly === undefined
+        ? undefined
+        : {
+            accountId: 'watching--1--0x1',
+            networkId: 'evm--1',
+            indexedAccountId: 'hd-1--0',
+          }),
     });
     await service.universalSearchOfHelpCenter({ input });
     consoleOutput.forEach((spy) =>
@@ -102,6 +151,7 @@ describe('ServiceUniversalSearch search text', () => {
     );
     return {
       sent: sent.toSorted(),
+      requestCount,
       rows: Object.values(result).flatMap(({ items }) =>
         items.map(({ type }) => type),
       ),
@@ -118,12 +168,35 @@ describe('ServiceUniversalSearch search text', () => {
   ])(
     'sends %s only where it is resolved and offers a web search',
     async (_, text, sent) => {
-      await expect(searchAll(text)).resolves.toEqual({
+      await expect(searchAll(text)).resolves.toMatchObject({
         sent,
         rows: [EUniversalSearchType.Dapp],
       });
     },
   );
+
+  it.each([`0x${HEX_32}`, HEX_32, `0x${'ab'.repeat(32)}`, BASE58_64_BYTES])(
+    'requests nothing for %s in a local search and offers a web search',
+    async (text) => {
+      await expect(searchAll(text, { isLocalOnly: true })).resolves.toEqual({
+        sent: [],
+        requestCount: 0,
+        rows: [EUniversalSearchType.Dapp],
+      });
+    },
+  );
+
+  it.each([
+    ['an Aptos', 'aptos--1'],
+    ['a Sui', 'sui--mainnet'],
+  ])('finds %s address', async (_, networkId) => {
+    await expect(
+      searchAll(`0x${'ab'.repeat(32)}`, { validNetworkIds: [networkId] }),
+    ).resolves.toMatchObject({
+      sent: [VALIDATE, 'market v2'],
+      rows: [EUniversalSearchType.Address, EUniversalSearchType.Dapp],
+    });
+  });
 
   it.each([
     WORD_LIST_TEXT,
@@ -131,11 +204,15 @@ describe('ServiceUniversalSearch search text', () => {
     `private key ${HEX_32}`,
     `privateKey: ${BASE58_64_BYTES}`,
   ])('sends nothing and offers nothing for %s', async (text) => {
-    await expect(searchAll(text)).resolves.toEqual({ sent: [], rows: [] });
+    await expect(searchAll(text)).resolves.toEqual({
+      sent: [],
+      requestCount: 0,
+      rows: [],
+    });
   });
 
   it('sends an ordinary keyword to every search', async () => {
-    await expect(searchAll('usdc')).resolves.toEqual({
+    await expect(searchAll('usdc')).resolves.toMatchObject({
       sent: [
         '/utility/v1/discover/dapp/search',
         '/utility/v1/help-center/search',

@@ -3,7 +3,11 @@ import wordList from 'bip39/src/wordlists/english.json';
 
 import { getNetworkIdsMap } from '../config/networkIds';
 
-import { ESearchTextUse, canUseSearchText } from './searchInputUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+  isLookedUpOnRequest,
+} from './searchInputUtils';
 
 /*
 yarn jest packages/shared/src/utils/searchInputUtils.test.ts
@@ -27,6 +31,9 @@ const SHARE_20 =
   'duckling enlarge academic academic agency result length solution fridge kidney coal piece deal husband erode duke ajar critical decision keyboard';
 const HEX_32 = `${'0'.repeat(63)}1`;
 const BASE58_64_BYTES = '4'.repeat(87);
+
+// Numbers in the form of an exported key.
+const BYTES = Array.from({ length: 64 }, (_, index) => (index * 37) % 256);
 
 const USES = Object.values(ESearchTextUse);
 
@@ -119,6 +126,11 @@ describe('canUseSearchText', () => {
     ['another last word', PHRASE_12_MIXED.replace('yellow', 'zoo')],
     ['lost line breaks', words.map((w, i) => `${i + 1}. ${w}`).join('')],
     ['lost separators', words.join('')],
+    ['lost separators and misspelled words', misspelled.replaceAll(' ', '')],
+    [
+      'capitals only',
+      words.map((w) => w[0].toUpperCase() + w.slice(1)).join(''),
+    ],
     ['Chinese', chinese],
     ['11 Chinese characters', chinese.replace(' 在', '')],
     ['Chinese with full-width commas', chinese.split(' ').join('，')],
@@ -205,6 +217,11 @@ describe('canUseSearchText', () => {
     }
   });
 
+  it.each(plain)('is looked up on request for %s', (name, value) => {
+    expect(isLookedUpOnRequest(` ${value}\n`)).toBe(name.includes('hex'));
+    expect(isLookedUpOnRequest(`key ${value}`)).toBe(false);
+  });
+
   it.each(plain)('is unsearchable for %s with other text', (_, value) => {
     for (const text of [
       `privateKey:${value}`,
@@ -245,7 +262,13 @@ describe('canUseSearchText', () => {
 
   it.each([
     ['hex in groups', HEX_32.match(/.{8}/g)?.join(' ') ?? ''],
+    ['hex in groups with 0x', `0x${HEX_32.match(/.{8}/g)?.join(' ') ?? ''}`],
     ['hex bytes', HEX_32.match(/../g)?.join(':') ?? ''],
+    ['hex bytes with 0x', `[0x${HEX_32.match(/../g)?.join(', 0x') ?? ''}]`],
+    ['a list of 32 bytes', JSON.stringify(BYTES.slice(0, 32))],
+    ['a list of 64 bytes', JSON.stringify(BYTES)],
+    ['a list of bytes on lines', JSON.stringify(BYTES, null, 2)],
+    ['bytes with a label', `secretKey: Uint8Array(64) [ ${BYTES.join(', ')} ]`],
     ['hex on two lines', `${HEX_32.slice(0, 32)}\n${HEX_32.slice(32)}`],
     [
       'base58 on two lines',
@@ -278,6 +301,17 @@ describe('canUseSearchText', () => {
     'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
     'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
     'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
+    // The same forms with letters only
+    `EQ${'CxEmUtQJKFnGfaROTKOtlZbDiiXkCixRvNwIdsDs'.padEnd(46, 'Qz')}`,
+    `G${'AAZITCRTYOJHCTJCAQSYCJWJHIAJTGKINERLBNVKOCCWN'.padEnd(55, 'QZ')}`,
+    'EPjFWddAufqSSqeMqNxzybapCGwEGGkZwyTDtvQzKxJh',
+    '2t9TWRjEJsYBhEfRGVrZowJaEWKXAyeeTaYfqvYyTDTc',
+    '163wQwgZPZNuSGQgibqDAVLUuQfpUHsHKvZTLYzGBs8F3WzP',
+    // The same forms with many short runs of letters, or the prefix of a key
+    'stake1uxfuc05php7dmvw5pvvd8nvcn32afshq7xacr6xdhdj0dhc9wpgda',
+    'GOH2YNXFV3IVPQ4WKS6CJOJ5UZPHZZ7UUKR5IQCJ4WOGR33ESDCO5KHG',
+    'TPRVRwJFaKCJK8EkxNitL1WhPGDUs6YX4H',
+    'YPRVDSQHOKZNE7FU7UT5TWSGBJDRUUQMEOK6WGYBJUWWJ7PWVS2V47QTZI',
     `0:${'ab'.repeat(32)}`,
     'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',
     'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7',
@@ -312,6 +346,9 @@ describe('canUseSearchText', () => {
     'liquid staking pool',
     'my transaction is still pending after two hours',
     'why is my balance not showing in the app after update',
+    // Numbers, but no list of bytes
+    '1, 2, 3, 5, 8, 13, 21, 34',
+    JSON.stringify(BYTES.map((byte) => byte + 1000)),
     // Other scripts
     '比特币',
     '如何质押以太坊',
@@ -321,6 +358,10 @@ describe('canUseSearchText', () => {
     '为什么我的钱包余额不显示',
     '硬件钱包丢了以后怎么恢复',
     'USDT 转 TRC20 的 手续费 是 多少',
+    '比特币价格 2024年1月1日0点 对比 2025年1月1日0点',
+    '2025年1月1日0点0分 比特币价格',
+    // Eight words of the list, but not in a text of eleven
+    [...words.slice(0, 4), 'usdc', ...words.slice(4, 8)].join(' '),
     'cómo puedo recuperar el acceso a mi cuenta de la cartera',
     '비트코인 지갑 만드는 방법',
     'ビットコイン 価格',

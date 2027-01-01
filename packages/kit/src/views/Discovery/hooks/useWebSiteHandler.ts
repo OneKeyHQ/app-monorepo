@@ -47,14 +47,17 @@ function getEntryForAnalytics({
   return { dappDomain, dappName: isTypedTitle ? dappDomain : title };
 }
 
-// Typed text comes as its own title or as the query of a web search.
+// Typed text comes as its own title or as the whole query of a web search. A
+// saved page of search results has more in its address and is not typed text.
 function getTypedText({ url, title }: { url: string; title: string }) {
-  const searchUrl = uriUtils.buildGoogleSearchUrl('');
-  if (url === title || !url.startsWith(searchUrl)) {
-    return url === title ? title : undefined;
+  if (url === title) {
+    return title;
   }
+  const searchUrl = uriUtils.buildGoogleSearchUrl('');
+  const query = url.startsWith(searchUrl) ? url.slice(searchUrl.length) : '';
   try {
-    return decodeURIComponent(url.slice(searchUrl.length));
+    const text = decodeURIComponent(query);
+    return encodeURIComponent(text) === query ? text : undefined;
   } catch {
     return undefined;
   }
@@ -86,11 +89,16 @@ export const useWebSiteHandler = () => {
       }
 
       const typedText = isDapp ? undefined : getTypedText({ url, title });
-      if (!canUseSearchText(typedText, ESearchTextUse.Local)) {
+      const isSearchable = canUseSearchText(typedText, ESearchTextUse.Local);
+      if (!isSearchable && typedText === title) {
         return;
       }
 
-      if (typedText && !canUseSearchText(typedText, ESearchTextUse.Name)) {
+      if (
+        typedText &&
+        isSearchable &&
+        !canUseSearchText(typedText, ESearchTextUse.Name)
+      ) {
         // A tab would keep the text in the tab list and the history, and send
         // the address of the page to the site check.
         openUrlExternal(uriUtils.buildGoogleSearchUrl(typedText.trim()), {

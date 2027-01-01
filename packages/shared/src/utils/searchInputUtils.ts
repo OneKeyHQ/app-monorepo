@@ -27,16 +27,28 @@ const MIN_SHORT_WORDS = 11;
 // Runs of letters: Latin, Hangul, Hiragana and Han.
 const WORDS =
   /[a-z\u00df-\u024f]+|[\uac00-\ud7a3]+|[\u3041-\u3096]+|[\u3400-\u9fff]+/g;
+// What stands between the words of a text. Digits do not: they split an address
+// into short runs of letters too.
+const WORD_SEPARATORS =
+  /[^0-9a-z\u00df-\u024f\uac00-\ud7a3\u3041-\u3096\u3400-\u9fff]+/;
 const SHORT_WORD =
   /^(?:[a-z\u00df-\u024f]{3,8}|[\uac00-\ud7a3\u3041-\u3096]{2,8})$/;
 // Chinese text has no spaces, so single characters apart are a list as well.
 const SINGLE_HAN = /^[\u3400-\u9fff]$/;
-// A list whose separators are lost.
-const JOINED_WORDS = /^(?=.*[g-z])[a-z]{36,}$/;
+// A list whose separators are lost is at least this long, and list words make
+// up half of it or more. An address can have as many letters in a row.
+const MIN_JOINED_LENGTH = 36;
+// Numbers of a list, and dates and times: 2025年1月1日.
+const ORDINALS_AND_DATES = /\d+(?:(?:st|nd|rd|th)\b|[年月日号號时時点點分秒])/g;
 
-// Values with a prefix of their own, matched without regard to case.
+// 32 numbers or more that each fit in a byte.
+const BYTE_LIST =
+  /(?:\b(?:25[0-5]|2[0-4]\d|1?\d?\d)[^0-9a-z]+){31}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/i;
+
+// Values with a prefix of their own, matched without regard to case. They are
+// longer than an address that happens to start the same way.
 const PREFIXED_VALUE =
-  /^(?:[xyztuv]prv|[lm]tpv|dgpv|nsec1|[a-z]*privkey1)[0-9a-z]{20,}$/i;
+  /^(?:[xyztuv]prv|[lm]tpv|dgpv|nsec1|[a-z]*privkey1)[0-9a-z]{55,}$/i;
 // 32 bytes in hex, also with the leading zeros after 0x left out.
 const HEX_32_BYTES = /^(?:0x[0-9a-f]{41,64}|[0-9a-f]{64})$/i;
 const BASE58_64_BYTES = /^[1-9A-HJ-NP-Za-km-z]{85,88}$/;
@@ -66,6 +78,23 @@ const INVISIBLE_CHARACTERS =
 
 let listWords: Set<string> | undefined;
 
+function isJoinedWordList(text: string): boolean {
+  if (text.length < MIN_JOINED_LENGTH) {
+    return false;
+  }
+  // The most letters that list words cover up to each position.
+  const covered = [0];
+  for (let end = 1; end <= text.length; end += 1) {
+    covered[end] = covered[end - 1];
+    for (let length = 3; length <= Math.min(8, end); length += 1) {
+      if (listWords?.has(text.slice(end - length, end))) {
+        covered[end] = Math.max(covered[end], covered[end - length] + length);
+      }
+    }
+  }
+  return covered[text.length] * 2 >= text.length;
+}
+
 function isWordList(words: string[], isLink: boolean): boolean {
   listWords ??= new Set(wordList);
   const max = isLink
@@ -82,27 +111,25 @@ function isWordList(words: string[], isLink: boolean): boolean {
     if (isListed[isListed.length - 1 - LIST_WORDS_WINDOW]) {
       inWindow -= 1;
     }
-    if (inARow > max || (!isLink && inWindow >= MIN_LIST_WORDS_IN_WINDOW)) {
+    if (
+      inARow > max ||
+      (!isLink &&
+        isListed.length >= LIST_WORDS_WINDOW &&
+        inWindow >= MIN_LIST_WORDS_IN_WINDOW)
+    ) {
       return true;
     }
   }
-  return (
-    !isLink &&
-    (words.some((word) => JOINED_WORDS.test(word)) ||
-      (words.length >= MIN_SHORT_WORDS &&
-        words.every((word) => SHORT_WORD.test(word))))
-  );
+  return !isLink && words.some(isJoinedWordList);
 }
 
 function isUnsearchableText(text: string): boolean {
   const isLink = LINK.test(text);
   // Letters only, so numbering, punctuation and line breaks do not matter.
+  const lowerCaseText = text.toLowerCase();
   const words =
-    text
-      .toLowerCase()
-      .replace(/\b0x|\d+(?:st|nd|rd|th)\b/g, ' ')
-      .match(WORDS) ?? [];
-  if (isWordList(words, isLink)) {
+    lowerCaseText.replace(ORDINALS_AND_DATES, ' ').match(WORDS) ?? [];
+  if (isWordList(words, isLink) || BYTE_LIST.test(text)) {
     return true;
   }
 
@@ -113,8 +140,16 @@ function isUnsearchableText(text: string): boolean {
   if (isLink) {
     return false;
   }
+  if (
+    words.length >= MIN_SHORT_WORDS &&
+    lowerCaseText.split(WORD_SEPARATORS).length >= MIN_SHORT_WORDS &&
+    words.every((word) => SHORT_WORD.test(word))
+  ) {
+    return true;
+  }
   // Hex written in groups, and a value wrapped over lines.
-  if (/^[0-9a-f]{64}$/i.test(values.join(''))) {
+  const groups = values.map((value) => value.replace(/^0x/i, ''));
+  if (/^[0-9a-f]{64}$/i.test(groups.join(''))) {
     return true;
   }
   const lines = text.split(/\s+/);
@@ -151,6 +186,18 @@ function canBeTokenContract(hex: string, networkId?: string): boolean {
   );
 }
 
+function normalizeText(input: string | undefined): string | undefined {
+  return input?.normalize('NFKC').trim();
+}
+
+/**
+ * Whether a search page looks this text up only when the user asks for it:
+ * 32 bytes in hex, which have several meanings.
+ */
+export function isLookedUpOnRequest(input: string | undefined): boolean {
+  return HEX_32_BYTES.test(normalizeText(input) ?? '');
+}
+
 /** What typed text is used for. */
 export enum ESearchTextUse {
   /** Matched or shown in the app; no request, log or storage has the text. */
@@ -176,7 +223,7 @@ export function canUseSearchText(
   // The network of a token search; left out where the search has none.
   networkId?: string,
 ): boolean {
-  const text = input?.normalize('NFKC').trim();
+  const text = normalizeText(input);
   if (!text) {
     return true;
   }
