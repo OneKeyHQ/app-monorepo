@@ -25,7 +25,7 @@ const ciFailureConfigs = {
       'Fix the OneKey lint failure by identifying which lint subcheck failed and addressing the root cause.',
     diagnostics: [
       'Download the ci-ai-lint-diagnostics artifact and inspect lint-output.log before forming a hypothesis.',
-      'Identify the failing subcheck: TypeScript, ESLint/oxlint, Electron rules, i18n/lang, package versions, or font checks.',
+      'Identify the failing subcheck: TypeScript, Oxlint, Electron rules, i18n/lang, package versions, or font checks.',
       'For TypeScript/import errors, verify package hierarchy: shared cannot import OneKey packages, components only imports shared, kit-bg only imports shared/core, and kit may import shared/components/kit-bg.',
       'For i18n failures, do not edit generated translation files; fix source keys or follow the i18n workflow.',
     ],
@@ -37,30 +37,6 @@ const ciFailureConfigs = {
     constraints: [
       'Do not weaken lint scripts, folder rules, i18n checks, package-version checks, or font checks.',
       'Do not bypass TypeScript with any, @ts-ignore, or generated-file edits unless there is a documented repo-approved reason.',
-    ],
-    runtimeNotes: [RUNTIME_NOTES.ciOnly],
-  },
-  eslint: {
-    label: 'eslint-failure',
-    titlePrefix: 'Nightly ESLint check failed',
-    summary: 'The nightly ESLint check found errors or warnings.',
-    artifactName: 'ci-ai-eslint-diagnostics',
-    promptIntro:
-      'Fix the OneKey nightly ESLint failure by addressing the reported lint findings directly.',
-    diagnostics: [
-      'Download the ci-ai-eslint-diagnostics artifact and inspect eslint-output.log first.',
-      'If the log is truncated in the GitHub UI, use the artifact copy before forming a hypothesis.',
-      'Group findings by file and rule; fix the root cause before considering any scoped disable.',
-      'Check whether the failing rule indicates a real runtime, typing, import-hierarchy, or security problem.',
-    ],
-    commands: [
-      'yarn install --immutable',
-      'NODE_OPTIONS=--max_old_space_size=8192 npx eslint . --ext .ts,.tsx --max-warnings 0',
-      'yarn agent:check --profile commit',
-    ],
-    constraints: [
-      'Do not add global ESLint ignores or blanket eslint-disable comments.',
-      'Use targeted disables only when there is a documented false positive and no clearer code shape.',
     ],
     runtimeNotes: [RUNTIME_NOTES.ciOnly],
   },

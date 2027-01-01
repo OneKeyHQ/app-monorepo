@@ -4,9 +4,6 @@
     "version": "1.0.0",
     "description": "",
     "main": "src/index.ts",
-    "scripts": {
-        "lint": "tsc --noEmit && eslint . --ext .ts,.tsx"
-    },
     "author": "",
     "license": "SEE https://github.com/OneKeyHQ/app-monorepo/blob/onekey/LICENSE.md",
     "dependencies": {

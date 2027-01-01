@@ -18,7 +18,6 @@
     "@storybook/addon-mcp": "10.6.10",
     "@storybook/react-native-web-vite": "10.6.10",
     "cross-env": "7.0.3",
-    "eslint-plugin-storybook": "10.6.10",
     "rimraf": "3.0.2",
     "storybook": "10.6.10",
     "vite": "^6.4.6"

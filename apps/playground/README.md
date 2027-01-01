@@ -110,7 +110,7 @@ ports the web resolution rules from `development/rspack/rspack.base.config.ts`:
 **Winner: Plan A — `@storybook/react-native-web-vite` (Storybook 10.5.0, Vite 6;
 spiked on 9.1.20, upgraded via `npx storybook@latest upgrade` the same day).**
 The upgrade's automigrations added `@storybook/addon-mcp` (agent tooling),
-`eslint-plugin-storybook` (root `.eslintrc.js` extends), wrapped
+`eslint-plugin-storybook` (later removed along with ESLint), wrapped
 framework/addons in `getAbsolutePath()` (monorepo resolution), and converted
 `main.ts` to real ESM (`import.meta.url`-derived `CONFIG_DIR` — SB10 no longer
 provides `__dirname`).

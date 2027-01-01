@@ -20,8 +20,8 @@
     "jsx-a11y"
   ],
   // JavaScript ESLint plugins are used for selected rules without native
-  // oxlint equivalents. Keep .eslintrc.js as a compatibility fallback for the
-  // scheduled ESLint workflow until it is removed.
+  // oxlint equivalents. Their `eslint` peer dependency is why that package
+  // is still installed; ESLint itself is not run.
   "categories": {
     // Code that is outright wrong or useless
     "correctness": "error",
@@ -60,7 +60,6 @@
         }
       ]
     ],
-    // NOTE: This rule stays in ESLint because oxlint jsPlugins is experimental
     "props-checker/validator": [
       "error",
       {
@@ -1229,7 +1228,7 @@
     "worker": true
   },
   "globals": {},
-  // Ignore patterns matching .eslintrc.js ignorePatterns
+  // Generated, vendored and build output
   "ignorePatterns": [
     "packages/shared/src/appUpdate/formal/generated/**",
     "*.wasm.bin",

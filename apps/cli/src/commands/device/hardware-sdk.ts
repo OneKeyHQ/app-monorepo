@@ -134,7 +134,7 @@ export async function openHiddenWalletSession({
  * Node 22 CJS runtime double-defaults `module.exports` when called via
  * dynamic `import()`, so named exports from `@onekeyfe/hd-core` are
  * unreachable that way. `require()` returns `module.exports` directly and
- * preserves the named exports. The `.eslintrc.js` rule bans static imports
+ * preserves the named exports. The `.oxlintrc.json` rule bans static imports
  * of `@onekeyfe/hd-core`; route all value-level access through this helper
  * so the `require` call stays in one audited place.
  */
