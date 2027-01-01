@@ -73,7 +73,9 @@ import deviceHomeScreenUtils, {
   DEFAULT_T1_HOME_SCREEN_INFORMATION,
   T1_HOME_SCREEN_DEFAULT_IMAGES,
 } from '@onekeyhq/shared/src/utils/deviceHomeScreenUtils';
-import deviceUtils from '@onekeyhq/shared/src/utils/deviceUtils';
+import deviceUtils, {
+  isSynthesizedOneKeyConnectIdConflicting,
+} from '@onekeyhq/shared/src/utils/deviceUtils';
 import { devOnlyData } from '@onekeyhq/shared/src/utils/devModeUtils';
 import { NEO_DEVICE_TYPE } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
 import numberUtils from '@onekeyhq/shared/src/utils/numberUtils';
@@ -5345,6 +5347,7 @@ class ServiceHardware extends ServiceBase {
     features,
     vendor,
     hardwareTransportType,
+    isSynthesizedConnectId,
   }: {
     hardwareCallContext: EHardwareCallContext;
     connectId?: string;
@@ -5352,6 +5355,7 @@ class ServiceHardware extends ServiceBase {
     features?: IOneKeyDeviceFeatures;
     vendor?: EHardwareVendor;
     hardwareTransportType?: EHardwareTransportType;
+    isSynthesizedConnectId?: boolean;
   }) {
     // Allow connectId to be null in the following EHardwareCallContext cases
     if (
@@ -5389,7 +5393,33 @@ class ServiceHardware extends ServiceBase {
       });
     }
     if (!device) {
-      device = await localDb.getDeviceByQuery({ connectId, vendor });
+      const connectIdMatch = await localDb.getDeviceByQuery({
+        connectId,
+        vendor,
+      });
+      if (isSynthesizedConnectId && featuresDeviceId) {
+        // A synthesized connectId (reconstructed from uuid/serial when all
+        // transport columns are empty) must never cross over to a record owned
+        // by a different known deviceId (e.g. a post-wipe sibling after
+        // PR #12972 cleared the pre-wipe row's aliases).
+        const hasConflict =
+          Boolean(
+            connectIdMatch?.deviceId &&
+            connectIdMatch.deviceId !== featuresDeviceId,
+          ) ||
+          (typeof localDb.getAllDevices === 'function'
+            ? await isSynthesizedOneKeyConnectIdConflicting({
+                connectId,
+                expectedDeviceId: featuresDeviceId,
+                vendor,
+                getAllDevices: () => localDb.getAllDevices(),
+              })
+            : false);
+        if (hasConflict) {
+          throw new OneKeyLocalError('connectId is required');
+        }
+      }
+      device = connectIdMatch;
     }
     if (!device && featuresDeviceId) {
       device = await localDb.getDeviceByQuery({

@@ -972,6 +972,148 @@ describe('LocalDbBase.createHwWallet', () => {
       withoutRefillWallet: true,
     });
   });
+
+  it('preserves a non-empty OneKey connectId when transportType is omitted', async () => {
+    const db = new TestLocalDb();
+    jest.spyOn(db, 'buildHwWalletId').mockResolvedValue({
+      dbDeviceId: 'classic1s-hidden-device',
+      dbWalletId: 'hw-classic1s-hidden-device--passphrase',
+      deviceUUID: 'C1S_SERIAL_1',
+      rawDeviceId: 'C1S_DEVICE_ID_1',
+    });
+    jest.spyOn(db, 'timeNow').mockResolvedValue(1);
+    const addDevice = jest.spyOn(db, 'txAddDbDevice');
+
+    await db.createHwWallet({
+      vendor: EHardwareVendor.onekey,
+      passphraseState: 'hidden-state-1',
+      device: {
+        connectId: 'C1S_SERIAL_1',
+        uuid: 'C1S_SERIAL_1',
+        deviceId: 'C1S_DEVICE_ID_1',
+        deviceType: EDeviceType.Classic1s,
+        name: 'OneKey Classic 1S',
+      },
+      features: {
+        deviceId: 'C1S_DEVICE_ID_1',
+        serialNo: 'C1S_SERIAL_1',
+        deviceType: EDeviceType.Classic1s,
+      } as never,
+    });
+
+    expect(addDevice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        device: expect.objectContaining({
+          connectId: 'C1S_SERIAL_1',
+          usbConnectId: undefined,
+          bleConnectId: undefined,
+        }),
+      }),
+    );
+  });
+
+  it('does not alias a OneKey USB serial into bleConnectId under DesktopWebBle and falls back to device uuid when features omit serialNo', async () => {
+    const db = new TestLocalDb();
+    jest.spyOn(db, 'buildHwWalletId').mockResolvedValue({
+      dbDeviceId: 'pro-desktop-ble-device',
+      dbWalletId: 'hw-pro-desktop-ble-device--passphrase',
+      deviceUUID: 'PRB09B0058A',
+      rawDeviceId: 'PRO_DEVICE_ID',
+    });
+    jest.spyOn(db, 'timeNow').mockResolvedValue(1);
+    const addDevice = jest.spyOn(db, 'txAddDbDevice');
+
+    await db.createHwWallet({
+      vendor: EHardwareVendor.onekey,
+      transportType: EHardwareTransportType.DesktopWebBle,
+      passphraseState: 'hidden-state-1',
+      device: {
+        connectId: 'PRB09B0058A',
+        uuid: 'PRB09B0058A',
+        deviceId: 'PRO_DEVICE_ID',
+        deviceType: EDeviceType.Pro,
+        name: 'OneKey Pro',
+      },
+      features: {
+        deviceId: 'PRO_DEVICE_ID',
+        deviceType: EDeviceType.Pro,
+      } as never,
+    });
+
+    expect(addDevice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        device: expect.objectContaining({
+          connectId: 'PRB09B0058A',
+          usbConnectId: 'PRB09B0058A',
+          bleConnectId: undefined,
+        }),
+      }),
+    );
+  });
+
+  it.each([
+    ['with explicit bleConnectId on input device', 'BLE_ENDPOINT_B'],
+    ['without explicit bleConnectId on input device', undefined],
+  ] as const)(
+    'preserves an existing native BLE binding when adding a hidden wallet onto a parent row (%s)',
+    async (_label, inputBleConnectId) => {
+      const db = new TestLocalDb();
+      const parentDevice = {
+        id: 'native-parent-device',
+        name: 'OneKey Pro',
+        connectId: 'OLD_PRIMARY_A',
+        bleConnectId: 'BLE_ENDPOINT_B',
+        uuid: 'PRO_SERIAL_1',
+        deviceId: 'PRO_DEVICE_ID',
+        deviceType: EDeviceType.Pro,
+        features: '{}',
+        settingsRaw: JSON.stringify({ vendor: EHardwareVendor.onekey }),
+        createdAt: 1,
+        updatedAt: 1,
+      };
+      jest.spyOn(db, 'buildHwWalletId').mockResolvedValue({
+        dbDeviceId: parentDevice.id,
+        dbWalletId: `hw-${parentDevice.id}--hidden-1`,
+        deviceUUID: 'PRO_SERIAL_1',
+        rawDeviceId: 'PRO_DEVICE_ID',
+      });
+      jest.spyOn(db, 'timeNow').mockResolvedValue(2);
+      const txUpdateSpy = jest
+        .spyOn(db, 'txUpdateRecords')
+        .mockImplementation(async ({ name, updater }) => {
+          if (name === ELocalDBStoreNames.Device) {
+            await (
+              updater as (
+                item: typeof parentDevice,
+              ) => Promise<typeof parentDevice>
+            )(parentDevice);
+          }
+        });
+
+      await db.createHwWallet({
+        vendor: EHardwareVendor.onekey,
+        transportType: EHardwareTransportType.BLE,
+        passphraseState: 'hidden-1',
+        device: {
+          connectId: 'OLD_PRIMARY_A',
+          ...(inputBleConnectId ? { bleConnectId: inputBleConnectId } : {}),
+          uuid: 'PRO_SERIAL_1',
+          deviceId: 'PRO_DEVICE_ID',
+          deviceType: EDeviceType.Pro,
+          name: 'OneKey Pro',
+        } as never,
+        features: {
+          deviceId: 'PRO_DEVICE_ID',
+          serialNo: 'PRO_SERIAL_1',
+          deviceType: EDeviceType.Pro,
+        } as never,
+      });
+
+      expect(txUpdateSpy).toHaveBeenCalled();
+      expect(parentDevice.bleConnectId).toBe('BLE_ENDPOINT_B');
+      expect(parentDevice.connectId).toBe('OLD_PRIMARY_A');
+    },
+  );
 });
 
 describe('LocalDbBase local secret envelope credentials', () => {

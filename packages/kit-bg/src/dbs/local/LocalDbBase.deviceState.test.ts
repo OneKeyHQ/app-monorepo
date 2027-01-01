@@ -1160,4 +1160,169 @@ describe('LocalDb DeviceState persistence', () => {
 
     expect(JSON.parse(db.device.deviceState || '{}')).toEqual(current);
   });
+
+  it('self-heals an empty connectId when live deviceId strictly matches the persisted OneKey device', async () => {
+    const current = createState({
+      revision: 1,
+      updatedAt: 100,
+      label: 'Classic 1S',
+      language: 'en-US',
+      deviceType: EDeviceType.Classic1s,
+      model: 'classic1s',
+      serialNo: 'C1S_SERIAL_1',
+      deviceId: 'LIVE_DEVICE_ID',
+    });
+    const incoming = createState({
+      revision: 2,
+      updatedAt: 200,
+      label: 'Classic 1S',
+      language: 'en-US',
+      deviceType: EDeviceType.Classic1s,
+      model: 'classic1s',
+      serialNo: 'C1S_SERIAL_1',
+      deviceId: 'LIVE_DEVICE_ID',
+    });
+    const db = new DeviceStateTestLocalDb(current);
+    db.device.connectId = '';
+    db.device.uuid = 'C1S_SERIAL_1';
+    db.device.deviceId = 'LIVE_DEVICE_ID';
+    db.device.bleConnectId = '714D4C59EF4AF3DF00D92885755C4A58';
+
+    await expect(
+      db.updateDeviceState({
+        connectId: '714D4C59EF4AF3DF00D92885755C4A58',
+        state: incoming,
+        revision: incoming.revision,
+        source: 'device-status',
+        changedKeys: ['status.unlocked'],
+      }),
+    ).resolves.toMatchObject({
+      kind: 'updated',
+      deviceDbId: 'device-db-1',
+    });
+
+    // Desktop backfill uses serialNo and never copies the BLE peripheral UUID
+    // into connectId, keeping bleConnectId free of USB-alias poisoning.
+    expect(db.device.connectId).toBe('C1S_SERIAL_1');
+    expect(db.device.bleConnectId).toBe('714D4C59EF4AF3DF00D92885755C4A58');
+  });
+
+  it('never backfills connectId onto a stale pre-wipe sibling cleared by PR #12972', async () => {
+    const staleState = createState({
+      revision: 3,
+      updatedAt: 100,
+      label: 'Pre-wipe Pro',
+      language: 'en-US',
+      serialNo: 'PRB09B0058A',
+      deviceId: 'PRE_WIPE_DEVICE_ID',
+    });
+    const liveIncoming = createState({
+      revision: 4,
+      updatedAt: 200,
+      label: 'Post-wipe Pro',
+      language: 'en-US',
+      serialNo: 'PRB09B0058A',
+      deviceId: 'POST_WIPE_DEVICE_ID',
+    });
+    const db = new DeviceStateTestLocalDb(staleState);
+    db.device.id = 'db-stale-pre-wipe';
+    db.device.connectId = '';
+    db.device.usbConnectId = undefined;
+    db.device.bleConnectId = undefined;
+    db.device.uuid = 'PRB09B0058A';
+    db.device.deviceId = 'PRE_WIPE_DEVICE_ID';
+
+    await expect(
+      db.updateDeviceState({
+        connectId: 'PRB09B0058A',
+        state: liveIncoming,
+        revision: liveIncoming.revision,
+        source: 'device-status',
+        changedKeys: ['identity.deviceId'],
+      }),
+    ).resolves.toMatchObject({
+      kind: 'identity-mismatch',
+      deviceDbId: 'db-stale-pre-wipe',
+      currentDeviceId: 'PRE_WIPE_DEVICE_ID',
+      incomingDeviceId: 'POST_WIPE_DEVICE_ID',
+    });
+
+    expect(db.device.connectId).toBe('');
+    expect(db.device.usbConnectId).toBeUndefined();
+    expect(db.device.bleConnectId).toBeUndefined();
+  });
+
+  it('does not backfill connectId when the incoming event lacks a live deviceId or record has no persisted deviceId', async () => {
+    const current = createState({
+      revision: 1,
+      updatedAt: 100,
+      label: 'Classic 1S',
+      language: 'en-US',
+      serialNo: 'C1S_SERIAL_1',
+      deviceId: 'LIVE_DEVICE_ID',
+    });
+    const sparseIncoming = createState({
+      revision: 2,
+      updatedAt: 200,
+      label: 'Classic 1S',
+      language: 'en-US',
+      serialNo: 'C1S_SERIAL_1',
+      deviceId: null,
+    });
+    const db = new DeviceStateTestLocalDb(current);
+    db.device.connectId = '';
+    db.device.uuid = 'C1S_SERIAL_1';
+    db.device.deviceId = 'LIVE_DEVICE_ID';
+
+    await expect(
+      db.updateDeviceState({
+        connectId: 'C1S_SERIAL_1',
+        state: sparseIncoming,
+        revision: sparseIncoming.revision,
+        source: 'transport-reconnect',
+        changedKeys: ['versions.firmware'],
+      }),
+    ).resolves.toMatchObject({
+      kind: 'updated',
+      deviceDbId: 'device-db-1',
+    });
+
+    expect(db.device.connectId).toBe('');
+
+    const anonymousState = createState({
+      revision: 1,
+      updatedAt: 100,
+      label: 'Anonymous',
+      language: 'en-US',
+      serialNo: 'C1S_SERIAL_2',
+      deviceId: null,
+    });
+    const confirmedIncoming = createState({
+      revision: 2,
+      updatedAt: 200,
+      label: 'Anonymous',
+      language: 'en-US',
+      serialNo: 'C1S_SERIAL_2',
+      deviceId: 'NEW_DEVICE_ID',
+    });
+    const anonymousDb = new DeviceStateTestLocalDb(anonymousState);
+    anonymousDb.device.connectId = '';
+    anonymousDb.device.uuid = 'C1S_SERIAL_2';
+    anonymousDb.device.deviceId = '';
+
+    await expect(
+      anonymousDb.updateDeviceState({
+        connectId: 'C1S_SERIAL_2',
+        state: confirmedIncoming,
+        revision: confirmedIncoming.revision,
+        source: 'initialize',
+        changedKeys: ['identity.deviceId'],
+      }),
+    ).resolves.toMatchObject({
+      kind: 'updated',
+      deviceDbId: 'device-db-1',
+    });
+
+    expect(anonymousDb.device.connectId).toBe('');
+  });
 });

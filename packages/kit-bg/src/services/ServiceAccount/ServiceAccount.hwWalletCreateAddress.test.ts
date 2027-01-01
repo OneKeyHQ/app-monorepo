@@ -1,6 +1,8 @@
 import { HardwareErrorCode } from '@onekeyfe/hwk-adapter-core/errors';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { DeviceNotSame } from '@onekeyhq/shared/src/errors/errors/hardwareErrors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EHardwareTransportType } from '@onekeyhq/shared/types';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 
@@ -503,6 +505,160 @@ describe('ServiceAccount hardware wallet creation address', () => {
         passphraseState: 'PRO2_HIDDEN_STATE',
       }),
     );
+  });
+
+  it('rejects hidden wallet creation with DeviceNotSame when live deviceState identity mismatches parent deviceId', async () => {
+    const buildHwWalletXfp = jest.fn();
+    const getDeviceState = jest.fn().mockResolvedValue({
+      protocol: 'V2',
+      identity: {
+        deviceId: 'NEW_POST_RESET_ID',
+        serialNo: 'PRO2_SERIAL',
+      },
+      status: { mode: 'normal' },
+    });
+    const service = new ServiceAccount({
+      backgroundApi: {
+        serviceHardware: {
+          getCompatibleConnectId: jest.fn().mockResolvedValue('PRO2_USB'),
+          getDeviceState,
+          buildHwWalletXfp,
+        },
+      },
+    }) as unknown as IHwWalletCreateAddressService;
+
+    await expect(
+      service.createHWWalletBase({
+        device: {
+          connectId: 'PRO2_USB',
+          deviceId: 'OLD_PRE_RESET_ID',
+          vendor: EHardwareVendor.onekey,
+        },
+        features: { deviceId: 'OLD_PRE_RESET_ID' },
+        connectProtocol: 'V2',
+        passphraseState: 'HIDDEN_STATE',
+        fillingXfpByCallingSdk: true,
+        vendor: EHardwareVendor.onekey,
+      }),
+    ).rejects.toBeInstanceOf(DeviceNotSame);
+
+    expect(buildHwWalletXfp).not.toHaveBeenCalled();
+    expect(createHwWalletMock).not.toHaveBeenCalled();
+  });
+
+  it('allows standard wallet creation when live deviceState identity differs after device reset', async () => {
+    createHwWalletMock.mockResolvedValue({
+      wallet: { id: 'hw-standard-reboard', name: 'OneKey Pro 2' },
+    } as never);
+    const getDeviceState = jest.fn().mockResolvedValue({
+      protocol: 'V2',
+      identity: {
+        deviceId: 'NEW_POST_RESET_ID',
+        serialNo: 'PRO2_SERIAL',
+      },
+      status: { mode: 'normal' },
+    });
+    const service = new ServiceAccount({
+      backgroundApi: {
+        serviceHardware: {
+          getCompatibleConnectId: jest.fn().mockResolvedValue('PRO2_USB'),
+          getDeviceState,
+        },
+      },
+    }) as unknown as IHwWalletCreateAddressService;
+    service.getWallet = jest.fn().mockResolvedValue({
+      id: 'hw-standard-reboard',
+      name: 'OneKey Pro 2',
+    });
+
+    await expect(
+      service.createHWWalletBase({
+        device: {
+          connectId: 'PRO2_USB',
+          deviceId: 'OLD_PRE_RESET_ID',
+          vendor: EHardwareVendor.onekey,
+        },
+        features: { deviceId: 'OLD_PRE_RESET_ID' },
+        connectProtocol: 'V2',
+        fillingXfpByCallingSdk: false,
+        vendor: EHardwareVendor.onekey,
+      }),
+    ).resolves.toMatchObject({ wallet: { id: 'hw-standard-reboard' } });
+
+    expect(createHwWalletMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        device: expect.objectContaining({ deviceId: 'NEW_POST_RESET_ID' }),
+      }),
+    );
+  });
+
+  it('preserves the resolved native BLE binding after refreshing a parent OneKey row during hidden wallet creation', async () => {
+    const originalIsNative = platformEnv.isNative;
+    (platformEnv as { isNative: boolean | undefined }).isNative = true;
+    try {
+      const parentRow = {
+        id: 'db-native-device-1',
+        vendor: EHardwareVendor.onekey,
+        connectId: 'OLD_PRIMARY_A',
+        bleConnectId: 'WORKING_BLE_B',
+        deviceId: 'ONEKEY_DEVICE_ID',
+        uuid: 'ONEKEY_SERIAL',
+      } as IDBDevice;
+      getDeviceByQueryMock.mockResolvedValue({
+        ...parentRow,
+        // Even if the reloaded row had no explicit bleConnectId copy or kept A
+        // as primary connectId, createHWWalletBase must carry B forward.
+        bleConnectId: undefined,
+      } as IDBDevice);
+      createHwWalletMock.mockResolvedValue({
+        wallet: { id: 'hw-db-native-device-1--hidden', name: 'Hidden Wallet' },
+      } as never);
+      const service = new ServiceAccount({
+        backgroundApi: {
+          serviceHardware: {
+            getCompatibleConnectId: jest
+              .fn()
+              .mockResolvedValue('WORKING_BLE_B'),
+            buildHwWalletXfp: jest.fn().mockResolvedValue('xfp-hidden'),
+          },
+        },
+      }) as unknown as IHwWalletCreateAddressService;
+      service.getWallet = jest.fn().mockResolvedValue({
+        id: 'hw-db-native-device-1--hidden',
+        name: 'Hidden Wallet',
+      });
+
+      await service.createHWWalletBase({
+        device: parentRow,
+        features: { deviceId: 'ONEKEY_DEVICE_ID' },
+        connectProtocol: 'V1',
+        deviceState: {
+          protocol: 'V1',
+          identity: {
+            deviceId: 'ONEKEY_DEVICE_ID',
+            serialNo: 'ONEKEY_SERIAL',
+          },
+          status: { mode: 'normal' },
+        },
+        passphraseState: 'HIDDEN_STATE_1',
+        fillingXfpByCallingSdk: true,
+        transportType: EHardwareTransportType.BLE,
+        vendor: EHardwareVendor.onekey,
+      });
+
+      expect(createHwWalletMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          transportType: EHardwareTransportType.BLE,
+          device: expect.objectContaining({
+            connectId: 'OLD_PRIMARY_A',
+            bleConnectId: 'WORKING_BLE_B',
+          }),
+        }),
+      );
+    } finally {
+      (platformEnv as { isNative: boolean | undefined }).isNative =
+        originalIsNative;
+    }
   });
 
   it('derives a OneKey hidden wallet address from its passphrase state', async () => {

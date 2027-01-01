@@ -133,7 +133,9 @@ import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
 import perfUtils, {
   EPerformanceTimerLogNames,
 } from '@onekeyhq/shared/src/utils/debug/perfUtils';
-import deviceUtils from '@onekeyhq/shared/src/utils/deviceUtils';
+import deviceUtils, {
+  resolveSafeDeviceConnectIdBackfill,
+} from '@onekeyhq/shared/src/utils/deviceUtils';
 import type { IAvatarInfo } from '@onekeyhq/shared/src/utils/emojiUtils';
 import { randomAvatar } from '@onekeyhq/shared/src/utils/emojiUtils';
 import {
@@ -629,6 +631,8 @@ export function isStaleDeviceConnectIdAliasRecord({
   );
 }
 
+export { resolveSafeDeviceConnectIdBackfill };
+
 /** Select the BLE endpoint persisted during wallet creation using x-branch semantics. */
 export function resolveBleConnectIdForCreate({
   connectId,
@@ -639,11 +643,11 @@ export function resolveBleConnectIdForCreate({
   explicitBleConnectId?: string | null;
   transportType?: EHardwareTransportType;
 }): string | undefined {
-  if (transportType === EHardwareTransportType.DesktopWebBle) {
+  if (
+    transportType === EHardwareTransportType.DesktopWebBle ||
+    transportType === EHardwareTransportType.BLE
+  ) {
     return explicitBleConnectId || connectId || undefined;
-  }
-  if (transportType === EHardwareTransportType.BLE) {
-    return connectId || undefined;
   }
   return undefined;
 }
@@ -1105,6 +1109,7 @@ type IResolveExistingDeviceParams = {
   rawDeviceId: string;
   uuid: string;
   connectId?: string;
+  passphraseState?: string;
   getFirstEvmAddressFn?: () => Promise<string | null>;
   verifySeedMatchFn?: (
     matchedDevice: IDBDevice,
@@ -7308,6 +7313,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       reason: 'stale',
     };
     let updatedState: IOneKeyDeviceState | undefined;
+    let updatedConnectId: string | undefined;
     await this.withTransaction(EIndexedDBBucketNames.account, async (tx) => {
       await this.txUpdateRecords({
         tx,
@@ -7407,6 +7413,26 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           if (persistedState.identity.deviceType !== EDeviceType.Unknown) {
             item.deviceType = persistedState.identity.deviceType;
           }
+          // Self-heal OneKey records whose connectId was persisted as empty
+          // only when the incoming live event proves strict deviceId equality,
+          // so stale pre-wipe siblings de-aliased by PR #12972 stay untouched.
+          if (
+            !item.connectId?.trim() &&
+            currentDeviceId &&
+            state.identity.deviceId &&
+            currentDeviceId === state.identity.deviceId
+          ) {
+            const recoveredConnectId = resolveSafeDeviceConnectIdBackfill({
+              item,
+              serialNo: persistedState.identity.serialNo,
+              eventConnectId: connectId,
+              isNative: Boolean(platformEnv.isNative),
+            });
+            if (recoveredConnectId) {
+              item.connectId = recoveredConnectId;
+              updatedConnectId = recoveredConnectId;
+            }
+          }
           if (hasSdkEventOrder) {
             this.deviceStateEventOrderByDeviceId.set(item.id, {
               sdkEventSequence,
@@ -7452,6 +7478,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       }
       if (persistedState.identity.deviceType !== EDeviceType.Unknown) {
         device.deviceType = persistedState.identity.deviceType;
+      }
+      if (updatedConnectId) {
+        device.connectId = updatedConnectId;
       }
       this.refillDeviceInfo({ device });
     }
@@ -9525,7 +9554,10 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       rawDeviceId,
       uuid: deviceUUID,
       connectId: device.connectId ?? undefined,
-      getFirstEvmAddressFn: params.getFirstEvmAddressFn,
+      passphraseState,
+      getFirstEvmAddressFn: passphraseState
+        ? undefined
+        : params.getFirstEvmAddressFn,
       verifySeedMatchFn: params.verifySeedMatchFn,
       vendor,
     });
@@ -9756,6 +9788,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     const runtimeDevice = device as typeof device & {
       bleConnectId?: string;
     };
+    const explicitUsbConnectId = (
+      device as typeof device & { usbConnectId?: string }
+    ).usbConnectId;
     const resolvedBleConnectId = resolveBleConnectIdForCreate({
       connectId,
       explicitBleConnectId: runtimeDevice.bleConnectId,
@@ -9801,18 +9836,36 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                 rawDeviceId,
               }) ||
               deviceUtils.getDeviceSerialNoFromFeatures(features) ||
-              getDeviceSerialNo(features);
+              getDeviceSerialNo(features) ||
+              (!usesTransportLocatorConnectId
+                ? deviceUUID || explicitUsbConnectId
+                : undefined);
             // The serial is a USB locator either way; only the legacy
             // connectId column is withheld from transport-locator vendors.
             usbConnectId = fallbackConnectId;
             if (!usesTransportLocatorConnectId) {
               compatibleConnectId = fallbackConnectId;
+              // Never persist a USB serial/connectId alias into bleConnectId on
+              // desktop BLE: getPersistedDesktopBleConnectId treats an aliased
+              // bleConnectId as poisoned.
+              if (
+                bleConnectId &&
+                [fallbackConnectId, explicitUsbConnectId].some(
+                  (candidate) =>
+                    candidate?.trim().toLowerCase() ===
+                    bleConnectId?.trim().toLowerCase(),
+                )
+              ) {
+                bleConnectId = undefined;
+              }
             }
           }
           break;
         default:
           break;
       }
+    } else if (!usesTransportLocatorConnectId && connectId) {
+      compatibleConnectId = connectId;
     }
 
     // Saved third-party records carry their locators independently of the
@@ -9820,9 +9873,6 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     if (usesTransportLocatorConnectId && !bleConnectId) {
       bleConnectId = runtimeDevice.bleConnectId;
     }
-    const explicitUsbConnectId = (
-      device as typeof device & { usbConnectId?: string }
-    ).usbConnectId;
     if (explicitUsbConnectId) {
       usbConnectId = explicitUsbConnectId;
     }
@@ -10005,11 +10055,24 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
               item.deviceId = rawDeviceId;
               item.deviceType = deviceType;
 
-              // Update USB/BLE connectId fields
+              // Update USB/BLE connectId fields. When adding a hidden wallet onto
+              // an existing parent row without an explicit bleConnectId, keep the
+              // existing working BLE binding rather than overwriting it with an
+              // obsolete primary connectId.
               if (!item.usbConnectId && usbConnectId !== undefined) {
                 item.usbConnectId = usbConnectId;
               }
-              if (bleConnectId !== undefined) {
+              const shouldSkipHiddenWalletBleOverwrite = Boolean(
+                passphraseState &&
+                !runtimeDevice.bleConnectId &&
+                item.bleConnectId &&
+                bleConnectId &&
+                item.bleConnectId.toLowerCase() !== bleConnectId.toLowerCase(),
+              );
+              if (
+                bleConnectId !== undefined &&
+                !shouldSkipHiddenWalletBleOverwrite
+              ) {
                 item.bleConnectId = bleConnectId;
               }
 
@@ -15745,6 +15808,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     rawDeviceId,
     uuid,
     connectId,
+    passphraseState,
     getFirstEvmAddressFn,
     verifySeedMatchFn,
     vendor,
@@ -15752,6 +15816,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     rawDeviceId: string;
     uuid: string;
     connectId?: string;
+    passphraseState?: string;
     getFirstEvmAddressFn?: () => Promise<string | null>;
     verifySeedMatchFn?: (
       matchedDevice: IDBDevice,
@@ -15810,7 +15875,10 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     }
 
     // find same uuid device by first evm address
-    if (!getFirstEvmAddressFn || !uuid) {
+    // Hidden wallet creation derives the hidden wallet's EVM address, which
+    // never matches a standard wallet's firstEvmAddress; skip the fallback to
+    // avoid wasted hardware reads or cross-deviceId re-association.
+    if (passphraseState || !getFirstEvmAddressFn || !uuid) {
       return undefined;
     }
 

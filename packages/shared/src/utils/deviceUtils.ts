@@ -14,6 +14,7 @@ import { EHardwareTransportType } from '../../types';
 import {
   EFirmwareUpdateTipMessages,
   EFirmwareVerifyType,
+  EHardwareVendor,
   EOneKeyDeviceMode,
 } from '../../types/device';
 import { EHardwareUiStateAction } from '../../types/hardwareUi';
@@ -846,6 +847,221 @@ function isBluetoothSearchDevice(device: {
  * @param transportType - The transport type (USB, BLE, etc.)
  * @returns The appropriate connectId for the transport type
  */
+function normalizeValidDeviceSerialNo(
+  value?: string | null,
+): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed || /^0+$/.test(trimmed)) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+/**
+ * Resolve a safe OneKey `connectId` backfill for an existing DB device whose
+ * primary `connectId` column was erroneously persisted as empty.
+ *
+ * Callers MUST gate this on strict live-vs-persisted `deviceId` equality so
+ * stale pre-wipe sibling records intentionally de-aliased by
+ * `updateDeviceBleConnectIdAndCleanStaleAliases` (PR #12972) are never
+ * repopulated.
+ *
+ * On desktop/web/extension, never copy `eventConnectId` directly or write a
+ * value that collides with `bleConnectId` — `getPersistedDesktopBleConnectId`
+ * rejects any BLE binding that aliases `connectId`/`usbConnectId`.
+ * On native, never backfill a USB serial into `connectId` when no BLE handle
+ * is known.
+ */
+export function resolveSafeDeviceConnectIdBackfill({
+  item,
+  serialNo,
+  eventConnectId,
+  isNative,
+}: {
+  item: Pick<IDBDevice, 'connectId' | 'usbConnectId' | 'bleConnectId'>;
+  serialNo?: string | null;
+  eventConnectId?: string | null;
+  isNative: boolean;
+}): string | undefined {
+  if (item.connectId?.trim()) {
+    return undefined;
+  }
+  const validSerialNo = normalizeValidDeviceSerialNo(serialNo);
+  if (isNative) {
+    const existingBle = item.bleConnectId?.trim();
+    if (existingBle) {
+      return existingBle;
+    }
+    const normalizedEvent = eventConnectId?.trim();
+    if (
+      normalizedEvent &&
+      (!validSerialNo ||
+        normalizedEvent.toLowerCase() !== validSerialNo.toLowerCase())
+    ) {
+      return normalizedEvent;
+    }
+    return undefined;
+  }
+  const usbCandidate = item.usbConnectId?.trim() || validSerialNo;
+  if (!usbCandidate) {
+    return undefined;
+  }
+  const normalizedBle = item.bleConnectId?.trim().toLowerCase();
+  if (normalizedBle && usbCandidate.toLowerCase() === normalizedBle) {
+    return undefined;
+  }
+  return usbCandidate;
+}
+
+/**
+ * Read-only fallback for resolving a OneKey `IDBDevice`'s `connectId` when
+ * the persisted `connectId` column is empty (e.g. corrupted hidden wallet
+ * records created before transportType/fallback fixes).
+ *
+ * Returns `isSynthesized: true` when the candidate was reconstructed from
+ * `uuid` / `deviceStateInfo.identity.serialNo` / `featuresInfo` rather than a
+ * persisted transport column (`connectId` / `usbConnectId` / `bleConnectId`),
+ * so callers and `getCompatibleConnectId` can reject synthesized serials
+ * already claimed by a different `deviceId` (PR #12972 stale-alias invariant).
+ */
+export function resolveOneKeyDeviceConnectIdWithMeta({
+  device,
+  isNative,
+}: {
+  device: Pick<
+    IDBDevice,
+    | 'connectId'
+    | 'usbConnectId'
+    | 'bleConnectId'
+    | 'uuid'
+    | 'deviceStateInfo'
+    | 'featuresInfo'
+  >;
+  isNative: boolean;
+}): { connectId: string; isSynthesized: boolean } {
+  if (device.connectId?.trim()) {
+    return { connectId: device.connectId, isSynthesized: false };
+  }
+  if (isNative) {
+    return {
+      connectId:
+        device.bleConnectId?.trim() || device.usbConnectId?.trim() || '',
+      isSynthesized: false,
+    };
+  }
+  const persistedUsb = device.usbConnectId?.trim();
+  if (persistedUsb) {
+    return { connectId: persistedUsb, isSynthesized: false };
+  }
+  const synthesizedSerial =
+    normalizeValidDeviceSerialNo(device.deviceStateInfo?.identity.serialNo) ||
+    normalizeValidDeviceSerialNo(
+      getDeviceSerialNoFromFeatures(device.featuresInfo),
+    ) ||
+    normalizeValidDeviceSerialNo(device.uuid);
+  if (synthesizedSerial) {
+    return { connectId: synthesizedSerial, isSynthesized: true };
+  }
+  return {
+    connectId: device.bleConnectId?.trim() || '',
+    isSynthesized: false,
+  };
+}
+
+export function resolveOneKeyDeviceConnectIdFallback({
+  device,
+  isNative,
+}: {
+  device: Pick<
+    IDBDevice,
+    | 'connectId'
+    | 'usbConnectId'
+    | 'bleConnectId'
+    | 'uuid'
+    | 'deviceStateInfo'
+    | 'featuresInfo'
+  >;
+  isNative: boolean;
+}): string {
+  return resolveOneKeyDeviceConnectIdWithMeta({ device, isNative }).connectId;
+}
+
+/**
+ * Check whether any same-vendor DB device owned by a different known
+ * `deviceId` already claims `connectId` on any transport alias column.
+ */
+export function hasConflictingDeviceIdForConnectId({
+  devices,
+  connectId,
+  expectedDeviceId,
+  vendor = EHardwareVendor.onekey,
+}: {
+  devices: Array<
+    Pick<
+      IDBDevice,
+      'deviceId' | 'connectId' | 'usbConnectId' | 'bleConnectId' | 'vendor'
+    >
+  >;
+  connectId: string;
+  expectedDeviceId?: string | null;
+  vendor?: EHardwareVendor;
+}): boolean {
+  const normalizedConnectId = connectId.trim().toLowerCase();
+  if (!normalizedConnectId || !expectedDeviceId) {
+    return false;
+  }
+  return devices.some((item) => {
+    if ((item.vendor ?? EHardwareVendor.onekey) !== vendor) {
+      return false;
+    }
+    if (!item.deviceId || item.deviceId === expectedDeviceId) {
+      return false;
+    }
+    return [item.connectId, item.usbConnectId, item.bleConnectId].some(
+      (alias) => alias?.trim().toLowerCase() === normalizedConnectId,
+    );
+  });
+}
+
+/**
+ * Reject a synthesized serial connectId when another persisted device of the
+ * same vendor with a different `deviceId` already owns that transport alias.
+ */
+export async function isSynthesizedOneKeyConnectIdConflicting({
+  connectId,
+  expectedDeviceId,
+  vendor = EHardwareVendor.onekey,
+  getAllDevices,
+  getDeviceByQuery,
+}: {
+  connectId: string;
+  expectedDeviceId?: string | null;
+  vendor?: EHardwareVendor;
+  getAllDevices?: () => Promise<{ devices: IDBDevice[] }>;
+  getDeviceByQuery?: (query: {
+    connectId?: string;
+    vendor?: EHardwareVendor;
+  }) => Promise<IDBDevice | undefined>;
+}): Promise<boolean> {
+  if (!connectId.trim() || !expectedDeviceId) {
+    return false;
+  }
+  if (typeof getAllDevices === 'function') {
+    const { devices } = await getAllDevices();
+    return hasConflictingDeviceIdForConnectId({
+      devices,
+      connectId,
+      expectedDeviceId,
+      vendor,
+    });
+  }
+  if (typeof getDeviceByQuery === 'function') {
+    const matched = await getDeviceByQuery({ connectId, vendor });
+    return Boolean(matched?.deviceId && matched.deviceId !== expectedDeviceId);
+  }
+  return false;
+}
+
 function getDeviceConnectId(
   device: IDBDevice,
   transportType: EHardwareTransportType,
@@ -1178,6 +1394,11 @@ export default {
   getRawDeviceId,
   isBluetoothSearchDevice,
   getDeviceConnectId,
+  resolveSafeDeviceConnectIdBackfill,
+  resolveOneKeyDeviceConnectIdWithMeta,
+  resolveOneKeyDeviceConnectIdFallback,
+  hasConflictingDeviceIdForConnectId,
+  isSynthesizedOneKeyConnectIdConflicting,
   getDesktopUsbTransportType,
   normalizeHardwareTransportTypeForPlatform,
   getDefaultHardwareTransportType,

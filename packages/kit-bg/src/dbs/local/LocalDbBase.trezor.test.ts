@@ -278,4 +278,14 @@ describe('resolveBleConnectIdForCreate', () => {
       }),
     ).toBe('NATIVE_BLE_ID');
   });
+
+  it('prefers an existing explicit native BLE endpoint over an older primary connectId', () => {
+    expect(
+      resolveBleConnectIdForCreate({
+        connectId: 'OLD_PRIMARY_CONNECT_ID_A',
+        explicitBleConnectId: 'VERIFIED_NATIVE_BLE_B',
+        transportType: EHardwareTransportType.BLE,
+      }),
+    ).toBe('VERIFIED_NATIVE_BLE_B');
+  });
 });

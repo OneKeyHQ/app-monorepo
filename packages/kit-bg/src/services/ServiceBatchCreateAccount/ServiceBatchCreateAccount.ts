@@ -36,6 +36,10 @@ import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import {
+  isSynthesizedOneKeyConnectIdConflicting,
+  resolveOneKeyDeviceConnectIdWithMeta,
+} from '@onekeyhq/shared/src/utils/deviceUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -1350,17 +1354,44 @@ class ServiceBatchCreateAccount extends ServiceBase {
                 usingSdkLoopMode = Boolean(
                   params.loopMode && !platformEnv.isExtension,
                 );
+                const { connectId: resolvedConnectId, isSynthesized } =
+                  resolveOneKeyDeviceConnectIdWithMeta({
+                    device: deviceParams.dbDevice,
+                    isNative: Boolean(platformEnv.isNative),
+                  });
+                const hasSynthesizedConflict =
+                  isSynthesized &&
+                  Boolean(resolvedConnectId) &&
+                  (await isSynthesizedOneKeyConnectIdConflicting({
+                    connectId: resolvedConnectId,
+                    expectedDeviceId: deviceParams.dbDevice?.deviceId,
+                    vendor: deviceParams.dbDevice?.vendor,
+                    getAllDevices:
+                      typeof localDb.getAllDevices === 'function'
+                        ? () => localDb.getAllDevices()
+                        : undefined,
+                    getDeviceByQuery:
+                      typeof localDb.getDeviceByQuery === 'function'
+                        ? (query) => localDb.getDeviceByQuery(query)
+                        : undefined,
+                  }));
+                const connectId = hasSynthesizedConflict
+                  ? ''
+                  : resolvedConnectId;
                 const sdk =
                   await this.backgroundApi.serviceHardware.getSDKInstance({
-                    connectId: deviceParams.dbDevice?.connectId,
+                    connectId,
                   });
                 const compatibleConnectId =
                   await this.backgroundApi.serviceHardware.getCompatibleConnectId(
                     {
-                      connectId: deviceParams.dbDevice?.connectId || '',
+                      connectId,
                       featuresDeviceId: deviceParams.dbDevice?.deviceId || '',
                       hardwareCallContext:
                         EHardwareCallContext.USER_INTERACTION,
+                      ...(isSynthesized && !hasSynthesizedConflict
+                        ? { isSynthesizedConnectId: true }
+                        : {}),
                     },
                   );
 
