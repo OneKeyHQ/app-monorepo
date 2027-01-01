@@ -437,12 +437,18 @@ class ServiceSetting extends ServiceBase {
       await this.backgroundApi.serviceDiscovery.clearCache();
     }
     let appUpdateCacheSkipped = false;
+    let appUpdateCacheFailed = false;
     if (values.appUpdateCache) {
-      const updateResult =
-        await this.backgroundApi.serviceAppUpdate.clearCache();
-      appUpdateCacheSkipped = updateResult?.cleared === false;
-      if (!appUpdateCacheSkipped) {
-        await this.backgroundApi.simpleDb.ipTable.clearRawData();
+      try {
+        const updateResult =
+          await this.backgroundApi.serviceAppUpdate.clearCache();
+        appUpdateCacheSkipped = updateResult?.cleared === false;
+        if (!appUpdateCacheSkipped) {
+          await this.backgroundApi.simpleDb.ipTable.clearRawData();
+        }
+      } catch {
+        // Keep independent cleanup actions running in both background and UI.
+        appUpdateCacheFailed = true;
       }
     }
     if (values.browserHistory) {
@@ -494,7 +500,7 @@ class ServiceSetting extends ServiceBase {
       await this.backgroundApi.servicePrime.clearOneKeyIdLocalAuthCache();
     }
     defaultLogger.setting.page.clearData({ action: 'Cache' });
-    return { appUpdateCacheSkipped };
+    return { appUpdateCacheSkipped, appUpdateCacheFailed };
   }
 
   @backgroundMethod()

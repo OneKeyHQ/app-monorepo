@@ -197,6 +197,87 @@ describe('ServiceSetting.clearCacheOnApp', () => {
     expect(clearOneKeyIdLocalAuthCache).toHaveBeenCalledTimes(1);
   });
 
+  it('continues after an IP table failure and reports success on retry', async () => {
+    const clearIpTable = jest
+      .fn()
+      .mockRejectedValueOnce(new OneKeyLocalError('storage failed'));
+    const clearCache = jest.fn().mockResolvedValue({ cleared: true });
+    const disconnectAllWebsites = jest.fn();
+    const service = new ServiceSetting({
+      backgroundApi: {
+        simpleDb: {
+          appStatus: {},
+          ipTable: { clearRawData: clearIpTable },
+        },
+        serviceAppUpdate: { clearCache },
+        serviceDApp: { disconnectAllWebsites },
+      },
+    });
+    const values = {
+      ...oneKeyIdOnlyValues,
+      oneKeyId: false,
+      appUpdateCache: true,
+      connectSites: true,
+    };
+    await expect(service.clearCacheOnApp(values)).resolves.toEqual({
+      appUpdateCacheSkipped: false,
+      appUpdateCacheFailed: true,
+    });
+    expect(disconnectAllWebsites).toHaveBeenCalledTimes(1);
+    await expect(service.clearCacheOnApp(values)).resolves.toEqual({
+      appUpdateCacheSkipped: false,
+      appUpdateCacheFailed: false,
+    });
+    expect(clearIpTable).toHaveBeenCalledTimes(2);
+    expect(disconnectAllWebsites).toHaveBeenCalledTimes(2);
+  });
+
+  it('continues history, site and logout cleanup when update files cannot be deleted', async () => {
+    const clearIpTable = jest.fn();
+    const clearHistory = jest.fn();
+    const disconnectAllWebsites = jest.fn();
+    const clearOneKeyIdLocalAuthCache = jest.fn();
+    const service = new ServiceSetting({
+      backgroundApi: {
+        simpleDb: {
+          appStatus: {},
+          ipTable: { clearRawData: clearIpTable },
+          browserTabs: { clearRawData: jest.fn() },
+          browserHistory: { clearRawData: clearHistory },
+          browserBookmarks: { clearRawData: jest.fn() },
+          browserRiskWhiteList: { clearRawData: jest.fn() },
+        },
+        serviceAppUpdate: {
+          clearCache: jest
+            .fn()
+            .mockRejectedValue(new OneKeyLocalError('cleanup failed')),
+        },
+        serviceDiscovery: {
+          _isUrlExistInRiskWhiteList: { clear: jest.fn() },
+          _clearDiscoveryHomeBookmarksSwr: jest.fn(),
+        },
+        serviceDApp: { disconnectAllWebsites },
+        servicePrime: { clearOneKeyIdLocalAuthCache },
+      },
+    });
+
+    await expect(
+      service.clearCacheOnApp({
+        ...oneKeyIdOnlyValues,
+        appUpdateCache: true,
+        browserHistory: true,
+        connectSites: true,
+      }),
+    ).resolves.toEqual({
+      appUpdateCacheSkipped: false,
+      appUpdateCacheFailed: true,
+    });
+    expect(clearIpTable).not.toHaveBeenCalled();
+    expect(clearHistory).toHaveBeenCalledTimes(1);
+    expect(disconnectAllWebsites).toHaveBeenCalledTimes(1);
+    expect(clearOneKeyIdLocalAuthCache).toHaveBeenCalledTimes(1);
+  });
+
   it('propagates appUpdateCacheSkipped when ServiceAppUpdate.clearCache skips due to active or staged install', async () => {
     const clearCache = jest
       .fn()
@@ -219,7 +300,10 @@ describe('ServiceSetting.clearCacheOnApp', () => {
         oneKeyId: false,
         appUpdateCache: true,
       }),
-    ).resolves.toEqual({ appUpdateCacheSkipped: true });
+    ).resolves.toEqual({
+      appUpdateCacheSkipped: true,
+      appUpdateCacheFailed: false,
+    });
     expect(clearIpTable).not.toHaveBeenCalled();
 
     await expect(
@@ -228,7 +312,10 @@ describe('ServiceSetting.clearCacheOnApp', () => {
         oneKeyId: false,
         appUpdateCache: true,
       }),
-    ).resolves.toEqual({ appUpdateCacheSkipped: false });
+    ).resolves.toEqual({
+      appUpdateCacheSkipped: false,
+      appUpdateCacheFailed: false,
+    });
     expect(clearIpTable).toHaveBeenCalledTimes(1);
   });
 });

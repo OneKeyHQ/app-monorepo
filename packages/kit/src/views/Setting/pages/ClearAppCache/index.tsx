@@ -221,7 +221,16 @@ export default function ClearAppCache() {
                 invalidateBorrowImagePrewarmCache();
               }
             }
-            if (clearResult?.appUpdateCacheSkipped) {
+            if (clearResult?.appUpdateCacheFailed) {
+              Toast.error({
+                title: intl.formatMessage({
+                  id: ETranslations.settings_app_update_cache,
+                }),
+                message: intl.formatMessage({
+                  id: ETranslations.global_failed,
+                }),
+              });
+            } else if (clearResult?.appUpdateCacheSkipped) {
               Toast.message({
                 title: intl.formatMessage({
                   id: ETranslations.app_update_finish_first__msg,
