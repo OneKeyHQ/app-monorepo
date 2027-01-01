@@ -40,6 +40,7 @@ const MAX_WORDS_TEXT = 300;
 // Beside a part that is left out, this many list words in a row are left out
 // too. They can be the other half of a phrase.
 const MIN_HALF_PHRASE = 3;
+const MAX_FIELD_NAME = 100;
 
 export type ILogPrivacyFinding = {
   // The path of the field: `order.error.message`.
@@ -155,9 +156,10 @@ function omit(state: IState): string {
 
 function addWords(text: string, field: string | undefined, state: IState) {
   if (text.length <= MAX_WORDS_TEXT && WORDS_ONLY.test(text)) {
+    // `word1`, `word2` and so on are one name.
+    const name =
+      field && field.length <= MAX_FIELD_NAME ? field.replace(/\d+$/, '') : '';
     for (const word of text.match(/[A-Za-z]+/g) ?? []) {
-      // `word1`, `word2` and so on are one name.
-      const name = field?.replace(/\d+$/, '') ?? '';
       state.words.push({ word, text: state.textCount, name });
     }
   } else if (!/^[\d\s]*$/.test(text)) {
@@ -252,10 +254,14 @@ function sanitizeError(
   path: string,
   state: IState,
 ): unknown {
-  const { stack, name, ...printed } = toPlainErrorObject(error) as Record<
+  const { stack, name, ...others } = toPlainErrorObject(error) as Record<
     string,
     unknown
   >;
+  // The name of a class is no part of a phrase, though `error` is a list word,
+  // and does not stand between two parts of one. Any other name is read as text.
+  const isClassName = typeof name === 'string' && /^[\w$]{1,100}$/.test(name);
+  const printed = isClassName ? others : { name, ...others };
   const { splitCount } = state;
   const { cause, errors, toJSON } = error as {
     cause?: unknown;
@@ -268,12 +274,9 @@ function sanitizeError(
     path,
     state,
   );
-  // The name is that of a class. It is no part of a phrase, though `error` is a
-  // list word, and does not stand between two parts of one.
-  fields.name =
-    typeof name === 'string'
-      ? sanitizeText(name, 'name', `${path}.name`, state)
-      : undefined;
+  if (isClassName) {
+    fields.name = sanitizeText(name, 'name', `${path}.name`, state);
+  }
   // Its first line repeats the message.
   fields.stack =
     typeof stack === 'string'
@@ -442,14 +445,16 @@ function sanitizeValue(
 // [{ index, word }, …], and those that can hold half of one.
 function findSplitTexts({ words }: IState): Map<number, string> {
   const found = new Map<number, string>();
+  // What is left out between two parts does not separate them.
+  const kept = words.filter(({ word }) => word !== OMITTED);
   const phraseWords = findPhraseWords(
-    words.map(({ word }) => word),
+    kept.map(({ word }) => word),
     (index, neighbor) =>
-      words[index].text === words[neighbor].text ||
-      (words[index].name !== '' && words[index].name === words[neighbor].name),
+      kept[index].text === kept[neighbor].text ||
+      (kept[index].name !== '' && kept[index].name === kept[neighbor].name),
   );
   for (const index of phraseWords) {
-    found.set(words[index].text, mask(ELogPrivacyKind.recoveryPhrase));
+    found.set(kept[index].text, mask(ELogPrivacyKind.recoveryPhrase));
   }
   words.forEach(({ word }, omitted) => {
     if (word !== OMITTED) {
@@ -472,6 +477,15 @@ function findSplitTexts({ words }: IState): Map<number, string> {
   // Not a text, but what stands between two.
   found.delete(-1);
   return found;
+}
+
+/** Never throws, also for an object that cannot be read at all. */
+export function isReadableArray(value: unknown): boolean {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -513,7 +527,7 @@ export function sanitizeLogPayload<T extends unknown[] | object>(
   }
   if (typeof safe !== 'object' || safe === null) {
     // The payload as a whole was masked. Its type stays the same.
-    safe = Array.isArray(payload) ? [safe] : { redacted: safe };
+    safe = isReadableArray(payload) ? [safe] : { redacted: safe };
   }
   return { payload: safe as T, findings: state.findings };
 }

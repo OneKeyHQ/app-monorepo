@@ -1,6 +1,6 @@
 import { OneKeyLocalError } from '../../errors';
 
-import { sanitizeLogPayload } from './sanitize';
+import { isReadableArray, sanitizeLogPayload } from './sanitize';
 import { ELogPrivacyKind } from './types';
 
 import type { ILogPrivacyFinding } from './sanitize';
@@ -79,7 +79,7 @@ export function guardLogPayload<T extends unknown[] | object>(
   } catch {
     // Logging must never break the app, and nothing unchecked may leave.
     return (
-      Array.isArray(payload) ? ['[log check failed]'] : { redacted: 'failed' }
+      isReadableArray(payload) ? ['[log check failed]'] : { redacted: 'failed' }
     ) as T;
   }
   if (

@@ -341,6 +341,29 @@ describe('recovery phrases', () => {
     );
   });
 
+  it('masks a phrase in rows with other data past the depth limit', () => {
+    const list = WORDS_12.map((word) => ({ word, metadata: {} }));
+    for (let depth = 0; depth < 10; depth += 1) {
+      let payload: object = { list };
+      for (let level = 0; level < depth; level += 1) {
+        payload = { payload };
+      }
+      const text = maskedText(payload, 'server');
+      expect(WORDS_12.filter((word) => text.includes(word))).toEqual([]);
+    }
+  });
+
+  it('masks a phrase split over the name and message of an error', () => {
+    const [name, message] = splitWords(WORDS_12, [6, 6]).map((half) =>
+      half.join(' '),
+    );
+    const error = Object.defineProperty(new Error(message), 'name', {
+      value: name,
+    });
+    const text = maskedText([error]);
+    expect(WORDS_12.filter((word) => text.includes(word))).toEqual([]);
+  });
+
   it('leaves no half of a phrase beside text that is left out', () => {
     const halves = splitWords(WORDS_12, [6, 6]).map((half) => half.join(' '));
     const filler = Array.from({ length: 12 }, () => '- '.repeat(4000));
@@ -1019,7 +1042,11 @@ describe('guardLogPayload', () => {
         },
       },
     );
+    const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+    revoke();
     for (const payload of [
+      revoked,
+      { revoked },
       { circular },
       { unreadable },
       { deep },
@@ -1072,6 +1099,16 @@ describe('guardLogPayload', () => {
       '[redacted wallet address] [redacted extended public key]',
     );
     expect(guardLogText(text, 'server')).toBe(text);
+  });
+
+  it('reads a long field name once, not for each word', () => {
+    const key = `${'9'.repeat(1000)}a`;
+    const start = performance.now();
+    guardLogPayload(
+      { [key]: Array.from({ length: 1000 }, () => 'aa bb cc') },
+      { destination: 'server', event: 'e' },
+    );
+    expect(performance.now() - start).toBeLessThan(500);
   });
 
   it('reads long hostile text in linear time', () => {
