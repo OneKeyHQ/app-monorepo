@@ -18,6 +18,8 @@ let mockHomeEarnings24h: string | undefined;
 let mockLendingError = false;
 let mockMarketListError = false;
 let mockMarketGeneration = 1;
+let mockLendingSettled = true;
+let mockLendingRefreshPending = false;
 let mockHasPosition = false;
 let mockRewardsError = false;
 let mockRewardsLoaded = false;
@@ -29,6 +31,7 @@ const mockBatchRewards = jest.fn(async () => ({ items: [], errors: [] }));
 const mockRefreshLending = jest.fn(async () => {});
 const mockRetryMarketList = jest.fn(async () => {});
 const mockAccountMarketsArgs = jest.fn();
+const mockLendingPositionsArgs = jest.fn();
 const mockIsMarketGenerationCurrent = jest.fn(() => true);
 const mockRefreshRewards = jest.fn(async () => {});
 const mockEmpty = { positions: {}, protocolSummaries: [], errors: [] };
@@ -266,7 +269,8 @@ jest.mock('../../../components/desktopHome/useEarnDesktopHomeData', () => ({
       entries: mockEntries,
       accountScope: 'scope',
       isLoaded: !mockLendingError,
-      hasSettled: true,
+      hasSettled: mockLendingSettled,
+      isRefreshPending: mockLendingRefreshPending,
       hasError: mockLendingError,
       refresh: mockRefreshLending,
     };
@@ -379,7 +383,10 @@ jest.mock('./earnLendingPositions', () => ({
   ...jest.requireActual<typeof import('./earnLendingPositions')>(
     './earnLendingPositions',
   ),
-  withLendingMarketPositions: ({ response }: { response: unknown }) => response,
+  withLendingMarketPositions: (args: { response: unknown }) => {
+    mockLendingPositionsArgs(args);
+    return args.response;
+  },
   lendingPendingAccountTargets: () => [],
   isLendingPendingHistoryAvailable: () => true,
 }));
@@ -413,9 +420,11 @@ jest.mock('./earnPositionModel', () => ({
   buildEarnClaimableRewardGroups: () => [],
   buildEarnPendingRewardGroups: () => [],
   sumEarnClaimableRewards: () => mockProtocolRewards,
-  sumEarnPendingRewards: () => 0,
 }));
 jest.mock('./myPortfolio.utils', () => ({
+  prioritizeAtRiskPositions: jest.requireActual<
+    typeof import('./myPortfolio.utils')
+  >('./myPortfolio.utils').prioritizeAtRiskPositions,
   failedLendingMarketKeys: () => new Set(),
   isFailedLendingMarketPosition: () => false,
   markFailedLendingCards: (protocols: unknown) => protocols,
@@ -493,13 +502,17 @@ jest.mock('./useRewardsPortfolio', () => ({
       ? {
           stage,
           asOf: 1,
-          totals: { claimable: '0', pending: '0', rewards: mockLedgerValue },
+          totals: {
+            claimable: mockLedgerValue,
+            pending: '0',
+            rewards: mockLedgerValue,
+          },
           groups: [],
         }
       : undefined,
     // The wallet's totals: the page reads them here, whatever the stage
     totals: mockRewardsLoaded
-      ? { claimable: '0', pending: '0', rewards: mockLedgerValue }
+      ? { claimable: mockLedgerValue, pending: '0', rewards: mockLedgerValue }
       : undefined,
     isLoading: false,
     isWaitingForFirstRead: false,
@@ -548,11 +561,14 @@ beforeEach(() => {
   mockHomeNetWorth = undefined;
   mockPortfolioPhaseOn = false;
   platformEnv.isNative = false;
+  platformEnv.isDesktop = false;
   mockPositionsError = true;
   mockPositionsLoading = false;
   mockLendingError = false;
   mockMarketListError = false;
   mockMarketGeneration = 1;
+  mockLendingSettled = true;
+  mockLendingRefreshPending = false;
   mockHasPosition = false;
   mockRewardsError = false;
   mockRewardsLoaded = false;
@@ -564,6 +580,7 @@ beforeEach(() => {
   mockRefreshLending.mockClear();
   mockRetryMarketList.mockClear();
   mockAccountMarketsArgs.mockClear();
+  mockLendingPositionsArgs.mockClear();
   mockRefreshRewards.mockClear();
   mockEarningsArgs.mockClear();
   mockRefreshTotalEarned.mockClear();
@@ -787,6 +804,36 @@ it('passes the current market generation and guard to the account reader', () =>
       isListGenerationCurrent: mockIsMarketGenerationCurrent,
     }),
   );
+});
+
+// OK-69316
+it("offers Supply on the lending rows in the desktop app alone, once the page's own read is in", () => {
+  mockPositionsError = false;
+  const page = render(<MyPortfolioPage tableLayout />);
+  const lastSupply = () =>
+    (
+      mockLendingPositionsArgs.mock.lastCall?.[0] as {
+        supply?: { isCurrent: boolean };
+      }
+    ).supply;
+  expect(lastSupply()).toBeUndefined();
+  page.unmount();
+
+  platformEnv.isDesktop = true;
+  mockLendingSettled = false;
+  const desktop = render(<MyPortfolioPage tableLayout />);
+  expect(lastSupply()).toEqual({ isCurrent: false });
+  mockLendingSettled = true;
+  desktop.rerender(<MyPortfolioPage tableLayout />);
+  expect(lastSupply()).toEqual({ isCurrent: true });
+
+  // Closing a lending window refreshes the same account and markets.
+  mockLendingRefreshPending = true;
+  desktop.rerender(<MyPortfolioPage tableLayout />);
+  expect(lastSupply()).toEqual({ isCurrent: false });
+  mockLendingRefreshPending = false;
+  desktop.rerender(<MyPortfolioPage tableLayout />);
+  expect(lastSupply()).toEqual({ isCurrent: true });
 });
 
 it('keeps successful cards and shares a pending retry of both failed sources', async () => {

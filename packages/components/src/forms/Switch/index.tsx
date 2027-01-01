@@ -50,8 +50,6 @@ export type ISwitchProps = IFormFieldProps<
   isUncontrolled?: boolean;
 };
 
-const DESKTOP_THUMB_ANIMATION: ('left' | 'transform')[] = ['left', 'transform'];
-
 function DesktopSwitchThumb({
   thumbSize,
   thumbProps,
@@ -61,8 +59,9 @@ function DesktopSwitchThumb({
 }) {
   const { active } = SwitchStyledContext.useStyledContext();
 
-  // Percentages use the track and thumb widths directly, so hiding a retained
-  // desktop tab cannot reset the measured position and replay the animation.
+  // Move by the track's inner width minus the thumb width in one transform.
+  // Animating left separately can drift under load. CSS sizing also avoids
+  // replaying the transition when a hidden desktop tab becomes visible.
   return (
     <TMSwitch.Thumb
       unstyled
@@ -71,12 +70,12 @@ function DesktopSwitchThumb({
       borderRadius="$full"
       bg="$bg"
       position="absolute"
-      left={active ? '100%' : 0}
+      left={0}
       top="50%"
-      x={active ? '-100%' : 0}
+      x={active ? 'calc(100cqw - 100%)' : 0}
       y="-50%"
       transition="switch"
-      animateOnly={DESKTOP_THUMB_ANIMATION}
+      animateOnly={ANIMATE_ONLY_TRANSFORM}
       {...thumbProps}
     />
   );
@@ -164,6 +163,7 @@ export function Switch({
       defaultChecked={defaultChecked}
       onCheckedChange={handleCheckedChange}
       native
+      containerType={platformEnv.isDesktop ? 'inline-size' : undefined}
       w={sizeConfig.trackWidth}
       h={sizeConfig.trackHeight}
       minHeight={sizeConfig.trackHeight}

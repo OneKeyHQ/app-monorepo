@@ -41,8 +41,11 @@ export function createTradingKeypad(
   scroll:
     | RefObject<ScrollViewInstance | null>
     | { scrollBy: (dy: number) => void },
+  { holdOnBlur = false } = {},
 ) {
-  let active: IField | undefined;
+  let panel: { field: IField; holding: boolean; session: number } | undefined;
+  const getField = () => (panel?.holding ? undefined : panel?.field);
+  const getActiveId = () => getField()?.id;
   let session = 0;
   let input: HostInstance | undefined;
   let scrollY = 0;
@@ -52,20 +55,24 @@ export function createTradingKeypad(
     outsideTap = undefined;
   };
   const listeners = new Set<() => void>();
-  const publish = (field?: IField) => {
-    if (field?.id !== active?.id) {
+  const publish = (field?: IField, holding = false) => {
+    if ((holding ? undefined : field?.id) !== getActiveId()) {
       session += 1;
-      cancelTap();
+      // An outside tap can end after native blur, and must still dismiss.
+      if (!holding) cancelTap();
     }
-    active = field;
+    // Keep the same keys through blur, but never forward queued gestures to
+    // the next editing session, even when the same input regains focus.
+    const panelSession = holding ? (panel?.session ?? session) : session;
+    panel = field ? { field, holding, session: panelSession } : undefined;
     listeners.forEach((notify) => notify());
   };
   const dismiss = () => {
-    if (!active) return;
-    const { blurInput } = active;
+    if (!panel) return;
+    const active = getField();
     input = undefined;
     publish();
-    blurInput();
+    active?.blurInput();
   };
   return {
     subscribe: (listener: () => void) => {
@@ -74,9 +81,12 @@ export function createTradingKeypad(
         listeners.delete(listener);
       };
     },
-    getField: () => active,
-    getActiveId: () => active?.id,
-    getFieldSession: (id: string) => (active?.id === id ? session : undefined),
+    holdOnBlur,
+    getPanel: () => panel,
+    getField,
+    getActiveId,
+    getFieldSession: (id: string) =>
+      getActiveId() === id ? session : undefined,
     // Measure within the scroll content. A fitted sheet changes its window
     // position when the keys appear, but its content coordinates stay valid.
     revealInDialog(id: string, viewportHeight: number) {
@@ -85,7 +95,7 @@ export function createTradingKeypad(
       const content = view?.getInnerViewRef();
       if (!view || !content || !input) return;
       input.measureLayout(content, (_x, y, _width, height) => {
-        if (active?.id !== id) return;
+        if (getActiveId() !== id) return;
         const top = Math.max(0, y - 12);
         const bottom = y + height + 12;
         if (top < view.scrollTop) {
@@ -100,12 +110,14 @@ export function createTradingKeypad(
       publish(field);
     },
     update(field: IField) {
-      if (active?.id === field.id) publish(field);
+      if (getActiveId() === field.id) publish(field);
     },
     blur(id: string) {
-      if (active?.id !== id) return;
+      if (getActiveId() !== id) return;
       input = undefined;
-      publish();
+      // Revoke the editing session immediately, even if the keys stay visible.
+      if (holdOnBlur) publish(getField(), true);
+      else publish();
     },
     dismiss,
     keepTouch: (event: GestureResponderEvent) => {
@@ -118,7 +130,7 @@ export function createTradingKeypad(
       onTouchStart: (event: GestureResponderEvent) => {
         const { timestamp, touches, pageX, pageY } = event.nativeEvent;
         outsideTap =
-          active && timestamp !== fieldTouch && touches.length === 1
+          panel && timestamp !== fieldTouch && touches.length === 1
             ? { x: pageX, y: pageY }
             : undefined;
         fieldTouch = undefined;
@@ -138,7 +150,7 @@ export function createTradingKeypad(
     },
     reveal(id: string, keypadTop: number) {
       input?.measureInWindow((_x, y, _width, height) => {
-        if (active?.id !== id) return;
+        if (getActiveId() !== id) return;
         const overlap = y + height + 16 - keypadTop;
         if (overlap <= 0) return;
         if ('scrollBy' in scroll) {

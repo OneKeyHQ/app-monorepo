@@ -32,6 +32,7 @@ import {
   getAppDecimalSeparator,
   keyStartsNewAmount,
 } from './amountKeypadRules';
+import { useKeypadFitOnceUp } from './useKeypadFitOnceUp';
 
 import type {
   IAmountKeypadActivation,
@@ -43,22 +44,37 @@ import type {
 } from './amountKeypadRules';
 import type { LayoutChangeEvent } from 'react-native';
 
+// A page opening: its slide in, with the footer and the amount card laid out
+const PAGE_SETTLE_MS = 500;
+
 // Fits the keypad to the page's room: full 64pt rows while the amount area
 // (measured through onAmountAreaLayout) keeps minAmountRoom, shorter rows
 // down to 48pt as the page runs out of room, so the amount is never pushed
 // out. The room is the area's own height, not what's in it, so the keys
-// don't move while the amount is typed.
+// don't move while the amount is typed. Once the page has settled the rows
+// stay as they are: a notice that shows up later takes the amount's room, and
+// the page scrolls if it has to.
 export function useAmountKeypadFit({
   minAmountRoom,
+  isKeypadShown = true,
 }: {
+  // Buy's review step has no keypad and isn't measured: the rows are settled
+  // again as the keypad comes back
+  isKeypadShown?: boolean;
   minAmountRoom: number;
 }) {
   const [rowHeight, setRowHeight] = useState<number>(
     AMOUNT_KEYPAD_KEY_HEIGHT.default,
   );
+  const [isMeasured, setIsMeasured] = useState(false);
+  const keptRowHeight = useKeypadFitOnceUp({
+    fit: rowHeight,
+    isUp: isMeasured && isKeypadShown,
+    settleMs: PAGE_SETTLE_MS,
+  });
   // The rows the measured layout was drawn with
-  const drawnRowHeight = useRef(rowHeight);
-  drawnRowHeight.current = rowHeight;
+  const drawnRowHeight = useRef(keptRowHeight);
+  drawnRowHeight.current = keptRowHeight;
   const roomAtFullHeight = useRef<number | undefined>(undefined);
   const refit = useCallback(() => {
     if (roomAtFullHeight.current === undefined) return;
@@ -75,12 +91,16 @@ export function useAmountKeypadFit({
         event.nativeEvent.layout.height -
         AMOUNT_KEYPAD_ROWS.length *
           (AMOUNT_KEYPAD_KEY_HEIGHT.default - drawnRowHeight.current);
+      setIsMeasured(true);
       refit();
     },
     [refit],
   );
   useEffect(refit, [refit]);
-  return { keypadSize: rowHeight as IAmountKeypadSize, onAmountAreaLayout };
+  return {
+    keypadSize: keptRowHeight as IAmountKeypadSize,
+    onAmountAreaLayout,
+  };
 }
 
 // Room the keys keep under their last row, on top of the window's inset
@@ -150,6 +170,8 @@ function BasicAmountKeypadKeys({
   return (
     <YStack
       testID={testID}
+      // RN 0.88.0, 2026-12-30. Restoring opacity on exit moved the native keys.
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
       opacity={disabled ? 0.4 : 1}
       pb={AMOUNT_KEYPAD_BOTTOM_ROOM}
     >

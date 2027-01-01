@@ -231,6 +231,10 @@ const calculateAmount = (
   delta: IUserNonFundingLedgerUpdate['delta'],
   displayType: string,
 ): string => {
+  if (delta.type === 'send' && delta.token !== 'USDC') {
+    return delta.usdcValue;
+  }
+
   let rawAmount = '0';
 
   if (delta.type === 'spotTransfer' && 'usdcValue' in delta) {

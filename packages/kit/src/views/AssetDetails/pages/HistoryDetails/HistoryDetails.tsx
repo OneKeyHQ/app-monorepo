@@ -86,6 +86,7 @@ import {
   IMPL_STELLAR,
   IMPL_TON,
   IMPL_TRON,
+  IMPL_XMR,
   IMPL_XRP,
 } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
@@ -149,7 +150,12 @@ import {
 } from './components/HistoryDetailsLayout';
 import { useStarknetPrivateHistoryTx } from './components/StarknetTxMeta';
 import { getTronResourceUsage } from './components/TronTxMeta';
-import { InfoItem, InfoItemGroup } from './components/TxDetailsInfoItem';
+import {
+  InfoItem,
+  InfoItemGroup,
+  XmrTxKeyInfoItem,
+  useXmrSentTxKeys,
+} from './components/TxDetailsInfoItem';
 import { TxKYTRiskCheck } from './components/TxKYTRiskCheck';
 import { getTxConfirmSubtitle } from './txConfirmSubtitle';
 
@@ -157,6 +163,7 @@ import type {
   IHistoryDetailsEndpoint,
   IHistoryDetailsHero,
   IHistoryDetailsHeroRow,
+  IHistoryDetailsTxKey,
 } from './components/HistoryDetailsLayout';
 import type { RouteProp } from '@react-navigation/core';
 import type { ColorValue } from 'react-native';
@@ -445,9 +452,7 @@ function NotificationAccountInfo({
       <Divider mx="$5" />
       <InfoItemGroup>
         <InfoItem
-          label={intl.formatMessage({
-            id: ETranslations.history_notification_receiver_label,
-          })}
+          label={intl.formatMessage({ id: ETranslations.global_account })}
           renderContent={notificationAccountAddress}
           compact
           description={
@@ -534,6 +539,29 @@ function HistoryDetails() {
   }, [isLocalWalletHistory, networkId]);
   const accountAddress = route.params?.accountAddress || account?.address;
   const txid = transactionHash || historyTxParam?.decodedTx.txid || '';
+  const xmrTxKeys = useXmrSentTxKeys({
+    enabled:
+      network?.impl === IMPL_XMR ||
+      networkUtils.getNetworkImpl({ networkId }) === IMPL_XMR,
+    networkId,
+    accountId,
+    txid,
+  });
+  const newLayoutXmrTxKey = useMemo<IHistoryDetailsTxKey | undefined>(() => {
+    if (xmrTxKeys.status === 'available' && xmrTxKeys.txKey) {
+      return { status: 'available', value: xmrTxKeys.txKey };
+    }
+    if (xmrTxKeys.status === 'requiresDevice') {
+      return {
+        status: 'requiresDevice',
+        isRevealing: xmrTxKeys.isRevealing,
+        onReveal: () => {
+          void xmrTxKeys.reveal();
+        },
+      };
+    }
+    return undefined;
+  }, [xmrTxKeys]);
   const isInitialPrivateSendHistory = historyTxParam
     ? isPrivateSendHistoryTx(historyTxParam)
     : false;
@@ -1227,8 +1255,12 @@ function HistoryDetails() {
   // The tx's status as both layouts show it; read at render time, so the confirming subtitle follows the clock.
   const resolveTxStatus = useCallback(() => {
     let status = txDetails?.status ?? historyTx?.decodedTx.status;
+    // The detail API answers Pending for a hash it does not know. A drop the
+    // wallet verified outranks that placeholder: a local wallet's own record,
+    // or one the vault checked against the chain (isFinal). A replaced tx is
+    // dropped without that check and keeps the answer of the API.
     if (
-      isLocalWalletHistory &&
+      (isLocalWalletHistory || historyTx?.decodedTx.isFinal) &&
       status === EOnChainHistoryTxStatus.Pending &&
       historyTx?.decodedTx.status === EDecodedTxStatus.Dropped
     )
@@ -1264,6 +1296,7 @@ function HistoryDetails() {
     return { key, color, isConfirming, subtitle, badgeId };
   }, [
     isLocalWalletHistory,
+    historyTx?.decodedTx.isFinal,
     historyTx?.decodedTx.status,
     historyTx?.decodedTx.updatedAt,
     historyTx?.decodedTx.createdAt,
@@ -2625,9 +2658,9 @@ function HistoryDetails() {
           newLayoutSwapEndpoints ??
           newLayoutLightningEndpoints
         }
-        ownLabel={intl.formatMessage({
-          id: isReceived ? ETranslations.global_to : ETranslations.global_from,
-        })}
+        isReceived={isReceived}
+        // An account since removed has no name to show.
+        isFromNotification={Boolean(notificationAccountId && account)}
         ownAddress={ownUtxoAddress}
         // A red or amber badge stands under the address.
         isFlaggedAddress={(address, addressNetworkId = networkId) => {
@@ -2638,7 +2671,7 @@ function HistoryDetails() {
           return badge?.type === 'critical' || badge?.type === 'warning';
         }}
         txid={txid}
-        notificationAccountId={notificationAccountId}
+        txKey={newLayoutXmrTxKey}
         onOpenAddressExplorer={
           vaultSettings?.hideBlockExplorer ? undefined : openAddressExplorer
         }
@@ -2900,6 +2933,10 @@ function HistoryDetails() {
                     }
               }
             />
+            <XmrTxKeyInfoItem
+              xmrTxKeys={xmrTxKeys}
+              testID="history-details-xmr-tx-key"
+            />
             <InfoItem
               label={intl.formatMessage({
                 id:
@@ -2993,6 +3030,7 @@ function HistoryDetails() {
     txDetails?.binaryMemos,
     isLocalWalletHistory,
     txid,
+    xmrTxKeys,
     vaultSettings?.hideBlockExplorer,
     vaultSettings?.nonceRequired,
     vaultSettings?.isUtxo,

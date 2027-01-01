@@ -2,6 +2,7 @@ import type { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import type {
+  IBorrowAlert,
   IBorrowEModeStatus,
   IBorrowHealthFactor,
   IBorrowMarketItem,
@@ -226,6 +227,57 @@ describe('withLendingMarketPositions', () => {
     expect(added.metrics.healthFactor).toBe(1.59);
     expect(added.earn.healthFactorDetail?.status.tag).toBe('Healthy');
     expect(added.earn.vault).toBe(AAVE_CORE.marketAddress);
+  });
+
+  it("groups Morpho's markets with its vaults, each under its own name", () => {
+    const market: IBorrowMarketItem = {
+      ...AAVE_CORE,
+      provider: 'morpho-market',
+      name: 'cbBTC / USDC · 86%',
+      marketAddress: '0xcbbtc',
+    };
+    const api: IEarnPortfolioPositionsResponse = {
+      ...EMPTY,
+      positions: {
+        'evm--1': [
+          position({
+            networkId: 'evm--1',
+            chain: 'evm',
+            protocol: 'morpho',
+            protocolName: 'Morpho',
+            category: 'staked',
+            groupId: 'morpho:evm--1:usdc',
+            name: 'Gauntlet USDC Prime',
+            assets: [token({ symbol: 'USDC', amount: '5', price: 1 })],
+          }),
+        ],
+      },
+    };
+    const { protocols } = buildEarnPortfolioView({
+      response: withLendingMarketPositions({
+        response: api,
+        entries: [
+          { ...loan, accountId: 'account-1', market },
+          {
+            ...loan,
+            accountId: 'account-1',
+            market: {
+              ...market,
+              name: 'WETH / USDC · 86%',
+              marketAddress: '0xweth',
+            },
+          },
+        ],
+      }),
+      translate,
+    });
+    expect(protocols).toHaveLength(1);
+    expect(protocols[0].positions).toHaveLength(3);
+    expect(
+      protocols[0].positions
+        .map((card) => lendingMarketOf(card)?.market.name)
+        .filter(Boolean),
+    ).toEqual(['cbBTC / USDC · 86%', 'WETH / USDC · 86%']);
   });
 
   it('keeps the address that owns the market reserves on the lending position', () => {
@@ -543,6 +595,38 @@ describe('withLendingMarketPositions', () => {
 });
 
 describe('buildLendingMarketSummary', () => {
+  const liquidation: IBorrowAlert = {
+    title: { text: 'Close to liquidation' },
+    description: { text: 'Add collateral or repay part of the loan.' },
+    badge: 'warning',
+  };
+
+  it('shows the liquidation warning only once when both responses carry it', () => {
+    const market = reserves({ supplied: [['USDC', '5', '5']] });
+    const summary = buildLendingMarketSummary({
+      reserves: { ...market, alerts: [liquidation] },
+      healthFactor: {
+        healthFactor: { text: { text: '1.07' } },
+        alerts: [{ ...liquidation, title: { ...liquidation.title } }],
+      },
+    });
+    expect(summary.alerts).toEqual([liquidation]);
+  });
+
+  it('keeps distinct warnings and actions even when the titles match', () => {
+    const receive: IBorrowAlert = {
+      ...liquidation,
+      buttons: [{ type: 'receive', text: { text: 'Receive' } }],
+    };
+    const critical: IBorrowAlert = { ...liquidation, badge: 'critical' };
+    const frozen = { ...liquidation, description: { text: 'Reserve frozen' } };
+    const summary = buildLendingMarketSummary({
+      reserves: { ...reserves({ supplied: [] }), alerts: [liquidation] },
+      healthFactor: { ...HEALTH, alerts: [receive, critical, frozen] },
+    });
+    expect(summary.alerts).toEqual([liquidation, receive, critical, frozen]);
+  });
+
   const withRates = ({
     supplyApy,
     borrowApy,
@@ -784,16 +868,31 @@ describe('lendingRewardsOf', () => {
     expect(new Set(section?.rows.map((row) => row.key)).size).toBe(2);
   });
 
-  it("lists the rewards claimed on the protocol's own site after the others", () => {
+  it("lists the rewards claimed on the protocol's own site after the others, and marks unlinked unclaimable rewards as accruing", () => {
+    const externalKmno = {
+      ...item('KMNO', '5 KMNO'),
+      button: {
+        type: 'link',
+        data: { link: 'https://app.kamino.finance/season-5' },
+      },
+    };
+    const pendingUsde = item('USDe', '100 USDe');
     const section = lendingRewardsOf(
       rewards({
         claimable: [item('ARB', '1.2 ARB')],
-        unclaimable: [item('KMNO', '5 KMNO')],
+        unclaimable: [externalKmno, pendingUsde],
       }),
     );
-    expect(section?.rows.map((row) => [row.symbol, row.isElsewhere])).toEqual([
-      ['ARB', false],
-      ['KMNO', true],
+    expect(
+      section?.rows.map((row) => [
+        row.symbol,
+        row.isElsewhere,
+        Boolean(row.isAccruing),
+      ]),
+    ).toEqual([
+      ['ARB', false, false],
+      ['KMNO', true, false],
+      ['USDe', false, true],
     ]);
   });
 });
@@ -908,12 +1007,14 @@ describe("a market's rows read from the market (demo 11-03)", () => {
   const viewOf = (
     entries: IEarnDesktopAccountMarket[],
     indexedAccountId?: string,
+    supply?: { isCurrent: boolean },
   ) =>
     buildEarnPortfolioView({
       response: withLendingMarketPositions({
         response: EMPTY,
         entries,
         indexedAccountId,
+        supply,
       }),
       translate,
     });
@@ -986,6 +1087,173 @@ describe("a market's rows read from the market (demo 11-03)", () => {
       kind: 'lending',
       disabled: false,
       lending: { side: 'borrowed', reserve: { reserveAddress: '0xcbbtc' } },
+    });
+  });
+
+  describe('adding to a supply from its row, in the desktop app', () => {
+    // 1 weETH supplied, none in the wallet, and the market lists the reserve
+    const supplyEntry = (
+      networkId = AAVE_CORE.networkId,
+      reserveAddress = '0xAbC',
+    ) => {
+      const read = reserves({ supplied: [['weETH', '1', '2']] });
+      const [asset] = read.supplied.assets;
+      asset.reserveAddress = reserveAddress;
+      asset.token.networkId = networkId;
+      const listed: IBorrowReserveItem['supply']['assets'][number] = {
+        reserveAddress: reserveAddress.toLowerCase(),
+        token: { ...asset.token },
+        supplyButton: { type: 'supply', disabled: false, text: { text: '' } },
+        walletBalance: balance('0', '0'),
+        apyDetail: { apy: '1' },
+        categories: [],
+        canBeCollateral: true,
+      };
+      read.supply = { assets: [listed] };
+      return {
+        accountId: ACCOUNT_ID,
+        accountAddress: '0xowner',
+        market: {
+          ...AAVE_CORE,
+          networkId,
+          network: { ...AAVE_CORE.network, networkId },
+        },
+        reserves: read,
+        listed,
+      };
+    };
+    const CURRENT = { isCurrent: true };
+    // Each market's one supplied row
+    const supplyOf = (
+      entries: IEarnDesktopAccountMarket[],
+      supply?: { isCurrent: boolean },
+    ) =>
+      viewOf(entries, INDEXED_ACCOUNT_ID, supply)
+        .protocols.flatMap((protocol) => protocol.positions)
+        .map((card) => {
+          const [row] = rowsOf(card, 'supplied');
+          return row.lending?.side === 'supplied'
+            ? row.lending.supply
+            : undefined;
+        });
+
+    it("reads the row's own reserve in its own market, by address", () => {
+      expect(supplyOf([supplyEntry()], CURRENT)).toEqual([{ disabled: false }]);
+
+      // Prime lists the very same reserve, turned off
+      const prime = supplyEntry();
+      prime.market.marketAddress = '0xprime';
+      prime.listed.supplyButton.disabled = true;
+      // The other network's weETH is another reserve, which it doesn't list
+      const otherNetwork = supplyEntry('evm--42161', '0xdef');
+      otherNetwork.listed.reserveAddress = '0xabc';
+      // The other account's own answer lists nothing
+      const otherAccount = supplyEntry();
+      otherAccount.accountId = 'other';
+      otherAccount.accountAddress = '0xother';
+      otherAccount.market.marketAddress = '0xother-market';
+      otherAccount.reserves.supply.assets = [];
+      expect(
+        supplyOf([supplyEntry(), prime, otherAccount, otherNetwork], CURRENT),
+      ).toEqual([
+        { disabled: false },
+        { disabled: true },
+        undefined,
+        undefined,
+      ]);
+    });
+
+    it('is left out where the page does not ask for it', () => {
+      expect(supplyOf([supplyEntry()])).toEqual([undefined]);
+    });
+
+    it('keeps its place, turned off, while the rows are an earlier read', () => {
+      const core = supplyEntry();
+      const off = [{ disabled: true }];
+      expect(supplyOf([core], { isCurrent: false })).toEqual(off);
+      expect(
+        supplyOf([{ ...core, accountDataUnavailable: true }], CURRENT),
+      ).toEqual(off);
+      expect(
+        supplyOf([{ ...core, accountIdentityUnverified: true }], CURRENT),
+      ).toEqual(off);
+    });
+
+    it('is left out where the market does not say it can be done', () => {
+      const listedTwice = supplyEntry();
+      listedTwice.reserves.supply.assets.push({
+        ...listedTwice.listed,
+        reserveAddress: '0xABC',
+      });
+      const noButton = supplyEntry();
+      Reflect.deleteProperty(noButton.listed, 'supplyButton');
+      const noFlag = supplyEntry();
+      Reflect.deleteProperty(noFlag.listed.supplyButton, 'disabled');
+      const otherNetworkToken = supplyEntry();
+      otherNetworkToken.listed.token.networkId = 'evm--8453';
+      const otherProvider = supplyEntry();
+      otherProvider.market.provider = 'kamino';
+      expect(supplyOf([listedTwice], CURRENT)).toEqual([undefined]);
+      expect(supplyOf([noButton], CURRENT)).toEqual([undefined]);
+      expect(supplyOf([noFlag], CURRENT)).toEqual([undefined]);
+      expect(supplyOf([otherNetworkToken], CURRENT)).toEqual([undefined]);
+      expect(supplyOf([otherProvider], CURRENT)).toEqual([undefined]);
+    });
+
+    it("is left out for a row that isn't on its market's network", () => {
+      // Neither network's own coin has an address, so both sides look alike
+      const native = supplyEntry('evm--1', '');
+      expect(supplyOf([native], CURRENT)).toEqual([{ disabled: false }]);
+      const [row] = native.reserves.supplied.assets;
+      row.token = { ...row.token, networkId: 'evm--137' };
+      expect(native.listed.token.networkId).toBe('evm--1');
+      expect(supplyOf([native], CURRENT)).toEqual([undefined]);
+    });
+
+    it("doesn't depend on another row of the market", () => {
+      const read = supplyEntry();
+      read.reserves.borrowed.hasDroppedAssets = true;
+      read.reserves.supplied.hasDroppedAssets = true;
+      expect(supplyOf([read], CURRENT)).toEqual([{ disabled: false }]);
+    });
+
+    it("is off for a network's own coin without a gateway, as Withdraw is", () => {
+      // Ethereum has a gateway; Polygon has none
+      expect(supplyOf([supplyEntry('evm--1', '')], CURRENT)).toEqual([
+        { disabled: false },
+      ]);
+      expect(supplyOf([supplyEntry('evm--137', '')], CURRENT)).toEqual([
+        { disabled: true },
+      ]);
+    });
+
+    it('is on or off apart from Withdraw, for the same account and reserve', () => {
+      const read = supplyEntry();
+      read.reserves.supplied.assets[0].withdrawButton =
+        offButton as unknown as IEarnWithdrawActionData;
+      const [card] = viewOf([read], INDEXED_ACCOUNT_ID, CURRENT).protocols[0]
+        .positions;
+      expect(actionOf(card, 'supplied', 'weETH')).toMatchObject({
+        kind: 'lending',
+        disabled: true,
+        lending: {
+          supply: { disabled: false },
+          reserve: { reserveAddress: '0xAbC' },
+          market: {
+            accountId: ACCOUNT_ID,
+            indexedAccountId: INDEXED_ACCOUNT_ID,
+            market: { marketAddress: AAVE_CORE.marketAddress },
+          },
+        },
+      });
+      const [row] = rowsOf(card, 'supplied');
+      expect(
+        holdingRowActionOf({
+          kind: 'supplied',
+          asset: { ...row, isReadOnly: true },
+          redeemable: true,
+        }),
+      ).toBeUndefined();
     });
   });
 

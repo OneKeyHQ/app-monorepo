@@ -10,7 +10,11 @@ import { projectCatalog } from '../../components/desktopHome/desktopCatalog';
 
 import {
   OfferBadges,
+  OfferMarks,
   getOfferMarkItems,
+  getOfferName,
+  getOfferSubtitle,
+  getOfferTarget,
   getOfferTvl,
   getOfferWaitLabel,
   hasOfferBadges,
@@ -58,7 +62,9 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Badge,
     useIsWebHorizontalLayout: () => true,
-    Icon: ({ name }: { name: string }) => <i data-icon={name} />,
+    Icon: ({ name, size }: { name: string; size: string }) => (
+      <i data-icon={name} data-size={size} />
+    ),
     Image: () => null,
     SizableText: Box,
     Stack: Box,
@@ -182,6 +188,15 @@ describe('the wait to withdraw (G5.25)', () => {
   });
 });
 
+// The offer card keeps the small mark inside its circle. Only the list
+// and home use the 16 px standalone icon (OK-69911, OK-69662).
+function expectCardBonus() {
+  const mark = screen.getByTestId('earn-offer-mark-bonus');
+  expect(
+    mark.querySelector('[data-icon="Ai2StarSolid"]')?.getAttribute('data-size'),
+  ).toBe('$3.5');
+}
+
 describe("an offer row's marks (EARN-23, GLOBAL-10)", () => {
   const tagged = protocolOffer(
     {
@@ -207,6 +222,7 @@ describe("an offer row's marks (EARN-23, GLOBAL-10)", () => {
     expect(
       screen.getByTestId('earn-offer-mark-wait').getAttribute('aria-label'),
     ).toBe('earn.up_to_number_days:7');
+    expectCardBonus();
     expect(screen.queryByLabelText('Hot')).toBeNull();
     expect(screen.queryByTestId('earn-offer-badge')).toBeNull();
   });
@@ -242,7 +258,7 @@ describe("the marks' words, listed by a tap on the phone (P417, P494)", () => {
     true,
   );
 
-  it('lists the lock, the star and the hourglass in the order drawn', () => {
+  it('lists the lock, the bonus and the hourglass in the order drawn', () => {
     expect(
       getOfferMarkItems(marked, intl, true).map(({ key, label, icon }) => [
         key,
@@ -251,7 +267,7 @@ describe("the marks' words, listed by a tap on the phone (P417, P494)", () => {
       ]),
     ).toEqual([
       ['fixed', 'defi.fixed_rate', 'LockOutline'],
-      ['bonus', 'Bonus', 'StarSolid'],
+      ['bonus', 'Bonus', 'Ai2StarSolid'],
       ['wait', 'earn.up_to_number_days:7', 'HourglassOutline'],
     ]);
   });
@@ -269,6 +285,95 @@ describe("the marks' words, listed by a tap on the phone (P417, P494)", () => {
     // The phone design's Offers page draws it (P493)
     expect(hasOfferMarks(waiting, true)).toBe(true);
   });
+});
+
+// OK-70460
+it('uses the desktop spelling only for catalog offers and preserves other aliases', () => {
+  const { offers } = projectCatalog(
+    {
+      assetId: 'eth',
+      symbol: 'ETH',
+      category: 'eth',
+      productType: 'flexible',
+      logoURI: '',
+      rateRange: null,
+      tvlFiatValue: null,
+      offers: [
+        ['etherfi', 'EtherFi'],
+        ['EtherFi', 'ether.fi'],
+        ['other', 'Custom name'],
+      ].map(([provider, providerName]) => ({
+        kind: 'protocol',
+        provider,
+        providerName,
+        symbol: 'ETH',
+        networkId: 'evm--1',
+        offerId: provider,
+        logoURI: '',
+        rate: null,
+        token: { address: '', decimals: 18 },
+        tvlFiatValue: null,
+        actions: ['deposit'],
+        withdrawal: [],
+      })),
+    },
+    new Map(),
+    'usd',
+  );
+  expect(offers.map(getOfferName)).toEqual([
+    'ether.fi',
+    'ether.fi',
+    'Custom name',
+  ]);
+  expect(getOfferName(protocolOffer({ name: 'etherfi' }))).toBe('EtherFi');
+});
+
+it("names a market's offer after its protocol, a Morpho market's pair under it", () => {
+  const { offers } = projectCatalog(
+    {
+      assetId: 'usdc',
+      symbol: 'USDC',
+      category: 'stable',
+      productType: 'flexible',
+      logoURI: '',
+      rateRange: null,
+      tvlFiatValue: null,
+      offers: [
+        ['morpho-market', 'WETH / USDC · 86%'],
+        ['aave', 'Aave Core Instance'],
+      ].map(([provider, marketName]) => ({
+        kind: 'lending',
+        provider,
+        marketName,
+        networkId: 'evm--1',
+        marketAddress: '0x1',
+        reserveAddress: '0x2',
+        offerId: provider,
+        logoURI: '',
+        rate: null,
+        token: { address: '0x2', decimals: 6 },
+        tvlFiatValue: null,
+        actions: ['supply'],
+        withdrawal: [],
+      })),
+    },
+    new Map(),
+    'usd',
+  );
+  expect(
+    offers.map((offer) => [
+      getOfferName(offer),
+      getOfferSubtitle(offer, intl),
+      getOfferTarget(offer),
+    ]),
+  ).toEqual([
+    ['Morpho', 'WETH / USDC 86%', 'Morpho WETH / USDC 86%'],
+    ['Aave Core', undefined, 'Aave Core'],
+  ]);
+  // The deposit form still uses these labels for transaction metadata.
+  expect(
+    offers.map((o) => o.kind === 'lending' && o.offer.marketLabel),
+  ).toEqual(['WETH / USDC · 86%', 'Aave Core Instance']);
 });
 
 it('uses the desktop catalog for the requested network, including its currency and queued wait beside instant withdrawal', async () => {
@@ -318,6 +423,8 @@ it('uses the desktop catalog for the requested network, including its currency a
   });
   expect(result.current.offers.map((row) => row.key)).toEqual(['evm--1']);
   const [offer] = result.current.offers;
+  render(<OfferMarks offer={offer} withWait />);
+  expectCardBonus();
   expect(getOfferTvl(offer, intl)).toBe('12.5 EUR');
   expect(
     getOfferMarkItems(offer, intl, true).map((item) => item.label),

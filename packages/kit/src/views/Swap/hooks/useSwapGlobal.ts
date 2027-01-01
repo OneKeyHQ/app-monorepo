@@ -509,12 +509,28 @@ export function useSwapInit(
   const deferredImportedTokensRef = useRef<
     | {
         key: string | undefined;
+        editRevision?: number;
         swapType: ESwapTabSwitchType;
         fromToken: ISwapToken | undefined;
         toToken: ISwapToken | undefined;
       }
     | undefined
   >(undefined);
+  // A Market pair set while the Home copy was refused as older. Its params stay
+  // unconsumed: no account is stored with such a pair, so the first Home account
+  // that is accepted replaces it, and the next run has to import it again.
+  const marketPairWithoutHomeRef = useRef<
+    | {
+        key: string | undefined;
+        hasRefreshedNetworks: boolean;
+        fromToken: ISwapToken | undefined;
+        toToken: ISwapToken | undefined;
+      }
+    | undefined
+  >(undefined);
+  if (marketPairWithoutHomeRef.current?.key !== swapInitParamsConsumptionKey) {
+    marketPairWithoutHomeRef.current = undefined;
+  }
   const markSwapInitParamsConsumed = useCallback(() => {
     if (swapInitParamsConsumptionKey) {
       consumedSwapInitParamsKeyRef.current = swapInitParamsConsumptionKey;
@@ -817,11 +833,12 @@ export function useSwapInit(
   const rememberImportedPair = useCallback(() => {
     deferredImportedTokensRef.current = {
       key: swapInitParamsConsumptionKey,
+      editRevision: getSwapTabPrefillEditRevision(),
       swapType: swapTypeSwitchRef.current,
       fromToken: fromTokenRef.current,
       toToken: toTokenRef.current,
     };
-  }, [swapInitParamsConsumptionKey]);
+  }, [getSwapTabPrefillEditRevision, swapInitParamsConsumptionKey]);
 
   const finishSwapInitParamsSync = useCallback(() => {
     if (
@@ -1617,6 +1634,16 @@ export function useSwapInit(
       finishSwapInitParamsSync();
       return;
     }
+    const commitSwapPair = (
+      pair: Parameters<typeof applySwapTabPrefill>[0],
+    ) => {
+      fromTokenRef.current = pair.fromToken;
+      toTokenRef.current = pair.toToken;
+      applySwapTabPrefill(pair);
+      const context = getCurrentSelectedTokensColdStartContext();
+      selectedTokensColdStartContextRef.current = context;
+      setSelectedTokensColdStartContext(context);
+    };
     if (
       swapTabPrefill &&
       consumedSwapInitParamsKeyRef.current !== swapInitParamsConsumptionKey
@@ -1777,15 +1804,10 @@ export function useSwapInit(
             isNetworkSupported(fromIdentity) &&
             isNetworkSupported(toIdentity)
           ) {
-            fromTokenRef.current = fromTokenResult;
-            toTokenRef.current = toTokenResult;
-            applySwapTabPrefill({
+            commitSwapPair({
               fromToken: fromTokenResult,
               toToken: toTokenResult,
             });
-            const context = getCurrentSelectedTokensColdStartContext();
-            selectedTokensColdStartContextRef.current = context;
-            setSelectedTokensColdStartContext(context);
             owner.settled = true;
             finishSwapInitParamsSync();
             onSwapTabPrefillHandled?.(requestId);
@@ -1890,13 +1912,24 @@ export function useSwapInit(
     ) {
       return;
     }
+    const historyPair =
+      params?.tradeAgainFromHistory &&
+      normalizedSwapTabSwitchType === ESwapTabSwitchType.SWAP &&
+      params.importFromToken &&
+      params.importToToken
+        ? { fromToken: params.importFromToken, toToken: params.importToToken }
+        : undefined;
     if (
       params?.tradeAgainFromHistory &&
       hasUnconsumedSwapInitParams &&
       tradeAgainResetKeyRef.current !== swapInitParamsConsumptionKey
     ) {
       tradeAgainResetKeyRef.current = swapInitParamsConsumptionKey;
-      clearSelectedTokensColdStartCache();
+      // A full Swap & Bridge pair is replaced together after the capability
+      // checks below. Clearing it before the Home sync flashes both pickers.
+      if (!historyPair) {
+        clearSelectedTokensColdStartCache();
+      }
       setFromTokenAmount({ value: '', isInput: false });
       setToTokenAmount({ value: '', isInput: false });
     }
@@ -1946,6 +1979,9 @@ export function useSwapInit(
         const isMarketDraft = Boolean(pendingSwapDraft?.current);
         if (
           deferred.swapType !== swapTypeSwitchRef.current ||
+          // Choosing the visible pair again also cancels a pending Trade Again.
+          (historyPair &&
+            deferred.editRevision !== getSwapTabPrefillEditRevision()) ||
           (!matchesPair(deferred) &&
             !(isMarketDraft && seed && matchesPair(seed))) ||
           (hasUserInput && !isAssetCounterpartEntry && !isMarketDraft)
@@ -1955,10 +1991,11 @@ export function useSwapInit(
           finishSwapInitParamsSync();
           return true;
         }
-        // Asset entries refresh their provisional pair below as cache arrives.
+        // Asset and history entries can resolve as soon as their networks arrive.
         return (
           !isMarketDraft &&
           !isAssetCounterpartEntry &&
+          !historyPair &&
           !hasRefreshedSwapNetworksRef.current
         );
       }
@@ -2198,8 +2235,25 @@ export function useSwapInit(
         return;
       }
     }
+    const marketToken =
+      params?.marketSwapDirection === 'from'
+        ? params.importFromToken
+        : params?.importToToken;
+    // The Home copy is refused as older when the form saved its own selection
+    // later, which it also does without a wallet. Nothing was written then, so
+    // the form keeps its account. A Market page names its token itself, and the
+    // pair follows it below. Every other refusal still ends the run.
+    const isMarketPairWithoutHome =
+      homeAccountSyncResult.cancelled &&
+      homeAccountSyncResult.selectionOutcome ===
+        ESelectionUpdateOutcome.SkipOlderEvent &&
+      params?.swapSource === ESwapSource.MARKET &&
+      Boolean(params.marketSwapDirection) &&
+      Boolean(marketToken) &&
+      !marketToken?.isStock &&
+      latestSwapInitParamsRef.current.isFocused;
     if (
-      homeAccountSyncResult.cancelled ||
+      (homeAccountSyncResult.cancelled && !isMarketPairWithoutHome) ||
       (pendingSwapDraft?.current &&
         !latestSwapInitParamsRef.current.isFocused) ||
       latestSwapInitParamsRef.current.key !== swapInitParamsConsumptionKey ||
@@ -2214,6 +2268,25 @@ export function useSwapInit(
       consumedSwapInitParamsKeyRef.current === swapInitParamsConsumptionKey
     ) {
       return;
+    }
+    const marketPairWithoutHome = marketPairWithoutHomeRef.current;
+    if (isMarketPairWithoutHome && marketPairWithoutHome) {
+      // Later runs keep what the user picked since. Only a fresh network list
+      // may correct a pair that nobody changed.
+      const isUnchanged = [
+        [fromTokenRef.current, marketPairWithoutHome.fromToken],
+        [toTokenRef.current, marketPairWithoutHome.toToken],
+      ].every(
+        ([token1, token2]) =>
+          token1 === token2 || equalTokenNoCaseSensitive({ token1, token2 }),
+      );
+      if (
+        marketPairWithoutHome.hasRefreshedNetworks ||
+        !hasRefreshedSwapNetworksRef.current ||
+        !isUnchanged
+      ) {
+        return;
+      }
     }
     if (shouldDeferForNativePro()) {
       return;
@@ -2305,16 +2378,33 @@ export function useSwapInit(
       }
     }
     if (hasImportTokenParams) {
+      const finishOrDeferUnsupportedHistory = () => {
+        // A cache miss is provisional. Keep the current pair until the
+        // network request settles, unless the user takes over the form.
+        if (!historyPair || networkConfigStatusRef.current !== 'pending') {
+          clearSelectedTokensColdStartCache();
+        }
+        if (hasRefreshedSwapNetworksRef.current) {
+          finishSwapInitParamsSync();
+          return;
+        }
+        rememberImportedPair();
+        markInitialSelectedTokensSynced();
+      };
       if (!swapNetworksRef.current.length) {
+        if (historyPair) {
+          if (networkConfigStatusRef.current === 'pending') {
+            rememberImportedPair();
+          } else {
+            finishOrDeferUnsupportedHistory();
+          }
+          return;
+        }
         if (isAssetCounterpartEntry && getDefaultConfigStatus() === 'failed') {
           finishSwapInitParamsSync();
         }
         return;
       }
-      const marketToken =
-        params?.marketSwapDirection === 'from'
-          ? params.importFromToken
-          : params?.importToToken;
       if (
         params?.swapSource === ESwapSource.MARKET &&
         params.marketSwapDirection &&
@@ -2366,6 +2456,19 @@ export function useSwapInit(
           switchSwapTypeIfNeeded(pair.swapType, pair.fromToken?.networkId);
           void syncNetworksSort(marketToken.networkId);
         }
+        if (isMarketPairWithoutHome) {
+          // The form has left the pair of any earlier import, done or provisional.
+          // Forget that one, or the way back to its token would skip the import.
+          consumedSwapInitParamsKeyRef.current = undefined;
+          deferredImportedTokensRef.current = undefined;
+          marketPairWithoutHomeRef.current = {
+            key: swapInitParamsConsumptionKey,
+            hasRefreshedNetworks: hasRefreshedSwapNetworksRef.current,
+            fromToken: pair.fromToken,
+            toToken: pair.toToken,
+          };
+          return;
+        }
         // Every cached result is provisional, including a complete bridge pair.
         if (hasRefreshedSwapNetworksRef.current) {
           finishSwapInitParamsSync();
@@ -2409,20 +2512,12 @@ export function useSwapInit(
             (net) => net.networkId === importToToken?.networkId,
           ),
         );
-      const finishOrDeferUnsupportedHistory = () => {
-        if (hasRefreshedSwapNetworksRef.current) {
-          finishSwapInitParamsSync();
-          return;
-        }
-        rememberImportedPair();
-        markInitialSelectedTokensSynced();
-      };
       if (!hasImportTokenNetwork) {
-        clearSelectedTokensColdStartCache();
         if (params?.tradeAgainFromHistory) {
           finishOrDeferUnsupportedHistory();
           return;
         }
+        clearSelectedTokensColdStartCache();
         hasSelectedTokens = false;
       } else {
         const importTokenSupportCheckType =
@@ -2445,11 +2540,16 @@ export function useSwapInit(
           (Boolean(params?.importFromToken) && !isImportFromTokenSupported) ||
           (Boolean(importToToken) && !isImportToTokenSupported);
         if (hasUnsupportedImportToken) {
-          clearSelectedTokensColdStartCache();
           if (params?.tradeAgainFromHistory) {
             finishOrDeferUnsupportedHistory();
             return;
           }
+          clearSelectedTokensColdStartCache();
+        }
+        if (historyPair) {
+          commitSwapPair({ ...historyPair, tradeAgainFromHistory: true });
+          finishSwapInitParamsSync();
+          return;
         }
         let didSetImportFromToken = false;
         if (isAssetCounterpartEntry) {

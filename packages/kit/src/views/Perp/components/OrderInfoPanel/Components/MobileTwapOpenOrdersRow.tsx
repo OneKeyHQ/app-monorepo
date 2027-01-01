@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -45,6 +45,7 @@ const valueFormatter: INumberFormatProps = {
 };
 
 interface IMobileTwapOpenOrdersRowProps {
+  isPanelActive?: boolean;
   order: IPerpsActiveTwapOrder;
   status: ITwapHistoryRecord['status']['status'];
   activatedAt?: number;
@@ -95,6 +96,7 @@ function MobileTwapInfoRow({ label, value }: { label: string; value: string }) {
 const MobileTwapOpenOrdersRow = memo(
   ({
     order,
+    isPanelActive = true,
     status,
     activatedAt,
     onCancelOrder,
@@ -108,17 +110,18 @@ const MobileTwapOpenOrdersRow = memo(
         coin: state.coin,
       });
     }, [actions, state.coin]);
-    const [now, setNow] = useState(Date.now());
+    const [now, setNow] = useState(Date.now);
     const [spotDisplayMap] = useSpotPairDisplayMapAtom();
     const [spotPairDisplayNameMap] = useSpotPairDisplayNameMapAtom();
 
-    useEffect(() => {
-      if (status === 'waitingForTrigger') {
+    useLayoutEffect(() => {
+      if (!isPanelActive || status === 'waitingForTrigger') {
         return undefined;
       }
+      setNow(Date.now());
       const timer = setInterval(() => setNow(Date.now()), 1000);
       return () => clearInterval(timer);
-    }, [status]);
+    }, [isPanelActive, status]);
 
     const assetSymbol = useMemo(
       () =>

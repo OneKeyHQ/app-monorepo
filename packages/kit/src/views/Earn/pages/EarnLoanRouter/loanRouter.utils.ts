@@ -1,14 +1,30 @@
 import BigNumber from 'bignumber.js';
 
 import type { ColorTokens } from '@onekeyhq/components';
+import { getDirectoryLoanRouteKey } from '@onekeyhq/kit/src/utils/loanRouteKey';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
+import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
-import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
+import {
+  EBorrowProviderEnum,
+  type IBorrowMarketItem,
+  type IBorrowReservePair,
+  type IBorrowReservePairToken,
+} from '@onekeyhq/shared/types/staking';
+import { wrappedTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 
-import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
+import {
+  getBorrowMarketLabel,
+  getMarketOfferLabels,
+} from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
-import { filterUnsupportedAaveNativeReserveAssets } from '../../../Borrow/components/borrowNativeReserve.utils';
+import { toPairMarket } from '../../../Borrow/borrowPairMarkets';
+import {
+  filterUnsupportedAaveNativeReserveAssets,
+  shouldUseAaveNativeGateway,
+} from '../../../Borrow/components/borrowNativeReserve.utils';
 import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
 import {
   EARN_DESKTOP_LOAN_LTV,
@@ -19,7 +35,6 @@ import {
   toLoanPositionNetApy,
   toLtvFraction,
 } from '../../components/desktopHome/earnDesktopHome.utils';
-import { getDirectoryLoanRouteKey } from '../../components/desktopHome/earnDesktopLoans.utils';
 import {
   EARN_ASSET_CLASS_ORDER,
   isInAssetPick,
@@ -27,6 +42,8 @@ import {
   matchesAssetPickContract,
   scopeAssetSelectTokens,
 } from '../EarnAssetSelect/earnAssetSelect.utils';
+
+import { isAaveWrappedNativeCollateralRoute } from './loanWrappedFunding';
 
 import type { ILoanLtvTone } from './loanLtvBar.types';
 import type { IHealthFactorDetail } from '../../../Borrow/components/healthFactorValueColor';
@@ -65,10 +82,12 @@ export const LOAN_HEALTH_TEXT_COLOR: Record<ILoanLtvTone, ColorTokens> = {
   critical: '$textCritical',
 };
 
-const toNumber = (value?: string | number) => {
+const toDecimal = (value?: string | number) => {
   const parsed = new BigNumber(value ?? 0);
-  return parsed.isFinite() ? parsed.toNumber() : 0;
+  return parsed.isFinite() ? parsed : new BigNumber(0);
 };
+
+const toNumber = (value?: string | number) => toDecimal(value).toNumber();
 
 const isSameSymbol = (a: string, b: string) =>
   a.toUpperCase() === b.toUpperCase();
@@ -107,6 +126,8 @@ export type ILoanRoute = {
   key: string;
   market: IBorrowMarketItem;
   marketLabel: string;
+  // What tells the protocol's markets apart: Morpho's pair and its limit
+  marketPair?: string;
   collateral: ILoanRouterToken & {
     // In %
     supplyApy: number;
@@ -135,6 +156,35 @@ export type ILoanRouterOption = {
   // pair to another network
   networks: ILoanRouterNetwork[];
 };
+
+/**
+ * A market the window can lend in. One of Morpho's pairs also keeps what its
+ * network's entry says of it: its two tokens, enough for the selectors. It has
+ * reserves once it is read on its own, which a route needs
+ */
+export type ILoanMarket = IEarnDesktopMarketReserves & {
+  listing?: { entry: IBorrowMarketItem; pair: IBorrowReservePair };
+};
+
+/** Each of Morpho's pairs as a market; any other market as it is */
+export function listLoanMarkets(
+  markets: IEarnDesktopMarketReserves[],
+): ILoanMarket[] {
+  return markets.flatMap((item): ILoanMarket[] => {
+    const { market, reserves, reservesUnavailable } = item;
+    if (!reserves?.pairs) {
+      return [item];
+    }
+    return [
+      ...reserves.pairs.map((pair) => ({
+        market: toPairMarket(market, pair),
+        listing: { entry: market, pair },
+      })),
+      // The entry failed since: it says so once, not on every pair
+      ...(reservesUnavailable ? [{ market, reservesUnavailable }] : []),
+    ];
+  });
+}
 
 // One option per symbol; a market on another network adds its network
 function addOption({
@@ -173,6 +223,10 @@ function addOption({
 function getMarketAssets(
   { market, reserves }: IEarnDesktopMarketReserves,
   directoryRouteKey?: string,
+  keepDirectorySides: { collateral?: boolean; borrow?: boolean } = {
+    collateral: true,
+    borrow: true,
+  },
 ) {
   if (!reserves) {
     return { collateral: [], borrow: [] };
@@ -188,13 +242,21 @@ function getMarketAssets(
   const target = directoryRouteKey?.startsWith(marketPrefix)
     ? directoryRouteKey.slice(marketPrefix.length).split('|')
     : undefined;
-  const collateral = dropWrappedTwins(available, target?.[0], market.networkId);
+  const collateral = dropWrappedTwins(
+    available,
+    keepDirectorySides.collateral ? target?.[0] : undefined,
+    market.networkId,
+  );
   const loans = filterUnsupportedAaveNativeReserveAssets({
     assets: reserves.borrow?.assets,
     networkId: market.networkId,
     providerName: market.provider,
   }).filter(isBorrowAssetVisible);
-  const borrow = dropWrappedTwins(loans, target?.[1], market.networkId);
+  const borrow = dropWrappedTwins(
+    loans,
+    keepDirectorySides.borrow ? target?.[1] : undefined,
+    market.networkId,
+  );
   return { collateral, borrow };
 }
 
@@ -220,7 +282,40 @@ const toRouterToken = (
 
 type ISupplyAsset = ReturnType<typeof getMarketAssets>['collateral'][number];
 type ILentAsset = ReturnType<typeof getMarketAssets>['borrow'][number];
-type IMarketAsset = ISupplyAsset | ILentAsset;
+// What the selectors show of a market's asset
+type ISelectAsset = {
+  token: { symbol: string; name?: string; logoURI: string; address: string };
+  apyDetail?: { apy?: string };
+};
+
+const toListedToken = ({
+  symbol,
+  logoURI,
+  reserveAddress,
+}: IBorrowReservePairToken) => ({ symbol, logoURI, address: reserveAddress });
+
+function getSelectAssets(
+  market: ILoanMarket,
+  directoryRouteKey?: string,
+  keepDirectorySides?: Parameters<typeof getMarketAssets>[2],
+): { collateral: ISelectAsset[]; borrow: ISelectAsset[] } {
+  const pair = market.listing?.pair;
+  if (!pair) {
+    return getMarketAssets(market, directoryRouteKey, keepDirectorySides);
+  }
+  if (!pair.canBorrow || toLtvFraction(pair.liquidationLtv) <= 0) {
+    return { collateral: [], borrow: [] };
+  }
+  return {
+    collateral: [{ token: toListedToken(pair.collateral) }],
+    borrow: [
+      {
+        token: toListedToken(pair.loan),
+        apyDetail: { apy: pair.borrowApy },
+      },
+    ],
+  };
+}
 
 const toRoute = (
   market: IEarnDesktopMarketReserves['market'],
@@ -231,7 +326,7 @@ const toRoute = (
     supplied.reserveAddress || supplied.token.symbol
   }|${lent.reserveAddress || lent.token.symbol}`,
   market,
-  marketLabel: getBorrowMarketLabel(market),
+  ...getMarketOfferLabels(market),
   collateral: {
     ...toRouterToken(supplied.token, supplied.reserveAddress, market.networkId),
     supplyApy: toNumber(supplied.apyDetail?.apy),
@@ -279,6 +374,13 @@ export function changeLoanPickNetwork(
     : { ...pick, networkId };
 }
 
+const WRAPPED_SOL_MINT = 'So11111111111111111111111111111111111111112';
+const isWrappedSolBorrow = (pick: IEarnAssetPick) =>
+  pick.kind === 'token' &&
+  pick.networkId === getNetworkIdsMap().sol &&
+  pick.symbol === 'SOL' &&
+  pick.contractAddress === WRAPPED_SOL_MINT;
+
 /**
  * Every market and pair the two picks take in: a token on a side, or any
  * token of a kind there, on the picks' network or on every network. Never a
@@ -290,9 +392,11 @@ export function buildLoanRoutesForPicks({
   borrow,
   stableSymbols,
   directoryRouteKey,
+  borrowReserveKey,
 }: {
   markets: IEarnDesktopMarketReserves[];
   directoryRouteKey?: string;
+  borrowReserveKey?: string;
   collateral: IEarnAssetPick;
   borrow: IEarnAssetPick;
   stableSymbols: Set<string>;
@@ -300,12 +404,13 @@ export function buildLoanRoutesForPicks({
   const routes: ILoanRoute[] = [];
   markets.forEach((entry) => {
     // The public directory lists WETH separately even where ETH is also
-    // available. Keep that route when the user explicitly picked its row.
+    // available. Keep each explicit token side when the user switches the
+    // opposite side to an asset class.
     const explicitPair = collateral.kind === 'token' && borrow.kind === 'token';
-    const assets = getMarketAssets(
-      entry,
-      explicitPair ? directoryRouteKey : undefined,
-    );
+    const assets = getMarketAssets(entry, directoryRouteKey, {
+      collateral: collateral.kind === 'token',
+      borrow: borrow.kind === 'token',
+    });
     const { networkId } = entry.market;
     const supplied = assets.collateral.filter((asset) =>
       isInAssetPick({
@@ -316,15 +421,29 @@ export function buildLoanRoutesForPicks({
         stableSymbols,
       }),
     );
-    const lent = assets.borrow.filter((asset) =>
-      isInAssetPick({
+    const lent = assets.borrow.filter((asset) => {
+      if (borrowReserveKey && isWrappedSolBorrow(borrow)) {
+        return (
+          asset.token.symbol === 'SOL' &&
+          asset.token.networkId === networkId &&
+          asset.token.decimals === 9 &&
+          (asset.token.address === '' ||
+            asset.token.address === WRAPPED_SOL_MINT) &&
+          entry.market.provider.toLowerCase() === EBorrowProviderEnum.Kamino &&
+          Boolean(asset.reserveAddress) &&
+          borrow.networkId === networkId &&
+          borrowReserveKey ===
+            `${buildBorrowMarketKey(entry.market)}|${asset.reserveAddress}`
+        );
+      }
+      return isInAssetPick({
         symbol: asset.token.symbol,
         contractAddress: asset.token.address,
         networkId,
         pick: borrow,
         stableSymbols,
-      }),
-    );
+      });
+    });
     supplied.forEach((supply) => {
       lent.forEach((loan) => {
         if (
@@ -353,6 +472,42 @@ export function buildLoanRoutesForPicks({
   return routes;
 }
 
+/** The markets that lend a borrow pick against a collateral pick */
+export function listPickMarkets({
+  markets,
+  collateral,
+  borrow,
+  stableSymbols,
+  directoryRouteKey,
+}: {
+  markets: ILoanMarket[];
+  collateral: IEarnAssetPick;
+  borrow: IEarnAssetPick;
+  stableSymbols: Set<string>;
+  directoryRouteKey?: string;
+}): ILoanMarket[] {
+  return markets.filter((entry) => {
+    const { networkId } = entry.market;
+    const isIn = (pick: IEarnAssetPick) => (asset: ISelectAsset) =>
+      isInAssetPick({
+        symbol: asset.token.symbol,
+        contractAddress: asset.token.address,
+        networkId,
+        pick,
+        stableSymbols,
+      });
+    const assets = getSelectAssets(entry, directoryRouteKey);
+    const lent = assets.borrow.filter(isIn(borrow));
+    return assets.collateral
+      .filter(isIn(collateral))
+      .some((supply) =>
+        lent.some(
+          (loan) => !isSameLoanAsset(supply.token.symbol, loan.token.symbol),
+        ),
+      );
+  });
+}
+
 // A token the selector lists once, gathering each network it is offered on:
 // the network's entry, for its own figures
 function gatherSelectToken({
@@ -363,7 +518,7 @@ function gatherSelectToken({
   borrowRate,
 }: {
   bySymbol: Map<string, IEarnAssetSelectToken>;
-  asset: IMarketAsset;
+  asset: ISelectAsset;
   market: IEarnDesktopMarketReserves['market'];
   stableSymbols: Set<string>;
   borrowRate?: number;
@@ -434,7 +589,7 @@ export function buildLoanSelectTokens({
   holdings,
 }: {
   directoryRouteKey?: string;
-  markets: IEarnDesktopMarketReserves[];
+  markets: ILoanMarket[];
   side: 'supply' | 'borrow';
   // The borrow side lists what is lent against it
   collateral?: IEarnAssetPick;
@@ -444,10 +599,10 @@ export function buildLoanSelectTokens({
 }): IEarnAssetSelectToken[] {
   const bySymbol = new Map<string, IEarnAssetSelectToken>();
   markets.forEach((entry) => {
-    const assets = getMarketAssets(
-      entry,
-      collateral?.kind === 'class' ? undefined : directoryRouteKey,
-    );
+    const assets = getSelectAssets(entry, directoryRouteKey, {
+      collateral: collateral?.kind !== 'class',
+      borrow: true,
+    });
     if (side === 'supply') {
       assets.collateral.forEach((asset) => {
         const lendsAgainst = assets.borrow.some(
@@ -714,18 +869,35 @@ export function getLoanBorrowOptions({
 export function pickLoanBorrowPick({
   markets,
   directoryRouteKey,
+  borrowReserveKey,
   collateral,
   current,
   stableSymbols,
   networkId,
 }: {
   directoryRouteKey?: string;
-  markets: IEarnDesktopMarketReserves[];
+  borrowReserveKey?: string;
+  markets: ILoanMarket[];
   collateral: IEarnAssetPick;
   current: IEarnAssetPick;
   stableSymbols: Set<string>;
   networkId?: string;
 }): IEarnAssetPick | undefined {
+  // Native reserves do not appear in the selector's contract list.
+  if (
+    borrowReserveKey &&
+    isWrappedSolBorrow(current) &&
+    current.networkId === networkId &&
+    buildLoanRoutesForPicks({
+      markets,
+      directoryRouteKey,
+      borrowReserveKey,
+      collateral,
+      borrow: current,
+      stableSymbols,
+    }).length
+  )
+    return current;
   const lent = scopeAssetSelectTokens(
     buildLoanSelectTokens({
       markets,
@@ -791,6 +963,13 @@ export type ILoanPositionAsset = IEarnDesktopLoanAsset;
 export type ILoanRouteFacts = {
   // No account on the market's network: nothing can be sent there
   hasAccount: boolean;
+  // The exact missing address an indexed wallet can create for this market.
+  createAddress?: {
+    walletId: string;
+    indexedAccountId: string;
+    networkId: string;
+    deriveType: IAccountDeriveTypes;
+  };
   // The account the market's transactions go out from
   networkAccountId?: string;
   // The network address whose position was used to calculate these facts.
@@ -821,6 +1000,15 @@ export type ILoanRouteFacts = {
   collateralOff?: boolean;
   // What the account can borrow of the loan's token now, in the currency
   borrowableNow: number;
+  // Absent on legacy responses. A missing field on a newer response is
+  // unknown, not proof that the account has no deficit or the buffer is zero.
+  borrowPower?: {
+    netFiat?: string;
+    bufferRatio?: string;
+    borrowFactor?: number;
+    availableTokens?: string;
+    maxLtv?: number | null;
+  };
   // What counts as collateral there, and what is borrowed
   collateralAssets: ILoanPositionAsset[];
   debtAssets: ILoanPositionAsset[];
@@ -847,15 +1035,12 @@ export type ILoanRouteBlock =
   | { kind: 'maxLtv'; maxLtv: number; ltv?: number };
 
 export type ILoanRouteMetrics = {
-  // In %; for the amounts once they are typed, at the chosen LTV before.
-  // With a position in the market, the whole position's after the plan, as
-  // the market's page reads it (demo 10-29); a fresh market's is the plan's
-  // own. None where the position would owe more than it holds
+  // Market cards compare the plan's own rate. The form shows the whole
+  // position after the plan. Neither has a rate without positive net value.
   netApy?: number;
   // The position's Net APY now, where the market has one
   netApyBefore?: number;
-  // What the collateral earns less what the loan costs in a year, in the
-  // currency: the plan's own, which ranks the markets
+  // The plan's annual income less borrowing costs, in the account currency.
   annualNet?: number;
   // Over the market's whole position: before and after
   healthFactorBefore?: number;
@@ -871,8 +1056,70 @@ export type ILoanRouteMetrics = {
   maxLtv?: number;
   // The most the market lends of the token after this supply, in its units
   maxBorrow?: number;
+  availableAmount?: string;
+  // Total additional supply needed to fill a deficit, in display currency.
+  supplyThreshold?: string;
   block?: ILoanRouteBlock;
 };
+
+function getLoanCapacity({
+  facts,
+  supply,
+  maxLtv,
+  borrowFactor,
+  borrowPrice,
+}: {
+  facts: ILoanRouteFacts;
+  supply: BigNumber;
+  maxLtv?: number;
+  borrowFactor: number;
+  borrowPrice: number;
+}) {
+  const power = facts.borrowPower;
+  const current =
+    power?.availableTokens === undefined
+      ? new BigNumber(facts.borrowableNow)
+      : new BigNumber(power.availableTokens).times(borrowPrice);
+  const backing = facts.collateralOff ? new BigNumber(0) : supply;
+  if (backing.gt(0) && (maxLtv === undefined || power?.maxLtv === null))
+    return undefined;
+  const added = backing.times(maxLtv ?? 0);
+  const net = new BigNumber(power?.netFiat ?? '');
+  const deficit = net.lt(0);
+  // Current per-asset capacity is already weighted and buffered. Only the
+  // incremental credit, after making up any deficit, needs those adjustments.
+  const incremental = deficit ? added.plus(net) : added;
+  const base = deficit ? new BigNumber(0) : current;
+  const missingTerms =
+    power &&
+    added.gt(0) &&
+    (!net.isFinite() ||
+      power.borrowFactor === undefined ||
+      (incremental.gt(0) && power.bufferRatio === undefined));
+  if (missingTerms) return undefined;
+  const multiplier = incremental.gt(0)
+    ? new BigNumber(1).minus(power?.bufferRatio ?? 0)
+    : new BigNumber(1);
+  const credit = base.plus(incremental.times(multiplier).div(borrowFactor));
+  // No deposit can unlock a loan while the market has nothing to lend.
+  const supplyThreshold =
+    deficit &&
+    credit.lte(0) &&
+    facts.liquidity !== 0 &&
+    !facts.collateralOff &&
+    maxLtv &&
+    maxLtv > 0
+      ? net.negated().div(maxLtv).toFixed(2, BigNumber.ROUND_CEIL)
+      : undefined;
+  // Liquidity caps the loan, not the risk limit of the position.
+  const limit = BigNumber.maximum(
+    0,
+    facts.liquidity === undefined
+      ? credit
+      : BigNumber.minimum(credit, facts.liquidity),
+  );
+  return { credit, limit, supplyThreshold };
+}
 
 export function getLoanRouteMetrics({
   route,
@@ -888,16 +1135,22 @@ export function getLoanRouteMetrics({
   borrowAmount: string;
   // The chosen LTV, a fraction; none once the loan is typed by hand
   ltvStage?: number;
-  // Comparing markets with nothing typed: the pair's own Net APY at the
-  // stage's LTV where the account holds a position too, as the Loans list
-  // works it out
+  // Compare the new supply and loan alone. Risk and capacity always use
+  // the full position, including the account's existing collateral and debt.
   comparesPair?: boolean;
 }): ILoanRouteMetrics {
-  const collateral = toNumber(collateralAmount);
-  const loan = toNumber(borrowAmount);
+  const supplyTokens = toDecimal(collateralAmount);
+  const loanTokens = toDecimal(borrowAmount);
+  const collateral = supplyTokens.toNumber();
+  const loan = loanTokens.toNumber();
+  const wantsLoan = loan > 0 || (collateral > 0 && (ltvStage ?? 0) > 0);
   const { supplyApy } = route.collateral;
   const liquidationLtv = facts?.liquidationLtv;
-  const { borrowApy, borrowFactor } = route.borrow;
+  const { borrowApy } = route.borrow;
+  const borrowFactor =
+    facts?.borrowPower?.borrowFactor ?? route.borrow.borrowFactor;
+  const maxLtv =
+    facts?.maxLtv === 0 ? 0 : (facts?.borrowPower?.maxLtv ?? facts?.maxLtv);
   const collateralPrice = facts?.collateralPrice;
   const borrowPrice = facts?.borrowPrice;
   const hasPrices = (collateralPrice ?? 0) > 0 && (borrowPrice ?? 0) > 0;
@@ -908,8 +1161,15 @@ export function getLoanRouteMetrics({
   const backingValue = facts?.collateralOff ? 0 : collateralValue;
 
   const metrics: ILoanRouteMetrics = {};
+  const buffer = facts?.borrowPower ? facts.borrowPower.bufferRatio : '0';
   const pairMaxLtv =
-    facts?.maxLtv !== undefined ? facts.maxLtv / borrowFactor : undefined;
+    maxLtv !== undefined && buffer !== undefined
+      ? new BigNumber(maxLtv)
+          .times(new BigNumber(1).minus(buffer))
+          .div(borrowFactor)
+          .toNumber()
+      : undefined;
+  let exceedsCredit = false;
   // A position in the market: its Net APY now, and after the plan joins it
   const hasPositionYield =
     Boolean(facts) &&
@@ -922,12 +1182,26 @@ export function getLoanRouteMetrics({
     });
   }
   if (collateralValue > 0 || loanValue > 0) {
-    const annualNet =
-      (collateralValue * supplyApy - loanValue * borrowApy) / 100;
-    const netValue = collateralValue - loanValue;
+    let netValue: number;
+    let annualNet: number;
+    if (comparesPair) {
+      // Subtract before rounding: the plan's net input and income can both
+      // be tiny differences between nearly equal amounts.
+      const supplied = supplyTokens.times(collateralPrice ?? 0);
+      const borrowed = loanTokens.times(borrowPrice ?? 0);
+      netValue = supplied.minus(borrowed).toNumber();
+      annualNet = supplied
+        .times(supplyApy)
+        .minus(borrowed.times(borrowApy))
+        .shiftedBy(-2)
+        .toNumber();
+    } else {
+      netValue = collateralValue - loanValue;
+      annualNet = (collateralValue * supplyApy - loanValue * borrowApy) / 100;
+    }
     metrics.annualNet = annualNet;
     metrics.netApy =
-      hasPositionYield && facts
+      !comparesPair && hasPositionYield && facts
         ? toLoanPositionNetApy({
             netValue: facts.positionNetValue + netValue,
             annualNet: facts.positionAnnualNet + annualNet,
@@ -939,7 +1213,8 @@ export function getLoanRouteMetrics({
   } else if (hasPositionYield && !comparesPair) {
     // Nothing typed: the position as it is
     metrics.netApy = metrics.netApyBefore;
-  } else {
+  } else if (!comparesPair || (collateral === 0 && loan === 0)) {
+    // A typed plan without prices has no comparable rate.
     const ltv = ltvStage ?? EARN_DESKTOP_LOAN_LTV;
     metrics.netApy = getLoanNetApy({ supplyApy, borrowApy, ltv });
     metrics.ltv = ltv;
@@ -966,14 +1241,23 @@ export function getLoanRouteMetrics({
         metrics.liquidationPrice = price > 0 ? price : undefined;
       }
     }
-    // What the account can borrow now needs no Max LTV: only what a new
-    // supply adds to it does
-    const canWeighBacking = facts.maxLtv !== undefined || backingValue === 0;
-    const backingBorrowable =
-      (backingValue * (facts.maxLtv ?? 0)) / borrowFactor;
-    if (canWeighBacking && borrowPrice) {
-      metrics.maxBorrow =
-        (facts.borrowableNow + backingBorrowable) / borrowPrice;
+    const capacity = borrowPrice
+      ? getLoanCapacity({
+          facts,
+          supply: supplyTokens.times(collateralPrice ?? 0),
+          maxLtv,
+          borrowFactor,
+          borrowPrice,
+        })
+      : undefined;
+    if (capacity && borrowPrice) {
+      const maximum = capacity.limit.div(borrowPrice);
+      metrics.maxBorrow = maximum.toNumber();
+      metrics.availableAmount = maximum
+        .decimalPlaces(Math.min(route.borrow.decimals, 8), BigNumber.ROUND_DOWN)
+        .toFixed();
+      metrics.supplyThreshold = capacity.supplyThreshold;
+      exceedsCredit = loanTokens.times(borrowPrice).gt(capacity.credit);
     }
     // The market pools the account's collateral and debt: the new loan's
     // LTV is the whole position's. Its limit is what the account can borrow
@@ -985,12 +1269,16 @@ export function getLoanRouteMetrics({
       }
       metrics.ltv =
         value > 0 ? (facts.debtValue + loanValue) / value : undefined;
-      if (canWeighBacking && value > 0) {
-        metrics.maxLtv =
-          (facts.debtValue + facts.borrowableNow + backingBorrowable) / value;
+      if (capacity && value > 0) {
+        metrics.maxLtv = BigNumber.maximum(
+          0,
+          capacity.credit.plus(facts.debtValue),
+        )
+          .div(value)
+          .toNumber();
       }
-    } else if (facts.maxLtv !== undefined) {
-      metrics.maxLtv = facts.maxLtv / borrowFactor;
+    } else if (capacity) {
+      metrics.maxLtv = pairMaxLtv;
     }
   }
 
@@ -1003,15 +1291,14 @@ export function getLoanRouteMetrics({
     facts?.collateralOff &&
     // A supply typed to back the loan wouldn't; a loan the rest of the
     // position covers doesn't need it
-    (collateral > 0 ||
-      (metrics.maxBorrow !== undefined &&
-        loan > metrics.maxBorrow * (1 + 1e-9)))
+    (collateral > 0 || exceedsCredit)
   ) {
     metrics.block = { kind: 'collateralOff' };
   } else if (
-    loan > 0 &&
+    wantsLoan &&
     (!facts ||
       !hasPrices ||
+      metrics.maxBorrow === undefined ||
       // A new supply backs the loan only at its known LTVs
       (collateral > 0 &&
         (facts.maxLtv === undefined || liquidationLtv === undefined)))
@@ -1020,19 +1307,21 @@ export function getLoanRouteMetrics({
     // what the account can borrow now, which needs the prices too
     metrics.block = { kind: 'dataUnavailable' };
   } else if (
-    loan > 0 &&
+    wantsLoan &&
     facts?.liquidity !== undefined &&
-    loanValue > facts.liquidity
+    (facts.liquidity === 0 ||
+      loanTokens.times(borrowPrice ?? 0).gt(facts.liquidity)) &&
+    !metrics.supplyThreshold
   ) {
     metrics.block = { kind: 'liquidity', liquidity: facts.liquidity };
   } else if (facts && loan > 0 && metrics.maxBorrow !== undefined) {
-    if (loan > metrics.maxBorrow * (1 + 1e-9)) {
-      const maxLtv = metrics.maxLtv ?? pairMaxLtv;
+    if (exceedsCredit) {
+      const limit = metrics.maxLtv ?? pairMaxLtv;
       // Over the limit with no Max LTV to name: the figures are missing
       metrics.block =
-        maxLtv === undefined
+        limit === undefined
           ? { kind: 'dataUnavailable' }
-          : { kind: 'maxLtv', maxLtv, ltv: metrics.ltv };
+          : { kind: 'maxLtv', maxLtv: limit, ltv: metrics.ltv };
     }
   } else if (
     facts &&
@@ -1078,6 +1367,8 @@ export function getLoanCardMetrics({
       collateralAmount,
       borrowAmount,
       ltvStage,
+      comparesPair:
+        toNumber(collateralAmount) > 0 || toNumber(borrowAmount) > 0,
     });
   }
   return getLoanRouteMetrics({
@@ -1112,18 +1403,20 @@ export function isLoanPlanStopped(
 }
 
 /**
- * The markets that can take the loan first, by what the plan earns a year
- * (the PRD's ranking; at one LTV it orders as Net APY does), then those that
- * can't, in the same order
+ * Available markets first, then gains before losses. Within each group
+ * compare the cards' unrounded rates, then yearly amounts separately.
  */
 export function rankLoanRoutes<
   T extends { route: ILoanRoute; metrics: ILoanRouteMetrics },
 >(items: T[]): T[] {
   const score = (item: T) =>
-    item.metrics.annualNet ?? item.metrics.netApy ?? Number.NEGATIVE_INFINITY;
+    item.metrics.netApy ?? item.metrics.annualNet ?? Number.NEGATIVE_INFINITY;
   return items.toSorted(
     (a, b) =>
       Number(Boolean(a.metrics.block)) - Number(Boolean(b.metrics.block)) ||
+      Math.sign(score(b)) - Math.sign(score(a)) ||
+      Number(a.metrics.netApy === undefined) -
+        Number(b.metrics.netApy === undefined) ||
       score(b) - score(a) ||
       a.route.marketLabel.localeCompare(b.route.marketLabel),
   );
@@ -1231,6 +1524,7 @@ export function getLoanForPositionLtv({
   newCollateralValue,
   borrowPrice,
   decimals,
+  availableAmount,
 }: {
   ltv: number;
   // The position's, in the currency
@@ -1239,14 +1533,19 @@ export function getLoanForPositionLtv({
   newCollateralValue: number;
   borrowPrice?: number;
   decimals: number;
+  availableAmount?: string;
 }) {
   const allCollateral = collateralValue + newCollateralValue;
   const loanValue = ltv * allCollateral - debtValue;
   if (!borrowPrice || !Number.isFinite(loanValue) || loanValue <= 0) {
     return '';
   }
+  const amount = new BigNumber(loanValue).div(borrowPrice);
+  if (availableAmount !== undefined && amount.gte(availableAmount)) {
+    return availableAmount === '0' ? '' : availableAmount;
+  }
   return roundLoan(
-    new BigNumber(loanValue).div(borrowPrice),
+    amount,
     getLoanPlaces({ collateralValue: allCollateral, borrowPrice, decimals }),
   );
 }
@@ -1307,7 +1606,8 @@ export function getLoanLtvBar({
   const liquidationLtv = facts
     ? facts.liquidationLtv
     : route.collateral.liquidationLtv;
-  const { borrowFactor } = route.borrow;
+  const borrowFactor =
+    facts?.borrowPower?.borrowFactor ?? route.borrow.borrowFactor;
   // A supply backs nothing while the collateral's switch is off, as in
   // getLoanRouteMetrics
   const backingValue = facts?.collateralOff ? 0 : newCollateralValue;
@@ -1451,15 +1751,19 @@ export function getLoanSteps({
   hasLoan,
   conversion,
   hasApproval,
+  emptyFormBorrowLimit,
 }: {
   hasCollateral: boolean;
   hasLoan: boolean;
+  // Only the idle button previews borrowing against existing collateral.
+  emptyFormBorrowLimit?: string;
   // What brings the collateral first: a swap, or a bridge from another
   // network; none where the wallet pays with the collateral itself
   conversion?: Exclude<ILoanPayPath, 'direct'>;
   hasApproval: boolean;
 }): ILoanStep[] {
   if (!hasCollateral && !hasLoan) {
+    if (toDecimal(emptyFormBorrowLimit).gt(0)) return ['borrow'];
     return conversion ? [conversion, 'supply', 'borrow'] : ['supply', 'borrow'];
   }
   const steps: ILoanStep[] = [];
@@ -1571,32 +1875,55 @@ export function hasLoanSupplySettled({
   );
 }
 
-export function loanOperationKey(
-  {
-    route,
-    networkAccountId,
-    accountAddress,
-  }: {
-    route: ILoanRoute;
-    networkAccountId: string;
-    accountAddress: string;
-  },
-  step: 'approval' | 'supply' | 'delegation' | 'borrow',
-) {
-  const networkId = route.market.networkId;
-  return JSON.stringify([
-    'loan-operation',
-    step,
-    networkAccountId,
-    networkId,
-    normalizeTaskAccountAddress(networkId, accountAddress),
-    route.market.provider.toLowerCase(),
-    normalizeTaskAccountAddress(networkId, route.market.marketAddress),
-    normalizeTaskAccountAddress(
+type ILoanOperationOwner = {
+  route: ILoanRoute;
+  networkAccountId: string;
+  accountAddress: string;
+};
+
+type ILoanOperationStep = 'approval' | 'supply' | 'delegation' | 'borrow';
+
+// Always claim the shared native scope for new Aave supplies. Older builds
+// could use the ERC20 scope, including in a borrow's source receipt. Read
+// that exact scope from either entrance and settle it in place.
+export function loanOperationKeys(
+  { route, networkAccountId, accountAddress }: ILoanOperationOwner,
+  step: ILoanOperationStep,
+): [string] | [string, string] {
+  const { market, collateral } = route;
+  const { networkId } = market;
+  const key = (reserve: string) =>
+    JSON.stringify([
+      'loan-operation',
+      step,
+      networkAccountId,
       networkId,
-      step === 'borrow' || step === 'delegation'
-        ? route.borrow.reserveAddress
-        : route.collateral.reserveAddress,
-    ),
-  ]);
+      normalizeTaskAccountAddress(networkId, accountAddress),
+      market.provider.toLowerCase(),
+      normalizeTaskAccountAddress(networkId, market.marketAddress),
+      normalizeTaskAccountAddress(networkId, reserve),
+    ]);
+  if (step === 'borrow' || step === 'delegation')
+    return [key(route.borrow.reserveAddress)];
+  if (isAaveWrappedNativeCollateralRoute(route))
+    return [key(''), key(collateral.reserveAddress)];
+  if (
+    !collateral.address &&
+    shouldUseAaveNativeGateway({
+      networkId,
+      providerName: market.provider,
+      reserveAddress: collateral.reserveAddress,
+    })
+  ) {
+    const wrapped = wrappedTokens.find((item) => item.networkId === networkId);
+    if (wrapped) return [key(''), key(wrapped.address)];
+  }
+  return [key(collateral.reserveAddress)];
+}
+
+export function loanOperationKey(
+  owner: ILoanOperationOwner,
+  step: ILoanOperationStep,
+) {
+  return loanOperationKeys(owner, step)[0];
 }

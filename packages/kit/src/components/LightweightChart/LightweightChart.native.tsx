@@ -43,6 +43,7 @@ import {
   buildNativeChartCrosshair,
   buildNativeChartScene,
   fitNativeScrubSessionLabels,
+  formatNativeChartPrice,
   getNativeChartHover,
 } from './native/chartScene';
 import { useChartTypeface } from './native/useChartTypeface';
@@ -134,7 +135,8 @@ export function LightweightChart(
     ],
   );
   const fontSize = config.fontSize ?? 12;
-  const typeface = useChartTypeface();
+  const { monospaceAxis } = props;
+  const typeface = useChartTypeface(monospaceAxis);
   const axisFont = useMemo(
     () =>
       typeface
@@ -148,8 +150,11 @@ export function LightweightChart(
     [typeface, fontSize, config.locale],
   );
   const digitWidth = useMemo(
-    () => getTradingViewNativeSkiaDigitWidth(axisFont),
-    [axisFont],
+    () =>
+      monospaceAxis && typeface
+        ? axisFont.getGlyphWidths(axisFont.getGlyphIDs('0'))[0]
+        : getTradingViewNativeSkiaDigitWidth(axisFont),
+    [axisFont, monospaceAxis, typeface],
   );
   const labelFontSize = nativeScrubOptions?.largePrice ? 16 : 14;
   const labelCharacters = useMemo(() => {
@@ -230,42 +235,71 @@ export function LightweightChart(
       }),
     [fontSize, config.locale, config.referenceLine?.title],
   );
-  const scene = useMemo(
-    () =>
-      buildNativeChartScene({
-        config,
-        width,
-        height,
-        measureText: (text, font) => {
-          if (font === 'priceAxis' && config.compactPriceAxis) {
-            // The canvas draws proportional figures. Include any right ink overhang.
-            const bounds = axisFont.measureText(text);
-            return Math.ceil(bounds.width + Math.max(0, bounds.x));
-          }
-          if (font === 'priceAxis')
-            return getTradingViewNativeSkiaPriceAxisLabelWidth(
-              text,
-              axisFont,
-              digitWidth,
-            );
-          if (font === 'tradingLineLabel')
-            return timeFont.measureText(text).width;
-          const measureFont =
-            font === 'referenceLineLabel' ? referenceFont : timeAxisFont;
-          return measureFont.measureText(text).width;
-        },
-      }),
-    [
+  const scene = useMemo(() => {
+    const measureCompactPrice = (text: string) => {
+      const bounds = axisFont.measureText(text);
+      const cellWidth = monospaceAxis ? Math.ceil(text.length * digitWidth) : 0;
+      return Math.max(
+        cellWidth,
+        Math.ceil(bounds.width + Math.max(0, bounds.x)),
+      );
+    };
+    // A fallback font can have a wider ellipsis. Reserve the wider badge
+    // for both prices until the monospace face is ready.
+    const last = config.data.at(-1);
+    const ref = config.referenceLine;
+    const boundPrice = ref?.axisLabelVisible
+      ? ref.price
+      : config.priceZone?.price;
+    const fallbackWidth =
+      monospaceAxis &&
+      !typeface &&
+      config.compactPriceAxis &&
+      config.showLastValue &&
+      last &&
+      boundPrice !== undefined
+        ? Math.max(
+            measureCompactPrice(formatNativeChartPrice(last.value, config)),
+            measureCompactPrice(formatNativeChartPrice(boundPrice, config)),
+          )
+        : 0;
+    return buildNativeChartScene({
       config,
       width,
       height,
-      axisFont,
-      digitWidth,
-      referenceFont,
-      timeAxisFont,
-      timeFont,
-    ],
-  );
+      measureText: (text, font) => {
+        // Ink bounds vary even for a fixed-width face. Size the badge by its cells.
+        if (font === 'priceAxis' && monospaceAxis && typeface) {
+          return Math.ceil(text.length * digitWidth);
+        }
+        if (font === 'priceAxis' && config.compactPriceAxis) {
+          return Math.max(fallbackWidth, measureCompactPrice(text));
+        }
+        if (font === 'priceAxis')
+          return getTradingViewNativeSkiaPriceAxisLabelWidth(
+            text,
+            axisFont,
+            digitWidth,
+          );
+        if (font === 'tradingLineLabel')
+          return timeFont.measureText(text).width;
+        const measureFont =
+          font === 'referenceLineLabel' ? referenceFont : timeAxisFont;
+        return measureFont.measureText(text).width;
+      },
+    });
+  }, [
+    config,
+    width,
+    height,
+    axisFont,
+    typeface,
+    digitWidth,
+    monospaceAxis,
+    referenceFont,
+    timeAxisFont,
+    timeFont,
+  ]);
   useEffect(() => {
     // An off-scale label can start listening after the plot has been measured.
     if (scene.plot.width > 0) onPlotWidthChange?.(scene.plot.width);

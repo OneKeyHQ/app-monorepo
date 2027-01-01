@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef } from 'react';
+
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
@@ -60,17 +62,27 @@ export function SimpleTpslPnl({
 export function SimplePositionTpsl({
   orders,
   position,
+  disabled,
   onEdit,
 }: {
   orders?: IPositionTpslOrders;
   position: IPerpsAssetPosition['position'];
+  disabled?: boolean;
   onEdit: () => void;
 }) {
   const intl = useIntl();
+  // The position tab is keyed by account and coin. Keep its last TP/SL
+  // values while the position is read-only, even if orders refresh first.
+  const lastOrders = useRef<IPositionTpslOrders | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!disabled) lastOrders.current = orders;
+  }, [disabled, orders]);
+  const displayedOrders = disabled ? lastOrders.current : orders;
   return (
     <>
       {(['tp', 'sl'] as const).map((kind) => {
-        const order = kind === 'tp' ? orders?.tpOrder : orders?.slOrder;
+        const order =
+          kind === 'tp' ? displayedOrders?.tpOrder : displayedOrders?.slOrder;
         const label = intl.formatMessage({
           id:
             kind === 'tp'
@@ -87,6 +99,8 @@ export function SimplePositionTpsl({
             gap="$3"
             accessibilityRole="button"
             {...simplePerpsEditableRowStyle}
+            disabled={disabled}
+            accessibilityState={{ disabled }}
             onPress={onEdit}
           >
             <SizableText flexShrink={1} size="$bodyMd" color="$textSubdued">

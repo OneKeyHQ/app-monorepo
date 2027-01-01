@@ -5,6 +5,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import { useBrowserAction } from '../../../states/jotai/contexts/discovery';
+import { isForceUpdateUiActive } from '../../../views/AppUpdate/hooks/forceUpdateSurfaces';
 import { DiscoveryBrowserProviderMirror } from '../../../views/Discovery/components/DiscoveryBrowserProviderMirror';
 
 import type useAppNavigation from '../../../hooks/useAppNavigation';
@@ -29,6 +30,8 @@ export function useNotificationDappNavigation(navigation: IAppNavigation) {
           navigation,
           useCurrentWindow: false,
           tabId: '',
+          shouldReturnToOrigin: false,
+          shouldContinue: () => !isForceUpdateUiActive(),
         });
       }
       openUrlExternal(url);

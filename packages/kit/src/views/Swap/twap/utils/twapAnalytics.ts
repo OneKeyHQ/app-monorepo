@@ -9,7 +9,7 @@ import type {
 } from '@onekeyhq/shared/src/logger/scopes/swap/scenes/swapTwap';
 import type { ISwapHistoryTradeAgainHandler } from '@onekeyhq/shared/src/routes/swap';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
-import type { ISwapReviewOpen } from '@onekeyhq/shared/types/swap/reviewAnalytics';
+import type { ITwapProtectionAnalytics } from '@onekeyhq/shared/types/swap/reviewAnalytics';
 import {
   COW_SWAP_PROVIDER_NAME,
   SWAP_TWAP_PROVIDER,
@@ -174,20 +174,12 @@ export function logTwapQuote(
   });
 }
 
-export function getProtectionRange(
-  percent: number,
-): ISwapReviewOpen['protectionRange'] {
-  if (percent < 1) return 'below1';
-  if (percent < 5) return '1to5';
-  if (percent < 15) return '5to15';
-  if (percent < 25) return '15to25';
-  if (percent < 40) return '25to40';
-  return '40plus';
-}
-
 // An attempt can stop without throwing (e.g. waiting for a wrap receipt).
 // Only count a recorded submission after the UI receives persistence acknowledgement.
-export function createTwapSubmissionTracker(reviewSessionId: string) {
+export function createTwapSubmissionTracker(
+  reviewSessionId: string,
+  protection: ITwapProtectionAnalytics,
+) {
   let attempt = 0;
   let recorded = false;
   return () => {
@@ -203,6 +195,7 @@ export function createTwapSubmissionTracker(reviewSessionId: string) {
         recorded = status === 'recorded';
         safelyLogSwapEvent(() =>
           defaultLogger.swap.swapTwap.swapTwapSubmitResult({
+            ...protection,
             reviewSessionId,
             attempt: currentAttempt,
             stage: this.stage,

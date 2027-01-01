@@ -7,8 +7,18 @@ on:
     types:
       - completed
   workflow_dispatch:
+    inputs:
+      confirm_large_diff:
+        description: 'Oversized OTA diffs only. Paste confirmation values from the failed run, separated by commas.'
+        type: string
+        required: false
   workflow_call:
     inputs:
+      private_fonts_artifact:
+        description: Encrypted font artifact from this run. Fetch fonts locally when omitted.
+        type: string
+        required: false
+        default: ''
       build_number:
         type: string
         required: true
@@ -80,11 +90,11 @@ permissions:
   actions: read
 
 jobs:
-  # Fetches the licensed brand font without running repository code; build
-  # jobs below restore it from an encrypted artifact.
+  # Standalone builds fetch their own fonts. A caller can supply the same-run artifact.
   private-fonts:
     if: >-
       ${{
+        !inputs.private_fonts_artifact &&
         (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
           github.event.workflow_run.head_repository.full_name == github.repository))
       }}
@@ -100,12 +110,17 @@ jobs:
       packages: read
       actions: read
     runs-on: ubuntu-24.04
+    env:
+      PRIVATE_FONTS_ARTIFACT: ${{ inputs.private_fonts_artifact || needs.private-fonts.outputs.artifact }}
     strategy:
       matrix:
         node-version: [24.x]
 
     if: >-
       ${{
+        !cancelled() &&
+        (needs.private-fonts.result == 'success' ||
+          (needs.private-fonts.result == 'skipped' && inputs.private_fonts_artifact != '')) &&
         (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
           github.event.workflow_run.head_repository.full_name == github.repository)) &&
         (!inputs.checkout_ref || (github.event_name == 'workflow_dispatch' &&
@@ -127,14 +142,14 @@ jobs:
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
       # verifies the result against this checkout's brand.lock.json.
       - name: Restore private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: env.PRIVATE_FONTS_ARTIFACT != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.private-fonts.outputs.artifact }}
+          name: ${{ env.PRIVATE_FONTS_ARTIFACT }}
           path: ${{ runner.temp }}/private-fonts-artifact
 
       - name: Decrypt private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: env.PRIVATE_FONTS_ARTIFACT != ''
         shell: bash
         env:
           FONTS_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -441,7 +456,7 @@ jobs:
         with:
           version: 1.3.1
 
-      - name: Pull Base Manifest and Generate Diff Bundle
+      - name: Pull Official OTA Base Bundle
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -521,12 +536,27 @@ jobs:
             exit 0
           fi
 
+          echo "ONEKEY_OTA_BASE_DIR=$BASE_DIR" >> "$GITHUB_ENV"
+
+      - name: Generate Diff Bundle
+        env:
+          PLATFORM: electron
+          CONFIRM_LARGE_DIFF: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.confirm_large_diff || '' }}
+        run: |
+          set -euo pipefail
+
+          BASE_DIR="${ONEKEY_OTA_BASE_DIR:-}"
+          if [ -z "$BASE_DIR" ]; then
+            echo "No verified OTA base bundle staged in ONEKEY_OTA_BASE_DIR; continuing with full-only archive."
+            exit 0
+          fi
+
           DIFF_ZIP_PATH="apps/desktop/bundle-zip/electron-diff-bundle.zip"
           DIFF_ZIP_INFO_PATH="apps/desktop/bundle-zip/electron-diff-bundle.json.info"
           DIFF_MANIFEST_INFO_PATH="apps/desktop/bundle-zip/electron.diff-manifest.json.info"
           DIFF_MANIFEST_PATH="apps/desktop/bundle-zip/diff-manifest.json"
 
-          if ! node development/scripts/generate-ota-diff-bundle.js \
+          node development/scripts/generate-ota-diff-bundle.js \
             --app-type electron \
             --app-version "$BUILD_APP_VERSION" \
             --base-app-version "$BUILD_APP_VERSION" \
@@ -538,9 +568,22 @@ jobs:
             --output-zip-path "$DIFF_ZIP_PATH" \
             --output-diff-zip-info-path "$DIFF_ZIP_INFO_PATH" \
             --output-diff-manifest-info-path "$DIFF_MANIFEST_INFO_PATH" \
-            --output-diff-manifest-path "$DIFF_MANIFEST_PATH"; then
-            echo "::warning::Optional diff bundle generation failed for desktop ${BUILD_APP_VERSION}; cleaning partial diff outputs and continuing with full-only archive."
-            rm -f "$DIFF_ZIP_PATH" "$DIFF_ZIP_INFO_PATH" "$DIFF_MANIFEST_INFO_PATH" "$DIFF_MANIFEST_PATH"
+            --output-diff-manifest-path "$DIFF_MANIFEST_PATH"
+          node development/scripts/verify-ota-diff-bundle.js electron "$BASE_DIR" apps/desktop/bundle-zip
+
+          # Keep the upload gate in the workflow even when the checkout predates it.
+          diff_bytes=$(wc -c < "$DIFF_ZIP_PATH")
+          mib=$((1024 * 1024))
+          if (( diff_bytes > 10 * mib )); then
+            commit=$(git rev-parse HEAD)
+            confirmation="${PLATFORM}@${commit}:$(((diff_bytes + mib - 1) / mib))MiB"
+            if [[ ",$CONFIRM_LARGE_DIFF," != *",$confirmation,"* ]]; then
+              message="$PLATFORM OTA diff is $diff_bytes bytes (>10 MiB). Review the size, then use Run workflow on the same commit with confirm_large_diff=$confirmation"
+              echo "::error::$message"
+              echo "$message" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            echo "Confirmed oversized OTA diff for $confirmation ($diff_bytes bytes)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: upload bundle
@@ -603,7 +646,7 @@ jobs:
   # qa-upload would otherwise run and fail at "Download QA upload metadata".
   qa-upload:
     needs: release-desktop-bundle
-    if: ${{ needs.release-desktop-bundle.result == 'success' }}
+    if: ${{ !cancelled() && needs.release-desktop-bundle.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Download QA upload metadata
@@ -635,6 +678,7 @@ jobs:
           path: ./bundle-zip
 
       - name: Upload QA Bundles
+        id: qa_upload
         uses: OneKeyHQ/actions/qa-bundle-upload@a11b54b3db245525ba8bfe5a3ed6d4245e634c87 # pin to SHA (OneKeyHQ/actions#111)
         with:
           server-url: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
@@ -643,3 +687,23 @@ jobs:
           commit-hash: ${{ steps.meta.outputs.commit }}
           branch: ${{ steps.meta.outputs.branch }}
           pr-title: ${{ steps.meta.outputs.commit_message }}
+
+      - name: Check QA bundle pairing
+        env:
+          RESULTS: ${{ steps.qa_upload.outputs.results }}
+          PLATFORM: electron
+        run: |
+          set -euo pipefail
+          if [ ! -f "./bundle-zip/$PLATFORM-diff-bundle.zip" ]; then
+            exit 0
+          fi
+          jq -e '
+            map(select(.isDiff != true)) as $full |
+            map(select(.isDiff == true)) as $diff |
+            ($full | length) == 1 and ($diff | length) == 1 and
+            $full[0].bundleVersion == $diff[0].bundleVersion and
+            $full[0].downloadUrl != $diff[0].diffDownloadUrl
+          ' <<< "$RESULTS" >/dev/null || {
+            echo "::error::Expected a $PLATFORM full and diff bundle with the same version and distinct URLs"
+            exit 1
+          }

@@ -99,9 +99,11 @@ function TotalCell({
         </SizableText>
       )}
       {action ? (
-        <XStack ai="center" gap="$1">
-          {figure}
-          {action}
+        <XStack ai="center" gap="$1" minWidth={0}>
+          <YStack flexShrink={1} minWidth={0}>
+            {figure}
+          </YStack>
+          <YStack flexShrink={0}>{action}</YStack>
         </XStack>
       ) : (
         figure
@@ -113,7 +115,7 @@ function TotalCell({
 
 /**
  * The two figures at the top of the page: what the user holds in OneKey DeFi
- * and what is owed to them (claimable + pending), plus the scope footnote.
+ * and the rewards available to claim, plus the scope footnote.
  * Once the server counts every position, Total earned sits under the first
  * figure (P150).
  */
@@ -149,7 +151,7 @@ export function PortfolioTotalsHeader({
       data: {
         description: {
           text: intl.formatMessage({
-            id: ETranslations.earn_portfolio_rewards_tooltip__desc,
+            id: ETranslations.defi_claimable_rewards,
           }),
         },
       },
@@ -181,7 +183,9 @@ export function PortfolioTotalsHeader({
           }
         />
         <TotalCell
-          label={intl.formatMessage({ id: ETranslations.earn_rewards })}
+          label={intl.formatMessage({
+            id: ETranslations.referral_earnings__title,
+          })}
           value={rewardsFiatValue}
           tooltip={rewardsTooltip}
           fill={!isTableLayout}

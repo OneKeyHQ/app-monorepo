@@ -190,4 +190,75 @@ describe('HardwareProcessingManager OneKey operation lease', () => {
     await active;
     expect(bestEffortOperation).not.toHaveBeenCalled();
   });
+
+  it('preempts an active background lease when a normal operation arrives', async () => {
+    const manager = new HardwareProcessingManager();
+    const backgroundStarted = createDeferred();
+    const backgroundAborted = createDeferred();
+    const order: string[] = [];
+
+    const background = manager.tryRunExclusiveOneKeyOperation({
+      deviceKey: 'device-1',
+      priority: 'background',
+      operation: async (lease) => {
+        order.push('bg:start');
+        lease.signal?.addEventListener(
+          'abort',
+          () => {
+            order.push('bg:aborted');
+            backgroundAborted.resolve();
+          },
+          { once: true },
+        );
+        backgroundStarted.resolve();
+        await backgroundAborted.promise;
+        order.push('bg:end');
+      },
+    });
+
+    await backgroundStarted.promise;
+    const main = manager.runExclusiveOneKeyOperation({
+      deviceKey: 'device-1',
+      operation: async () => {
+        order.push('main:run');
+      },
+    });
+
+    await Promise.all([background, main]);
+    expect(order).toEqual(['bg:start', 'bg:aborted', 'bg:end', 'main:run']);
+  });
+
+  it('does not preempt an active normal lease when another normal operation arrives', async () => {
+    const manager = new HardwareProcessingManager();
+    const activeStarted = createDeferred();
+    const releaseActive = createDeferred();
+    let aborted = false;
+
+    const active = manager.tryRunExclusiveOneKeyOperation({
+      deviceKey: 'device-1',
+      operation: async (lease) => {
+        lease.signal?.addEventListener(
+          'abort',
+          () => {
+            aborted = true;
+          },
+          { once: true },
+        );
+        activeStarted.resolve();
+        await releaseActive.promise;
+      },
+    });
+
+    await activeStarted.promise;
+    const competitor = manager.runExclusiveOneKeyOperation({
+      deviceKey: 'device-1',
+      operation: async () => 'done',
+    });
+
+    await Promise.resolve();
+    expect(aborted).toBe(false);
+    releaseActive.resolve();
+    await Promise.all([active, competitor]);
+    expect(aborted).toBe(false);
+  });
 });

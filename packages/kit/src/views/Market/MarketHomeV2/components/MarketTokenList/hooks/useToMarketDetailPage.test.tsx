@@ -101,6 +101,7 @@ jest.mock(
 
 jest.mock('@onekeyhq/components', () => ({
   getIsInPageTwoColumn: () => false,
+  isNativeTablet: () => false,
   Toast: { error: jest.fn() },
   s: (value: number) => value,
   rootNavigationRef: {
@@ -879,7 +880,6 @@ describe('useToDetailPage', () => {
     expect(preloadMarketDetailV2Page).toHaveBeenLastCalledWith({
       includeBodyModules: true,
       includeHeavyModules: true,
-      isStockRoute: true,
       layout: 'mobile',
     });
     mockedPlatformEnv.isExtensionUiPopup = true;
@@ -1305,7 +1305,6 @@ describe('useToDetailPage', () => {
     expect(preloadMarketDetailV2Page).toHaveBeenLastCalledWith({
       includeBodyModules: true,
       includeHeavyModules: true,
-      isStockRoute: false,
       layout: 'mobile',
     });
     mockedPlatformEnv.isExtensionUiPopup = true;

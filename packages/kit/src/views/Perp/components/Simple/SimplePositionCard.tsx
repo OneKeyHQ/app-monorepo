@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
@@ -7,6 +9,7 @@ import {
   SizableText,
   XStack,
   YStack,
+  getTokenValue,
   useInPageDialog,
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
@@ -29,7 +32,10 @@ import { simplePrice, simpleUsd } from '../../utils/simpleDisplay';
 import { showAdjustPositionMarginDialog } from '../OrderInfoPanel/AdjustPositionMarginModal';
 import { showSetTpslDialog } from '../OrderInfoPanel/SetTpslModal';
 
-import { SimpleLiquidationDistance } from './SimpleLiquidationDistance';
+import {
+  SimpleLiquidationDistance,
+  SimpleLiquidationDistanceRow,
+} from './SimpleLiquidationDistance';
 import { SimpleSideLabel } from './SimpleSideLabel';
 import { simplePerpsCardStyle, simplePerpsDividerStyle } from './simpleStyles';
 import { SimplePositionTpsl } from './SimpleTpsl';
@@ -60,12 +66,14 @@ export function SimplePositionCard({
   item,
   assetId,
   accountAddress,
+  syncing,
   onShare,
   tpslOrders,
 }: {
   item: IPerpsAssetPosition;
   assetId?: number;
   accountAddress: string | undefined;
+  syncing?: boolean;
   onShare: () => void;
   tpslOrders?: IPositionTpslOrders;
 }) {
@@ -84,7 +92,7 @@ export function SimplePositionCard({
       ? accountAddress
       : undefined;
   const editProtection = () => {
-    if (!owner) return;
+    if (!owner || syncing) return;
     void actions.current.showSetPositionTpslUI({
       tradingUiMode: 'simple',
       position,
@@ -120,6 +128,7 @@ export function SimplePositionCard({
             accessibilityLabel={intl.formatMessage({
               id: ETranslations.perps_share_position_title,
             })}
+            disabled={syncing}
             onPress={onShare}
           />
         </XStack>
@@ -206,19 +215,19 @@ export function SimplePositionCard({
           }
         />
         {owner ? (
-          <SimpleLiquidationDistance
-            variant="row"
+          <SimpleLiquidationDistanceRow
+            syncing={syncing}
             position={position}
             assetId={assetId}
-            accountAddress={owner}
           />
         ) : null}
         {position.leverage.type === 'isolated' ? (
           <SimpleValue
             testID="perps-simple-position-margin"
             actionIcon="PencilOutline"
+            disabled={syncing}
             onPress={() => {
-              if (!owner) return;
+              if (!owner || syncing) return;
               showAdjustPositionMarginDialog({
                 dialog,
                 expectedAccountAddress: owner,
@@ -237,6 +246,7 @@ export function SimplePositionCard({
         <SimplePositionTpsl
           orders={tpslOrders}
           position={position}
+          disabled={syncing}
           onEdit={editProtection}
         />
       </YStack>
@@ -257,6 +267,9 @@ export function SimplePositionSummary({
 }) {
   const intl = useIntl();
   const [{ hideValue }] = useSettingsValuePersistAtom();
+  // Keep the last layout while the liquidation badge is absent on resume.
+  const detailsHeight = useRef<number | undefined>(undefined);
+  const resumeHeight = accountAddress ? undefined : detailsHeight.current;
   const displayValue = (value: string) => (hideValue ? '****' : value);
   const { position } = item;
   const pnl = new BigNumber(position.unrealizedPnl);
@@ -320,6 +333,16 @@ export function SimplePositionSummary({
               flexWrap="wrap"
               flex={1}
               minWidth={0}
+              minHeight={resumeHeight}
+              alignContent={
+                resumeHeight &&
+                Math.round(resumeHeight) <= getTokenValue('$5', 'size')
+                  ? 'center'
+                  : undefined
+              }
+              onLayout={({ nativeEvent }) => {
+                detailsHeight.current = nativeEvent.layout.height;
+              }}
             >
               <SimpleSideLabel positionSize={position.szi} />
               <SizableText size="$bodySm" color="$textDisabled">

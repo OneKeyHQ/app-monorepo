@@ -1,13 +1,12 @@
-import { useMemo } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
-import { useAtomValue } from 'jotai';
+import { useStore } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 
 import {
   type ISpotAssetCtxEntry,
   spotAssetCtxsMapAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { globalAtomComputedR } from '@onekeyhq/kit-bg/src/states/jotai/utils';
 
 function isSpotAssetCtxEntryEqual(
   a: ISpotAssetCtxEntry | null,
@@ -58,17 +57,17 @@ function getOrCreateSpotAssetCtxByPairAtom(pairName: string) {
   return entry;
 }
 
-const { target: pausedSpotCtx } =
-  globalAtomComputedR<ISpotAssetCtxEntry | null>({ read: () => null });
-
 /**
  * One pair's entry of the spot asset contexts. The map changes with every
  * quote of any pair; this only changes when the pair's own fields do.
  */
 export function useSpotAssetCtxByPair(pairName: string, active = true) {
-  const selectedAtom = useMemo(
-    () => getOrCreateSpotAssetCtxByPairAtom(pairName),
-    [pairName],
+  const store = useStore();
+  const atom = getOrCreateSpotAssetCtxByPairAtom(pairName);
+  const subscribe = useCallback(
+    (notify: () => void) => (active ? store.sub(atom, notify) : () => {}),
+    [active, atom, store],
   );
-  return useAtomValue(active ? selectedAtom : pausedSpotCtx.atom());
+  const getSnapshot = useCallback(() => store.get(atom), [atom, store]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

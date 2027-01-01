@@ -7,6 +7,7 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from '@testing-library/react';
@@ -22,6 +23,8 @@ import { RewardCenterTestIDs } from '../testIDs';
 
 import { TronRewardCenterContent, clearTronPoolCache } from './RewardCenter';
 import { TronBenefitCard } from './SubsidyCenter/BenefitCard';
+import SubsidyCenterModal from './SubsidyCenter/SubsidyCenter';
+import { useSubsidyPanels } from './SubsidyCenter/subsidyCenterHooks';
 
 const mockConfirmAccountSelect = jest.fn(async (_params: unknown) => true);
 const mockWaitForAutoSelectUnlock = jest.fn(async () => undefined);
@@ -64,6 +67,33 @@ let mockInventoryFails = false;
 let mockTronAccountsInDb: (typeof mockAccount)[] = [];
 // Whether the page that hosts the view has the route focus.
 let mockIsFocused = true;
+const mockPush = jest.fn();
+const mockAddListener = jest.fn(
+  (
+    _name: string,
+    _listener: (event: {
+      data: { action: { type: string; source?: string } };
+      preventDefault: () => void;
+    }) => void,
+  ) => jest.fn(),
+);
+const mockMemberPanel = jest.fn<void, [string]>();
+let mockSignedIn = false;
+const mockLogin = jest.fn<Promise<void>, []>();
+
+let mockWide = false;
+let mockBottomInset = 0;
+const mockCloseDialog = jest.fn(async () => undefined);
+const mockShowDialog = jest.fn(
+  (_: {
+    title: string;
+    renderContent: ReactNode;
+    onConfirmText: string;
+    footerProps?: { pb?: string };
+    onConfirm: (args: { preventClose: () => void }) => Promise<void>;
+  }) => ({ close: mockCloseDialog }),
+);
+
 const mockPushModal = jest.fn();
 const mockResetField = jest.fn();
 const mockRedeem = jest.fn<Promise<IMockIssuanceResponse>, [unknown]>();
@@ -89,6 +119,10 @@ const mockDefer = {
   reset: jest.fn(),
 };
 
+jest.mock('react-native-safe-area-context', () => ({
+  initialWindowMetrics: { insets: { bottom: 34 } },
+}));
+
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
@@ -102,6 +136,12 @@ jest.mock('@onekeyhq/components', () => {
     children ?? null;
   const Null = () => null;
   return {
+    AnimatePresence: Passthrough,
+    NavBackButton: ({ onPress }: { onPress: () => void }) => (
+      <button type="button" onClick={onPress}>
+        Back
+      </button>
+    ),
     Notice: Null,
     Button: ({
       testID,
@@ -130,8 +170,32 @@ jest.mock('@onekeyhq/components', () => {
       return null;
     },
     NavCloseButton: Null,
-    Page: Object.assign(Passthrough, { Header: Null, Body: Passthrough }),
-    SizableText: Null,
+    Page: Object.assign(Passthrough, {
+      Header: ({
+        title,
+        headerLeft,
+        modalContentMaxWidth,
+        modalContentMaxHeight,
+      }: {
+        title: string;
+        headerLeft?: () => ReactNode;
+        modalContentMaxWidth?: number;
+        modalContentMaxHeight?: number;
+      }) => (
+        <header
+          data-width={modalContentMaxWidth}
+          data-height={modalContentMaxHeight}
+        >
+          {headerLeft?.()}
+          {title}
+        </header>
+      ),
+      Body: Passthrough,
+      Footer: Passthrough,
+    }),
+    SizableText: ({ children }: { children?: ReactNode }) => (
+      <span>{children}</span>
+    ),
     Skeleton: Object.assign(Null, { BodyLg: Null, BodySm: Null }),
     Stack: Passthrough,
     Toast: { error: jest.fn(), success: jest.fn() },
@@ -139,6 +203,10 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Passthrough,
     getCurrentVisibilityState: () => true,
     onVisibilityStateChange: () => () => {},
+    ScrollView: Passthrough,
+    useMedia: () => ({ gtMd: mockWide }),
+    useSafeAreaInsets: () => ({ bottom: mockBottomInset }),
+    useInModalDialog: () => ({ show: mockShowDialog }),
     useDeferredPromise: () => mockDefer,
     useNetInfo: () => ({ isRawInternetReachable: true }),
     useForm: () => ({
@@ -263,10 +331,64 @@ jest.mock(
   }),
 );
 
+jest.mock(
+  '../../../components/AccountSelector/AccountSelectorProvider',
+  () => ({
+    AccountSelectorProviderMirror: ({ children }: { children?: ReactNode }) =>
+      children,
+  }),
+);
+jest.mock('../../Setting/pages/Tab/useSettingsPageStyle', () => ({
+  useSettingsPageStyle: () => ({}),
+}));
+jest.mock('./SubsidyCenter/SubsidyRecords', () => ({
+  SubsidyRecentRecords: () => null,
+  SubsidySummaryIssue: () => null,
+}));
+jest.mock('./SubsidyCenter/useSubsidyRecords', () => ({
+  getSubsidyMemberId: () => undefined,
+  useSubsidyIdentity: () => undefined,
+  useSubsidyRecentHistory: () => ({}),
+  useSubsidySummary: () => ({}),
+}));
+jest.mock('./SubsidyCenter/DesktopSubsidyLayout', () => ({
+  DesktopSubsidyLayout: ({ activePanel }: { activePanel: string }) => {
+    mockMemberPanel(activePanel);
+    return <div data-testid="member-panel">{activePanel}</div>;
+  },
+}));
+jest.mock('./SubsidyCenter/InventoryProgress', () => ({
+  InventoryProgress: () => null,
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: {
+    ...jest.requireActual('@onekeyhq/shared/src/platformEnv').default,
+    isWeb: true,
+  },
+}));
+jest.mock('@react-navigation/core', () => ({
+  useNavigation: () => ({ addListener: mockAddListener }),
+  useIsFocused: () => true,
+  useRoute: () => ({}),
+}));
+jest.mock('./SubsidyCenter/EnergyArtwork', () => ({
+  EnergyArtwork: () => null,
+}));
+jest.mock('@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth', () => ({
+  useOneKeyAuth: () => ({ isLoggedIn: mockSignedIn, loginOneKeyId: mockLogin }),
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/Prime/components/oneKeyIdLoginToastUtils',
+  () => ({
+    showOneKeyIdLoginFailedToast: jest.fn(),
+  }),
+);
+
 jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({
-    pop: jest.fn(),
+    push: mockPush,
     pushModal: mockPushModal,
   }),
 }));
@@ -322,6 +444,238 @@ async function renderAndFlushSync() {
     }
   });
 }
+
+describe('narrow subsidy guest navigation', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockBottomInset = 0;
+  });
+
+  it('omits guest login labels and keeps the default footer without an inset', () => {
+    render(<SubsidyCenterModal />);
+    expect(
+      screen.queryAllByText(ETranslations.subsidy_login_required__title),
+    ).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('subsidy-tron-claim'));
+    expect(mockShowDialog.mock.calls[0][0].footerProps?.pb).toBeUndefined();
+  });
+
+  it.each([
+    [
+      'subsidy-tron-claim',
+      ETranslations.subsidy_tron_energy__title,
+      ETranslations.subsidy_daily_reset__desc,
+    ],
+    [
+      'subsidy-detail-multichain',
+      ETranslations.subsidy_multichain__title,
+      ETranslations.subsidy_coverage_rules__desc,
+    ],
+  ] as const)(
+    'previews %s and waits for the login button',
+    async (card, title, rule) => {
+      mockBottomInset = 34;
+      render(<SubsidyCenterModal />);
+      fireEvent.click(screen.getByTestId(card));
+      expect(mockShowDialog).toHaveBeenCalledTimes(1);
+      const [dialog] = mockShowDialog.mock.calls[0];
+      expect(dialog.title).toBe(title);
+      expect(dialog.footerProps?.pb).toBe('$2');
+      expect(dialog.onConfirmText).toBe(
+        ETranslations.sign_in_to_onekey_id__title,
+      );
+      render(<>{dialog.renderContent}</>);
+      expect(screen.getByText(rule)).toBeTruthy();
+      expect(mockLogin).not.toHaveBeenCalled();
+      expect(mockPush).not.toHaveBeenCalled();
+
+      const preventClose = jest.fn();
+      await act(async () => {
+        await dialog.onConfirm({ preventClose });
+      });
+      expect(preventClose).toHaveBeenCalledTimes(1);
+      expect(mockCloseDialog).toHaveBeenCalledTimes(1);
+      expect(mockLogin).toHaveBeenCalledTimes(1);
+      expect(mockCloseDialog.mock.invocationCallOrder[0]).toBeLessThan(
+        mockLogin.mock.invocationCallOrder[0],
+      );
+      expect(mockClaim).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('desktop subsidy guest navigation', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockWide = true;
+  });
+
+  afterEach(() => {
+    mockWide = false;
+    mockSignedIn = false;
+  });
+
+  it('keeps one sign-in button while opening and leaving both previews', () => {
+    render(<SubsidyCenterModal />);
+    const login = screen.getByTestId('subsidy-login');
+    for (const [card, title] of [
+      ['subsidy-tron-claim', ETranslations.subsidy_tron_energy__title],
+      ['subsidy-detail-multichain', ETranslations.subsidy_multichain__title],
+    ]) {
+      fireEvent.click(screen.getByTestId(card));
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(screen.getByText(title)).toBeTruthy();
+      expect(screen.getByTestId('subsidy-login')).toBe(login);
+      fireEvent.click(screen.getByText('Back'));
+      expect(
+        screen.getByText(ETranslations.subsidy_center__title),
+      ).toBeTruthy();
+      expect(screen.getByTestId('subsidy-login')).toBe(login);
+    }
+    expect(mockLogin).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['subsidy-tron-claim', ETranslations.subsidy_tron_energy__title],
+    ['subsidy-detail-multichain', ETranslations.subsidy_multichain__title],
+  ])('restores the %s preview after a narrow layout', (card, title) => {
+    const view = render(<SubsidyCenterModal />);
+    fireEvent.click(screen.getByTestId(card));
+    mockWide = false;
+    view.rerender(<SubsidyCenterModal />);
+    expect(screen.queryByText('Back')).toBeNull();
+    mockWide = true;
+    view.rerender(<SubsidyCenterModal />);
+    expect(screen.getByText(title)).toBeTruthy();
+    fireEvent.click(screen.getByText('Back'));
+    expect(screen.getByText(ETranslations.subsidy_center__title)).toBeTruthy();
+  });
+
+  it('returns on Esc without blocking dismissal of the parent modal', () => {
+    render(<SubsidyCenterModal />);
+    fireEvent.click(screen.getByTestId('subsidy-tron-claim'));
+    const [name, beforeRemove] = mockAddListener.mock.calls[0];
+    expect(name).toBe('beforeRemove');
+    const preventDefault = jest.fn();
+    act(() =>
+      beforeRemove({
+        data: { action: { type: 'GO_BACK', source: 'parent' } },
+        preventDefault,
+      }),
+    );
+    expect(preventDefault).not.toHaveBeenCalled();
+    act(() =>
+      beforeRemove({ data: { action: { type: 'GO_BACK' } }, preventDefault }),
+    );
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(ETranslations.subsidy_center__title)).toBeTruthy();
+  });
+
+  it.each([
+    ['overview', 'tron'],
+    ['subsidy-tron-claim', 'tron'],
+    ['subsidy-detail-multichain', 'multichain'],
+  ])(
+    'holds %s until the login dialog closes, then opens %s directly',
+    async (card, benefit) => {
+      let finishLogin!: () => void;
+      mockLogin.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishLogin = resolve;
+        }),
+      );
+      const view = render(<SubsidyCenterModal />);
+      if (card !== 'overview') fireEvent.click(screen.getByTestId(card));
+      const login = screen.getByTestId('subsidy-login');
+      fireEvent.click(login);
+      fireEvent.click(login);
+      expect(mockLogin).toHaveBeenCalledTimes(1);
+
+      // The auth atom updates before the dialog finishes its exit animation.
+      mockSignedIn = true;
+      await act(async () => {
+        view.rerender(<SubsidyCenterModal />);
+      });
+      expect(mockMemberPanel).not.toHaveBeenCalled();
+      expect(screen.getByTestId('subsidy-login')).toBe(login);
+      expect(screen.getByRole('banner').dataset).toMatchObject({
+        width: '440',
+        height: '440',
+      });
+
+      await act(async () => finishLogin());
+      expect(mockMemberPanel).toHaveBeenNthCalledWith(1, benefit);
+      expect(screen.getByTestId('member-panel').textContent).toBe(benefit);
+      expect(screen.getByRole('banner').dataset).toMatchObject({
+        width: '800',
+        height: '520',
+      });
+    },
+  );
+
+  it('resumes TRON once on the current layout after returning from sign-in', () => {
+    const { result, rerender } = renderHook(
+      ({ wide, canResume }) =>
+        useSubsidyPanels({ wide, canResume, opensTronClaim: false }),
+      { initialProps: { wide: true, canResume: false } },
+    );
+    const resume = result.current.resumeAfterLogin;
+    rerender({ wide: false, canResume: false });
+    act(() => resume('tron'));
+    expect(result.current.claimDialog.open).toBe(false);
+    rerender({ wide: false, canResume: true });
+    expect(result.current.claimDialog.open).toBe(true);
+    act(() => result.current.claimDialog.onClose());
+    rerender({ wide: false, canResume: false });
+    rerender({ wide: false, canResume: true });
+    expect(result.current.claimDialog.open).toBe(false);
+    act(() => resume('multichain'));
+    expect(result.current.activePanel).toBe('multichain');
+    expect(result.current.claimDialog.open).toBe(false);
+    rerender({ wide: true, canResume: true });
+    act(() => resume('tron'));
+    expect(result.current.activePanel).toBe('tron');
+    expect(result.current.claimDialog.open).toBe(false);
+  });
+
+  it.each([
+    ['subsidy-tron-claim', 'tron', ETranslations.subsidy_daily_reset__desc],
+    [
+      'subsidy-detail-multichain',
+      'multichain',
+      ETranslations.subsidy_coverage_rules__desc,
+    ],
+  ] as const)(
+    'previews %s before login and resumes the same benefit',
+    async (card, benefit, rule) => {
+      const view = render(<SubsidyCenterModal />);
+      const login = screen.getByTestId('subsidy-login');
+      fireEvent.click(screen.getByTestId(card));
+      expect(screen.getByText(rule)).toBeTruthy();
+      expect(mockLogin).not.toHaveBeenCalled();
+
+      mockLogin.mockRejectedValueOnce(new OneKeyLocalError('cancelled'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('subsidy-login'));
+      });
+      expect(mockLogin).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(rule)).toBeTruthy();
+      expect(screen.getByTestId('subsidy-login')).toBe(login);
+
+      mockLogin.mockResolvedValueOnce(undefined);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('subsidy-login'));
+      });
+      mockSignedIn = true;
+      await act(async () => {
+        view.rerender(<SubsidyCenterModal />);
+      });
+      expect(mockMemberPanel).toHaveBeenNthCalledWith(1, benefit);
+      expect(screen.getByTestId('member-panel').textContent).toBe(benefit);
+      expect(screen.queryByTestId('subsidy-login')).toBeNull();
+    },
+  );
+});
 
 describe('RewardCenter account selector sync', () => {
   beforeEach(() => {

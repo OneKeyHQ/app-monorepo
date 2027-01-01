@@ -3,6 +3,7 @@ import { bytesToHex } from '@noble/hashes/utils';
 import axios from 'axios';
 import BigNumber from 'bignumber.js';
 import { omit } from 'lodash';
+import uuid from 'react-native-uuid';
 
 import { isTaprootAddress } from '@onekeyhq/core/src/chains/btc/sdkBtc';
 import type { IAxiosResponse } from '@onekeyhq/shared/src/appApiClient/appApiClient';
@@ -19,7 +20,6 @@ import {
 } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors/errors/baseErrors';
-import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -127,7 +127,9 @@ import type {
   IEarnRegisterSignMessageResponse,
   IEarnRewardsPortfolioResponse,
   IEarnRewardsPortfolioStage,
+  IEarnServerClaimRequest,
   IEarnServerClaimRequestResult,
+  IEarnServerClaimSubmission,
   IEarnServerOrderDetail,
   IEarnServerOrderWaitResult,
   IEarnSponsorAction,
@@ -267,6 +269,17 @@ const loadBorrowActionServiceUtils = () =>
 // Earn server error code for "this account has nothing to claim for the
 // requested identity" (EEarnError.NoClaimableAmount).
 const EARN_ERROR_NO_CLAIMABLE_AMOUNT = 70_813;
+
+// EEarnError codes that explicitly reject the conversion. A busy order
+// (70906) or a changed claim allocation (70018) may still settle separately.
+const CLAIM_CONVERSION_REJECTIONS = new Set([
+  70_008, // MinAmountLimit
+  70_022, // InsufficientTokenAllowanceError
+  70_028, // InsufficientBalance
+  70_902, // UnitasPausedError
+  70_903, // UnitasRedeemLimitExceededError
+  70_905, // UnitasOrderFailedError
+]);
 
 type IEarnPortfolioEarningsScope = {
   accountId: string;
@@ -563,9 +576,10 @@ class ServiceStaking extends ServiceBase {
     string,
     {
       identity: string;
-      state: 'pending' | 'retryable' | 'sent';
+      state: 'pending' | 'retryable' | 'sent' | 'reconciling';
       guardHistory: boolean;
       order?: IAddEarnOrderParams;
+      deferredTx?: IChangedPendingTxInfo;
     }
   >();
 
@@ -4260,6 +4274,7 @@ class ServiceStaking extends ServiceBase {
     networkId,
     accountId,
     orderId,
+    expectedAccountAddress,
     intervalMs = 3000,
     timeoutMs = 5 * 60 * 1000,
     returnOnBroadcast = false,
@@ -4268,6 +4283,7 @@ class ServiceStaking extends ServiceBase {
     networkId: string;
     accountId: string;
     orderId: string;
+    expectedAccountAddress?: string;
     intervalMs?: number;
     timeoutMs?: number;
     returnOnBroadcast?: boolean;
@@ -4277,11 +4293,23 @@ class ServiceStaking extends ServiceBase {
     let order: IEarnServerOrderDetail | undefined;
     for (;;) {
       try {
-        order = await this.getEarnOrderDetail({
+        const detail = await this.getEarnOrderDetail({
           networkId,
           accountId,
           orderId,
+          expectedAccountAddress,
         });
+        // A stale detail must not settle the requested order or unlock retry.
+        if (
+          detail.orderId === orderId &&
+          detail.networkId === networkId &&
+          (!refreshScope ||
+            (typeof detail.provider === 'string' &&
+              detail.provider.toLowerCase() ===
+                refreshScope.provider.toLowerCase()))
+        ) {
+          order = detail;
+        }
       } catch {
         // transient network error: keep polling until the deadline
       }
@@ -4292,6 +4320,14 @@ class ServiceStaking extends ServiceBase {
           const account = await this.backgroundApi.serviceAccount
             .getAccount({ accountId, networkId })
             .catch(() => undefined);
+          if (
+            expectedAccountAddress &&
+            account?.address &&
+            normalizeEarnAddress(networkId, account.address) !==
+              normalizeEarnAddress(networkId, expectedAccountAddress)
+          ) {
+            return { status: 'accountChanged' };
+          }
           appEventBus.emit(EAppEventBusNames.EarnServerOrderSettled, {
             ...refreshScope,
             // Use the server provider key, also used by portfolio scopes.
@@ -4315,61 +4351,96 @@ class ServiceStaking extends ServiceBase {
     }
   }
 
+  private readonly activeClaimConversions = new Set<string>();
+
   /**
    * Asks the server to run a claim step itself (OK-61790, Unitas: converting
-   * the claimed USDu back to USDT) and returns the order to poll. It is called
+   * the claimed USDu back to USDT) and waits for the order. It is called
    * right after the claim transaction is broadcast, and until that transaction
    * is mined the server has nothing to convert and answers "no claimable
-   * amount": retry on that answer until the deadline. Running out of time is
-   * not a failure, the server converts on its own once the claim confirms.
-   * Any other error (allowance, redeem limit, vault paused, network) comes
-   * back as a rejection with the server's wording when it has one: the caller
-   * shows it in its own dialog, and an error thrown across the background
-   * bridge would also raise the global error toast.
+   * amount". Only that response permits another POST while we wait. Losing
+   * the response leaves the conversion unconfirmed (OK-70452).
    */
   @backgroundMethod()
   async requestServerExecutedClaim({
     intervalMs = 3000,
     timeoutMs = 90 * 1000,
     ...params
-  }: IStakeClaimBaseParams & {
-    identity: string;
+  }: IEarnServerClaimRequest & {
     intervalMs?: number;
     timeoutMs?: number;
   }): Promise<IEarnServerClaimRequestResult> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      try {
-        const resp = await this.buildClaimTransaction(params);
-        if (!resp.tx && resp.orderId) {
-          return { status: 'accepted', orderId: resp.orderId };
-        }
-        throw new OneKeyLocalError(
-          'Server-executed claim returned a transaction to sign',
-        );
-      } catch (error) {
-        const { code, message, className } =
-          (error as
-            | { code?: unknown; message?: unknown; className?: unknown }
-            | undefined) ?? {};
-        if (Number(code) !== EARN_ERROR_NO_CLAIMABLE_AMOUNT) {
-          // Only the server's own message is fit to show; anything else
-          // (network failure, local error) leaves the wording to the caller.
-          const isServerError =
-            className === EOneKeyErrorClassNames.OneKeyServerApiError;
-          return {
-            status: 'rejected',
-            ...(isServerError && typeof message === 'string' && message
-              ? { message }
-              : {}),
-          };
-        }
-      }
-      if (Date.now() >= deadline) {
-        return { status: 'timeout' };
-      }
-      await timerUtils.wait(intervalMs);
+    // Closing the dialog leaves submission and polling alive. A second entry must
+    // neither submit in parallel nor inherit another attempt's success.
+    // Two local wallet IDs can point at the same on-chain account.
+    const { accountId, ...request } = params;
+    const key = stringUtils.stableStringify({
+      ...request,
+      provider: params.provider.toLowerCase(),
+      vault: normalizeEarnAddress(params.networkId, params.vault),
+      expectedAccountAddress: normalizeEarnAddress(
+        params.networkId,
+        params.expectedAccountAddress,
+      ),
+    });
+    if (this.activeClaimConversions.has(key)) return { status: 'unconfirmed' };
+    this.activeClaimConversions.add(key);
+    try {
+      const submission = await this.submitClaimConversion(
+        params,
+        intervalMs,
+        timeoutMs,
+      );
+      if (submission.status !== 'accepted') return submission;
+      // Keep the same submission guard through polling, even if the UI
+      // closes. A polling failure must never retry the POST.
+      return await this.waitForServerExecutedOrder({
+        networkId: params.networkId,
+        accountId,
+        expectedAccountAddress: params.expectedAccountAddress,
+        orderId: submission.orderId,
+        refreshScope: { provider: params.provider, vault: params.vault },
+      });
+    } finally {
+      this.activeClaimConversions.delete(key);
     }
+  }
+
+  private async submitClaimConversion(
+    params: IEarnServerClaimRequest,
+    intervalMs: number,
+    timeoutMs: number,
+  ): Promise<IEarnServerClaimSubmission> {
+    const deadline = Date.now() + timeoutMs;
+    do {
+      try {
+        const { tx, orderId } = await this.buildClaimTransaction(params);
+        // The order detail endpoint requires a UUID.
+        if (tx !== null || !orderId || !uuid.validate(orderId)) {
+          return { status: 'unconfirmed' };
+        }
+        return { status: 'accepted', orderId };
+      } catch (error) {
+        // The interceptor also wraps HTTP failures as OneKeyServerApiError.
+        if (
+          !(error instanceof OneKeyServerApiError) ||
+          error.httpStatusCode !== 200
+        ) {
+          return { status: 'unconfirmed' };
+        }
+        const code = Number(error.code);
+        if (CLAIM_CONVERSION_REJECTIONS.has(code)) {
+          return { status: 'rejected', message: error.message };
+        }
+        if (code !== EARN_ERROR_NO_CLAIMABLE_AMOUNT) {
+          return { status: 'unconfirmed' };
+        }
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await timerUtils.wait(Math.min(intervalMs, remaining));
+    } while (Date.now() < deadline);
+    return { status: 'timeout' };
   }
 
   @backgroundMethod()
@@ -4592,20 +4663,51 @@ class ServiceStaking extends ServiceBase {
       });
     }
     if (attemptId) {
-      if (
-        guardHistory &&
-        remoteStatus === 'synced' &&
-        order.status === EDecodedTxStatus.Pending
-      ) {
-        // EarnOrders retains this attempt for durable duplicate detection.
-        this.earnOrderRecordAttempts.delete(attemptId);
-      } else {
-        this.earnOrderRecordAttempts.set(attemptId, {
-          identity,
-          guardHistory,
-          order: recoveryOrder,
-          state: 'sent',
-        });
+      const currentAttempt = this.earnOrderRecordAttempts.get(attemptId);
+      if (currentAttempt) {
+        const deferredTx = currentAttempt.deferredTx;
+        const effectiveIdentity = currentAttempt.identity;
+        const effectiveOrder = currentAttempt.order ?? recoveryOrder;
+        const latestTxId =
+          effectiveOrder?.txId ?? (order as IEarnOrderItem).txId;
+        const normalizeTx = (value: string) =>
+          networkUtils.isEvmNetwork({ networkId: order.networkId })
+            ? value.toLowerCase()
+            : value;
+        const matchingDeferredTx =
+          deferredTx && normalizeTx(deferredTx.txId) === normalizeTx(latestTxId)
+            ? deferredTx
+            : undefined;
+        if (
+          guardHistory &&
+          remoteStatus === 'synced' &&
+          order.status === EDecodedTxStatus.Pending
+        ) {
+          // EarnOrders retains this attempt for durable duplicate detection.
+          this.earnOrderRecordAttempts.delete(attemptId);
+          if (matchingDeferredTx) {
+            await this.updateEarnOrder({ txs: [matchingDeferredTx] });
+          }
+        } else {
+          const sentAttempt = {
+            identity: effectiveIdentity,
+            guardHistory,
+            order: effectiveOrder,
+            state: 'sent' as const,
+          };
+          this.earnOrderRecordAttempts.set(attemptId, sentAttempt);
+          if (matchingDeferredTx && guardHistory) {
+            await this.recoverGuardedEthenaOrder({
+              order: {
+                ...(order as IEarnOrderItem),
+                txId: latestTxId,
+                recordAttemptId: attemptId,
+              },
+              tx: matchingDeferredTx,
+              attempt: sentAttempt,
+            }).catch(() => false);
+          }
+        }
       }
     }
     return {
@@ -4630,7 +4732,7 @@ class ServiceStaking extends ServiceBase {
     tx: IChangedPendingTxInfo;
     attempt: {
       identity: string;
-      state: 'pending' | 'retryable' | 'sent';
+      state: 'pending' | 'retryable' | 'sent' | 'reconciling';
     };
   }) {
     if (
@@ -4640,6 +4742,24 @@ class ServiceStaking extends ServiceBase {
       !order.recordAttemptId
     )
       return false;
+    if (attempt.state === 'reconciling') {
+      return false;
+    }
+    if (attempt.state === 'pending') {
+      if (
+        attempt.identity ===
+        JSON.stringify([order.networkId, order.orderId, order.txId])
+      ) {
+        const current = this.earnOrderRecordAttempts.get(order.recordAttemptId);
+        if (current?.state === 'pending') {
+          this.earnOrderRecordAttempts.set(order.recordAttemptId, {
+            ...current,
+            deferredTx: tx,
+          });
+        }
+      }
+      return false;
+    }
     if (attempt.state === 'retryable') {
       await this.addEarnOrder(
         {
@@ -4665,6 +4785,149 @@ class ServiceStaking extends ServiceBase {
       orderId: order.orderId,
       recordAttemptId: order.recordAttemptId,
     });
+  }
+
+  @backgroundMethod()
+  async hasUnreconciledEthenaUnstake({
+    accountId,
+    networkId,
+    expectedAccountAddress,
+  }: {
+    accountId: string;
+    networkId: string;
+    expectedAccountAddress?: string;
+  }) {
+    const hasAnyGuarded = Array.from(
+      this.earnOrderRecordAttempts.values(),
+    ).some((entry) => entry.guardHistory);
+    if (!hasAnyGuarded || !networkUtils.isEvmNetwork({ networkId })) {
+      return false;
+    }
+    const [xpub, accountAddress] = await Promise.all([
+      this.backgroundApi.serviceAccount.getAccountXpub({
+        accountId,
+        networkId,
+      }),
+      this.backgroundApi.serviceAccount.getAccountAddressForApi({
+        accountId,
+        networkId,
+      }),
+    ]);
+    if (!accountAddress) return false;
+    if (
+      expectedAccountAddress &&
+      accountAddress.toLowerCase() !== expectedAccountAddress.toLowerCase()
+    ) {
+      return true;
+    }
+    const preReadIdentities = new Map(
+      Array.from(this.earnOrderRecordAttempts.entries())
+        .filter(([, entry]) => entry.guardHistory)
+        .map(([id, entry]) => [id, entry.identity]),
+    );
+    if (!preReadIdentities.size) return false;
+    const { localHistory } = this.backgroundApi.simpleDb;
+    const params = { networkId, accountAddress, xpub };
+    const [pendingTxs, confirmedTxs] = await Promise.all([
+      localHistory.getAccountLocalHistoryPendingTxs(params),
+      localHistory.getAccountLocalHistoryConfirmedTxs(params),
+    ]);
+    const guardedEntries = Array.from(
+      this.earnOrderRecordAttempts.entries(),
+    ).filter(([, entry]) => entry.guardHistory);
+    for (const [attemptId, entry] of guardedEntries) {
+      const preIdentity = preReadIdentities.get(attemptId);
+      if (!preIdentity || preIdentity !== entry.identity) {
+        return true;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(entry.identity);
+      } catch {
+        parsed = undefined;
+      }
+      if (
+        Array.isArray(parsed) &&
+        parsed[0] === networkId &&
+        typeof parsed[1] === 'string' &&
+        typeof parsed[2] === 'string'
+      ) {
+        const [, , txId] = parsed as [string, string, string];
+        const normalizedTxId = txId.toLowerCase();
+        const pendingMatch = pendingTxs.find(
+          (item) =>
+            item.replacedType !== EReplaceTxType.Cancel &&
+            item.decodedTx.networkId === networkId &&
+            item.decodedTx.txid.toLowerCase() === normalizedTxId,
+        );
+        if (pendingMatch) {
+          return true;
+        }
+        const confirmedMatch = confirmedTxs.find(
+          (item) =>
+            item.replacedType !== EReplaceTxType.Cancel &&
+            item.decodedTx.networkId === networkId &&
+            item.decodedTx.txid.toLowerCase() === normalizedTxId,
+        );
+        if (!confirmedMatch) {
+          if (
+            this.earnOrderRecordAttempts.get(attemptId)?.identity !==
+            entry.identity
+          ) {
+            return true;
+          }
+        } else {
+          const finalStatus =
+            confirmedMatch.decodedTx.status === EDecodedTxStatus.Failed
+              ? EDecodedTxStatus.Failed
+              : EDecodedTxStatus.Confirmed;
+          if (entry.state === 'pending' || entry.state === 'reconciling') {
+            if (finalStatus === EDecodedTxStatus.Confirmed) return true;
+          } else {
+            const order =
+              (await this.backgroundApi.simpleDb.earnOrders.getOrderByTxId(
+                txId,
+              )) ??
+              (entry.order
+                ? ({
+                    ...entry.order,
+                    recordAttemptId: attemptId,
+                  } as IEarnOrderItem)
+                : undefined);
+            const latestEntry = this.earnOrderRecordAttempts.get(attemptId);
+            if (latestEntry && latestEntry.identity !== entry.identity) {
+              return true;
+            }
+            if (order) {
+              const reconciled = await this.recoverGuardedEthenaOrder({
+                order,
+                tx: {
+                  txId,
+                  networkId,
+                  accountId,
+                  status: finalStatus,
+                },
+                attempt: entry,
+              }).catch(() => false);
+              if (!reconciled && finalStatus === EDecodedTxStatus.Confirmed) {
+                return true;
+              }
+            } else if (finalStatus === EDecodedTxStatus.Confirmed) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    for (const [attemptId, entry] of this.earnOrderRecordAttempts.entries()) {
+      if (
+        entry.guardHistory &&
+        preReadIdentities.get(attemptId) !== entry.identity
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @backgroundMethod()
@@ -4704,7 +4967,7 @@ class ServiceStaking extends ServiceBase {
       return false;
     }
     // A history update and an explicit retry can observe the same unreported order.
-    const lease = { ...attempt, state: 'pending' as const };
+    const lease = { ...attempt, state: 'reconciling' as const };
     this.earnOrderRecordAttempts.set(recordAttemptId, lease);
     let finalized = false;
     try {
@@ -5058,6 +5321,58 @@ class ServiceStaking extends ServiceBase {
         attempt.state === 'sent'
       )
         this.earnOrderRecordAttempts.delete(params.expectedRecordAttemptId);
+    } else if (result.order.recordAttemptId) {
+      const attemptId = result.order.recordAttemptId;
+      const attempt = this.earnOrderRecordAttempts.get(attemptId);
+      if (attempt?.guardHistory) {
+        const normalize = (value: string) =>
+          networkUtils.isEvmNetwork({ networkId: result.order!.networkId })
+            ? value.toLowerCase()
+            : value;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(attempt.identity);
+        } catch {
+          parsed = undefined;
+        }
+        const matchesReplaced =
+          Array.isArray(parsed) &&
+          parsed[0] === result.order.networkId &&
+          parsed[1] === result.order.orderId &&
+          typeof parsed[2] === 'string' &&
+          (normalize(parsed[2]) === normalize(params.currentTxId) ||
+            Boolean(
+              result.order.previousTxIds?.some(
+                (prev) => normalize(prev) === normalize(parsed[2] as string),
+              ),
+            ));
+        if (matchesReplaced) {
+          if (params.status === EDecodedTxStatus.Removed) {
+            this.earnOrderRecordAttempts.delete(attemptId);
+          } else if (
+            params.newTxId &&
+            params.status === EDecodedTxStatus.Pending
+          ) {
+            const nextTxId = result.order.txId;
+            this.earnOrderRecordAttempts.set(attemptId, {
+              ...attempt,
+              identity: JSON.stringify([
+                result.order.networkId,
+                result.order.orderId,
+                nextTxId,
+              ]),
+              order: attempt.order
+                ? { ...attempt.order, txId: nextTxId }
+                : undefined,
+              deferredTx:
+                attempt.deferredTx &&
+                normalize(attempt.deferredTx.txId) === normalize(nextTxId)
+                  ? attempt.deferredTx
+                  : undefined,
+            });
+          }
+        }
+      }
     }
     defaultLogger.staking.order.updateOrderStatusByTxId({
       status: params.status,
@@ -5625,6 +5940,22 @@ class ServiceStaking extends ServiceBase {
   }) {
     return loadBorrowActionServiceUtils().then((utils) =>
       utils.borrowBuildApproveDelegationTransaction(this, params),
+    );
+  }
+
+  @backgroundMethod()
+  borrowBuildMorphoAuthorizationTransaction(params: {
+    networkId: string;
+    provider: string;
+    marketAddress: string;
+    reserveAddress: string;
+    accountId: string;
+    expectedAccountAddress?: string;
+    action: 'borrow' | 'withdraw';
+    amount: string;
+  }) {
+    return loadBorrowActionServiceUtils().then((utils) =>
+      utils.borrowBuildMorphoAuthorizationTransaction(this, params),
     );
   }
 

@@ -16,7 +16,10 @@ import {
 import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { usePerpsActivePositionAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import { usePerpsTradingUiMode } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
+import {
+  usePerpsSavedTradingUiMode,
+  usePerpsTradingUiMode,
+} from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
 import {
   useAccountIsAutoCreatingAtom,
   useIndexedAccountAddressCreationStateAtom,
@@ -25,6 +28,7 @@ import {
   usePerpsActiveAccountAtom,
   usePerpsActiveAccountStatusAtom,
   usePerpsComputedAccountValueAtom,
+  usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import { DOWNLOAD_MOBILE_APP_URL } from '@onekeyhq/shared/src/config/appConfig';
@@ -32,7 +36,10 @@ import { FLOAT_NAV_BAR_Z_INDEX } from '@onekeyhq/shared/src/consts/zIndexConsts'
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { consumePerpPageEnterSource } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
-import type { EPerpPageEnterSource } from '@onekeyhq/shared/src/logger/scopes/perp/type';
+import type {
+  EPerpPageEnterSource,
+  IPerpTradingModeAnalytics,
+} from '@onekeyhq/shared/src/logger/scopes/perp/type';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes/tab';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
@@ -58,6 +65,7 @@ import {
 } from '../layouts/PerpMobilePagerLayout';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
+import { useIsPerpPairOverOtherTab } from '../PerpTabLayout/perpTabLayoutState';
 import { PerpSimpleLayout } from '../router/simplePerpPages';
 import { PerpTestIDs } from '../testIDs';
 import {
@@ -114,7 +122,8 @@ function PerpBodyContent() {
 }
 
 function PerpAnalyticsTracker() {
-  const isFocused = useIsFocused();
+  const isPairOverOtherTab = useIsPerpPairOverOtherTab();
+  const isFocused = useIsFocused() || isPairOverOtherTab;
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
   const [accountIsAutoCreating] = useAccountIsAutoCreatingAtom();
   const [indexedAccountAddressCreationState] =
@@ -124,36 +133,58 @@ function PerpAnalyticsTracker() {
   const [computedAccountValue] = usePerpsComputedAccountValueAtom();
   const [positionsState] = usePerpsActivePositionAtom();
   const [abstractionMode] = usePerpsAbstractionModeAtom();
-  const walletTypeRef = useRef(activePerpsAccount.walletType);
-  walletTypeRef.current = activePerpsAccount.walletType;
+  const tradingUiMode = usePerpsSavedTradingUiMode();
+  const [{ mobileTradingModeOrigin, mobileTradingModeSource }] =
+    usePerpsCustomSettingsAtom();
   const firedRef = useRef(false);
   const trackedAccountSnapshotsRef = useRef(new Set<string>());
   const [pageSession, setPageSession] = useState<{
     source: EPerpPageEnterSource;
   }>();
 
-  useFocusEffect(
-    useCallback(() => {
-      if (!firedRef.current) {
-        firedRef.current = true;
-        trackedAccountSnapshotsRef.current.clear();
-        const source = consumePerpPageEnterSource();
-        setPageSession({ source });
-        defaultLogger.perp.common.perpPageView({
-          source,
-          walletType: walletTypeRef.current ?? 'unknown',
-        });
-      }
-      return () => {
-        firedRef.current = false;
-        resetPerpsRecallImpressions();
-      };
-    }, []),
+  const startPageSession = useCallback(() => {
+    if (!firedRef.current) {
+      firedRef.current = true;
+      trackedAccountSnapshotsRef.current.clear();
+      const source = consumePerpPageEnterSource();
+      setPageSession({ source });
+    }
+    return () => {
+      firedRef.current = false;
+      // The next visit has a source of its own, which its events wait for.
+      setPageSession(undefined);
+      resetPerpsRecallImpressions();
+    };
+  }, []);
+  useFocusEffect(startPageSession);
+  useEffect(
+    () => (isPairOverOtherTab ? startPageSession() : undefined),
+    [isPairOverOtherTab, startPageSession],
   );
 
+  // A mode change during a visit must not create another page view.
+  const reportedSession = useRef<typeof pageSession>(undefined);
   useEffect(() => {
-    if (!isFocused || !pageSession) {
+    if (!isFocused || !pageSession || !tradingUiMode) {
       return;
+    }
+    const origin = platformEnv.isNative
+      ? (mobileTradingModeOrigin ?? 'saved')
+      : 'platformDefault';
+    const modeInfo: IPerpTradingModeAnalytics = {
+      tradingUiMode,
+      tradingUiModeOrigin: origin,
+      tradingUiModeSource: platformEnv.isNative
+        ? (mobileTradingModeSource ?? origin)
+        : origin,
+    };
+    if (reportedSession.current !== pageSession) {
+      reportedSession.current = pageSession;
+      defaultLogger.perp.common.perpPageView({
+        source: pageSession.source,
+        walletType: activePerpsAccount.walletType ?? 'unknown',
+        ...modeInfo,
+      });
     }
     if (
       !activePerpsAccount.accountAddress &&
@@ -190,7 +221,7 @@ function PerpAnalyticsTracker() {
       return;
     }
     trackedAccountSnapshotsRef.current.add(accountKey);
-    defaultLogger.perp.common.perpAccountStatus(params);
+    defaultLogger.perp.common.perpAccountStatus({ ...params, ...modeInfo });
   }, [
     abstractionMode,
     activePerpsAccount.accountAddress,
@@ -202,6 +233,9 @@ function PerpAnalyticsTracker() {
     computedAccountValue,
     isFocused,
     indexedAccountAddressCreationState?.indexedAccountId,
+    mobileTradingModeOrigin,
+    mobileTradingModeSource,
+    tradingUiMode,
     pageSession,
     perpsAccountStatus,
     positionsState,

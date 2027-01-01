@@ -1,8 +1,13 @@
 import type { IModalFlowNavigatorConfig } from '@onekeyhq/components';
+import { primePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/prime';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IModalRewardCenterParamList } from '@onekeyhq/shared/src/routes';
 import { EModalRewardCenterRoutes } from '@onekeyhq/shared/src/routes';
 
 import { LazyLoadPage } from '../../../components/LazyLoadPage';
+
+import { subsidyGuestModalSize, subsidyModalSize } from './subsidyModalSize';
 
 const SubsidyCenterModal = LazyLoadPage(
   () => import('../pages/SubsidyCenter/SubsidyCenter'),
@@ -11,11 +16,6 @@ const SubsidyCenterModal = LazyLoadPage(
 const SubsidyHistoryModal = LazyLoadPage(
   () => import('../pages/SubsidyCenter/SubsidyHistory'),
 );
-
-const subsidyModalSize = {
-  modalContentMaxWidth: 800,
-  modalContentMaxHeight: 520,
-};
 
 export const RewardCenterStack: IModalFlowNavigatorConfig<
   EModalRewardCenterRoutes,
@@ -26,7 +26,15 @@ export const RewardCenterStack: IModalFlowNavigatorConfig<
     component: SubsidyCenterModal,
     rewrite: '/reward-center',
     exact: true,
-    ...subsidyModalSize,
+    // Size the lazy page on entry. Once mounted, Page.Header keeps the size
+    // in sync with the visible layout while the login dialog closes.
+    options: () => {
+      if (platformEnv.isNative) return subsidyModalSize;
+      const user = jotaiDefaultStore.get(primePersistAtom.atom());
+      return user.isLoggedIn && user.isLoggedInOnServer
+        ? subsidyModalSize
+        : subsidyGuestModalSize;
+    },
   },
   {
     name: EModalRewardCenterRoutes.SubsidyHistory,

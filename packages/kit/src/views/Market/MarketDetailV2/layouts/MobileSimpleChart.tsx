@@ -26,7 +26,10 @@ import {
   hasStockSimpleChartSessions,
   useStockSimpleChartSelection,
 } from '../components/StockSimpleChart';
-import { useStockDetail } from '../hooks/StockDetailContext';
+import {
+  type IStockChartSelectionRef,
+  useStockDetail,
+} from '../hooks/StockDetailContext';
 import { useStockPriceSource } from '../hooks/useStockPriceSource';
 
 import { MARKET_SIMPLE_CHART_RANGE_LABEL_IDS } from './components/marketSimpleChartConstants';
@@ -114,11 +117,15 @@ export function MobileChartModeControl() {
 }
 
 export function MobileSimpleChart({
+  chartSelectionRef,
   marketAssetId,
   onChartShown,
+  tokenScopeKey,
 }: {
+  chartSelectionRef?: IStockChartSelectionRef;
   marketAssetId?: string;
   onChartShown?: (chart: { isKeptData: boolean; shownAt: number }) => void;
+  tokenScopeKey?: string;
 }) {
   const intl = useIntl();
   const {
@@ -133,9 +140,11 @@ export function MobileSimpleChart({
   const {
     range,
     session,
+    hasExplicitSelection,
     capsuleSession,
     selectedRange,
     selectRange,
+    selectAutoFallbackRange,
     selectSession,
     showsSessions,
     chartRanges,
@@ -147,7 +156,8 @@ export function MobileSimpleChart({
     stockId,
     stockQuoteFetchedAt,
     stockEnteredAt,
-    stockChartSelectionRef,
+    stockChartSelectionRef ?? chartSelectionRef,
+    tokenScopeKey,
   );
 
   return (
@@ -211,6 +221,12 @@ export function MobileSimpleChart({
           priceMode={priceMode}
           priceScaleFormat={stockId ? 'stock' : 'full'}
           onChartShown={onChartShown}
+          {...(priceMode === 'token'
+            ? {
+                allowAutoFallback: !hasExplicitSelection,
+                onRangeFallback: selectAutoFallbackRange,
+              }
+            : undefined)}
         />
       </Stack>
     </YStack>

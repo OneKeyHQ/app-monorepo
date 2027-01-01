@@ -192,6 +192,9 @@ import type { ViewInstance } from 'react-native';
 const APY_UNDERLINE_PROPS = DOTTED_UNDERLINE_PROPS;
 const ApyDottedRule = DottedRule;
 
+// The wide page's section titles, as the DeFi home's and the reserve page's
+const WIDE_SECTION_TITLE_SIZE = '$headingXl' as const;
+
 const ProtocolHeader = ({
   symbol,
   apyDetail,
@@ -751,11 +754,13 @@ function MarketInfoDialogContent({ tooltip }: { tooltip: IEarnTextTooltip }) {
 
 function GridSection({
   data,
+  titleSize = '$headingLg',
 }: {
   data?:
     | IStakeEarnDetail['intro']
     | IStakeEarnDetail['rules']
     | IStakeEarnDetail['performance'];
+  titleSize?: ISizableTextProps['size'];
 }) {
   const intl = useIntl();
   const marketInfoTooltip =
@@ -795,7 +800,7 @@ function GridSection({
       {data.items?.length ? (
         <YStack gap="$6">
           <XStack alignItems="center" gap="$3">
-            <EarnText text={data.title} size="$headingLg" />
+            <EarnText text={data.title} size={titleSize} />
             {marketInfoTooltip ? (
               <Badge
                 badgeSize="lg"
@@ -879,11 +884,17 @@ function AlertSection({ alerts }: { alerts?: IEarnAlert[] }) {
   return <EarnAlert alerts={alerts} />;
 }
 
-function RiskSection({ risk }: { risk?: IStakeEarnDetail['risk'] }) {
+function RiskSection({
+  risk,
+  titleSize = '$headingLg',
+}: {
+  risk?: IStakeEarnDetail['risk'];
+  titleSize?: ISizableTextProps['size'];
+}) {
   return risk ? (
     <>
       <YStack gap="$6">
-        <EarnText text={risk.title} size="$headingLg" />
+        <EarnText text={risk.title} size={titleSize} />
         <YStack gap="$3">
           {risk.items?.map((item) => (
             <>
@@ -1361,7 +1372,10 @@ const DetailsPartComponent = ({
               </EasedSection>
             </YStack>
             {campaignBonusCard}
-            <GridSection data={detailInfo.intro} />
+            <GridSection
+              data={detailInfo.intro}
+              titleSize={WIDE_SECTION_TITLE_SIZE}
+            />
             <ProtocolIntroSection protocolInfo={detailInfo.protocolInfo} />
             {/* The page's notices, in the one slot the design draws for
                 them: after the protocol, before the rules (VAULT-15) */}
@@ -1373,14 +1387,30 @@ const DetailsPartComponent = ({
                 impliedApyHistory={chartData?.impliedApyHistory}
                 isHistoryLoading={isApyHistoryLoading}
                 maturityDate={detailInfo.maturity?.date}
+                titleSize={WIDE_SECTION_TITLE_SIZE}
               />
             ) : (
-              <GridSection data={detailInfo.rules} />
+              <GridSection
+                data={detailInfo.rules}
+                titleSize={WIDE_SECTION_TITLE_SIZE}
+              />
             )}
-            <PeriodSection timeline={detailInfo.timeline} />
-            <GridSection data={detailInfo.performance} />
-            <ProtectionSection protection={detailInfo.protection} />
-            <RiskSection risk={detailInfo.risk} />
+            <PeriodSection
+              timeline={detailInfo.timeline}
+              titleSize={WIDE_SECTION_TITLE_SIZE}
+            />
+            <GridSection
+              data={detailInfo.performance}
+              titleSize={WIDE_SECTION_TITLE_SIZE}
+            />
+            <ProtectionSection
+              protection={detailInfo.protection}
+              titleSize={WIDE_SECTION_TITLE_SIZE}
+            />
+            <RiskSection
+              risk={detailInfo.risk}
+              titleSize={WIDE_SECTION_TITLE_SIZE}
+            />
             <FAQSection
               faqs={detailInfo.faqs}
               tokenInfo={tokenInfo}
@@ -1665,6 +1695,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     refresh: refreshHolding,
   } = useDetailHoldingPosition({
     identity: holdingIdentity,
+    sharedCurrency: platformEnv.isDesktop ? detailCurrencyId : undefined,
     earnAccount: protocolInfo?.earnAccount,
     enabled: true,
   });
@@ -2267,9 +2298,11 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
   // portfolio's does. A vault that takes nothing in keeps the form it had,
   // which turns itself to its way out
   const isWithdrawOnlyVault = Boolean(
-    detailInfo?.actions?.some(
+    (detailInfo?.actions?.some(
       (action) => action.type === 'withdraw' || action.type === 'withdrawOrder',
-    ) && !detailInfo.actions.some((action) => action.type === 'deposit'),
+    ) &&
+      !detailInfo.actions.some((action) => action.type === 'deposit')) ||
+    (detailRedeemPolicy === 'holding' && isMatured),
   );
   const formDepositOnly = !isWithdrawOnlyVault;
   // Vault details missing or failed: the form keeps its side and its inputs

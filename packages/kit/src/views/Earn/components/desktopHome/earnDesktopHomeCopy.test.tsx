@@ -17,12 +17,13 @@ function Copy() {
   return (
     <>
       <span data-testid="stage">{copy.guideTitle}</span>
+      <span data-testid="switch-account">{copy.switchAccount}</span>
       <span data-testid="borrowed">{copy.loanDone('100 USDC', 'Aave')}</span>
     </>
   );
 }
 
-it('updates the guide and an interpolated loan receipt when the locale changes', async () => {
+it('updates the guide, account action and loan receipt when the locale changes', async () => {
   const [enUS, frFR, zhCN] = await Promise.all([
     loadLocaleMessages('en-US'),
     loadLocaleMessages('fr-FR'),
@@ -36,6 +37,9 @@ it('updates the guide and an interpolated loan receipt when the locale changes',
   expect(screen.getByTestId('stage').textContent).toBe(
     'Start earning in 4 steps',
   );
+  expect(screen.getByTestId('switch-account').textContent).toBe(
+    'Switch account',
+  );
   expect(screen.getByTestId('borrowed').textContent).toContain(
     '100 USDC borrowed on Aave',
   );
@@ -46,6 +50,7 @@ it('updates the guide and an interpolated loan receipt when the locale changes',
     </IntlProvider>,
   );
   expect(screen.getByTestId('stage').textContent).toBe('4 步开始赚币');
+  expect(screen.getByTestId('switch-account').textContent).toBe('切换账户');
   expect(screen.getByTestId('borrowed').textContent).toContain(
     '已在 Aave 借入 100 USDC',
   );
@@ -57,6 +62,9 @@ it('updates the guide and an interpolated loan receipt when the locale changes',
   );
   expect(screen.getByTestId('stage').textContent).toBe(
     frFR.earn_guide_title__title,
+  );
+  expect(screen.getByTestId('switch-account').textContent).toBe(
+    'Changer de compte',
   );
   expect(screen.getByTestId('borrowed').textContent).toContain('100 USDC');
   expect(screen.getByTestId('borrowed').textContent).toContain('Aave');

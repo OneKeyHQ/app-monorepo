@@ -6,6 +6,11 @@ name: build-desktop-renderer
 on:
   workflow_call:
     inputs:
+      private_fonts_artifact:
+        description: Encrypted font artifact from this run. Fetch fonts locally when omitted.
+        type: string
+        required: false
+        default: ''
       ONEKEY_ALLOW_SKIP_GPG_VERIFICATION:
         description: "Allow skipping GPG verification for bundle updates (default: false)"
         required: false
@@ -77,9 +82,9 @@ env:
   ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: ${{ inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION }}
 
 jobs:
-  # Fetches the licensed brand font without running repository code; build
-  # jobs below restore it from an encrypted artifact.
+  # Standalone builds fetch their own fonts. A caller can supply the same-run artifact.
   private-fonts:
+    if: ${{ !inputs.private_fonts_artifact }}
     uses: ./.github/workflows/private-fonts.yml
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
@@ -87,7 +92,15 @@ jobs:
 
   build-renderer:
     needs: private-fonts
+    if: >-
+      ${{
+        !cancelled() &&
+        (needs.private-fonts.result == 'success' ||
+          (needs.private-fonts.result == 'skipped' && inputs.private_fonts_artifact != ''))
+      }}
     runs-on: ubuntu-24.04
+    env:
+      PRIVATE_FONTS_ARTIFACT: ${{ inputs.private_fonts_artifact || needs.private-fonts.outputs.artifact }}
     outputs:
       build_number: ${{ steps.export-metadata.outputs.build_number }}
       build_bundle_version: ${{ steps.export-metadata.outputs.build_bundle_version }}
@@ -110,14 +123,14 @@ jobs:
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
 # verifies the result against this checkout's brand.lock.json.
       - name: Restore private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: env.PRIVATE_FONTS_ARTIFACT != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.private-fonts.outputs.artifact }}
+          name: ${{ env.PRIVATE_FONTS_ARTIFACT }}
           path: ${{ runner.temp }}/private-fonts-artifact
 
       - name: Decrypt private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: env.PRIVATE_FONTS_ARTIFACT != ''
         shell: bash
         env:
           FONTS_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}

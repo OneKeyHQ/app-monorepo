@@ -22,6 +22,7 @@ import {
 import type {
   IUniversalSearchAddress,
   IUniversalSearchBatchResult,
+  IUniversalSearchDapp,
   IUniversalSearchPerp,
   IUniversalSearchResultItem,
   IUniversalSearchSettings,
@@ -121,16 +122,19 @@ jest.mock('@onekeyhq/components', () => {
     ),
     Empty: ({ title }: { title: string }) => <div>{title}</div>,
     SearchBar: ({
+      placeholder,
       value,
       onChangeText,
       onSearchTextChange,
     }: {
+      placeholder?: string;
       value: string;
       onChangeText: (value: string) => void;
       onSearchTextChange: (value: string) => void;
     }) => (
       <input
         aria-label="Search"
+        placeholder={placeholder}
         value={value}
         onChange={(event) => {
           onChangeText(event.target.value);
@@ -313,10 +317,28 @@ jest.mock('../components/UniversalSearchAddressLookup', () => ({
     address: string;
     isLookingUp: boolean;
     onLookUp: () => void;
+    // The web search row, shown here by its title and the text it searches.
+    children?: {
+      props: { item: IUniversalSearchDapp; hex64WebSearchText?: string };
+    } | null;
   }) => (
-    <button type="button" disabled={props.isLookingUp} onClick={props.onLookUp}>
-      {`look up ${props.address}`}
-    </button>
+    <>
+      <button
+        type="button"
+        disabled={props.isLookingUp}
+        onClick={props.onLookUp}
+      >
+        {`look up ${props.address}`}
+      </button>
+      {props.children ? (
+        <i
+          data-testid="web-search-row"
+          data-text={props.children.props.hex64WebSearchText}
+        >
+          {props.children.props.item.payload.name}
+        </i>
+      ) : null}
+    </>
   ),
   UniversalSearchNotSearchedLine: () => <p>may be a private key</p>,
 }));
@@ -335,6 +357,19 @@ jest.mock('../components/UniversalSearchMarketResults', () => ({
         ),
       };
     }, [items]),
+  UniversalSearchTokenTab: ({
+    tokens,
+    showTradeButton,
+  }: {
+    tokens: { id: string }[];
+    showTradeButton?: boolean;
+  }) => (
+    <div
+      data-testid="tokens-tab"
+      data-trade={String(Boolean(showTradeButton))}
+      data-token-ids={tokens.map(({ id }) => id).join()}
+    />
+  ),
   toUniversalSearchStockItem: (stock: IMarketStockPublicItem) => ({
     type: EUniversalSearchType.MarketStock,
     payload: { ...stock, network: '', address: '' },
@@ -417,6 +452,26 @@ jest.mock(
           data-trade={String(showTradeButton)}
         />
         {showMore ? <span>show more tokens</span> : null}
+      </>
+    ),
+    MobileMarketSearchTokenList: ({
+      entries,
+      listHeader,
+      tableLayout,
+      showTradeButton,
+    }: {
+      entries: { token: { id: string } }[];
+      listHeader?: ReactNode;
+      tableLayout?: boolean;
+      showTradeButton?: boolean;
+    }) => (
+      <>
+        {listHeader}
+        <div
+          data-testid="tokens-tab"
+          data-token-ids={entries.map(({ token }) => token.id).join()}
+          data-trade={String(Boolean(tableLayout && showTradeButton))}
+        />
       </>
     ),
     MobileMarketSearchSectionTitle: () => null,
@@ -763,6 +818,34 @@ it('keeps Watchlist hidden for DApp-only searches', async () => {
   expect(
     screen.queryByRole('button', { name: ETranslations.global_watchlist }),
   ).toBeNull();
+});
+
+it.each([
+  ['the default scope', undefined, ETranslations.global_search_everything],
+  [
+    'market assets only',
+    [
+      EUniversalSearchType.MarketStock,
+      EUniversalSearchType.V2MarketToken,
+      EUniversalSearchType.Perp,
+    ],
+    ETranslations.market_search_token_stock_address,
+  ],
+  [
+    'dApps only',
+    [EUniversalSearchType.Dapp],
+    ETranslations.global_search_everything,
+  ],
+])('names what %s searches in the placeholder', (_, filterTypes, expected) => {
+  render(
+    <UniversalSearch
+      source={EUniversalSearchSource.Unknown}
+      filterTypes={filterTypes}
+    />,
+  );
+  expect(
+    screen.getByRole('textbox', { name: 'Search' }).getAttribute('placeholder'),
+  ).toBe(expected);
 });
 
 const supportTitle = ETranslations.global_contact_us;
@@ -1125,6 +1208,71 @@ describe.each([
     }
   });
 
+  const openTokensTab = () =>
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: ETranslations.global_universal_search_tabs_tokens,
+      }),
+    );
+  // The Tokens tab as [the card's network, the rows, whether rows can trade].
+  const getTokensTab = () => {
+    const { tokenIds, trade } = screen.getByTestId('tokens-tab').dataset;
+    return [
+      screen.queryByTestId('token-card')?.textContent,
+      tokenIds?.replaceAll(`_${address}`, ''),
+      trade,
+    ];
+  };
+
+  it('lists the tokens in the Tokens tab like in All', async () => {
+    await searchFor(address);
+    openTokensTab();
+    expect(getTokensTab()).toEqual(
+      gtMd
+        ? [undefined, 'evm--8453,evm--1', 'true']
+        : ['evm--8453', 'evm--1', 'false'],
+    );
+  });
+
+  it('shows a lone token once in the Tokens tab', async () => {
+    mockResults[EUniversalSearchType.V2MarketToken] = {
+      items: [tokenOn('evm--1', '10')],
+    };
+    await searchFor(address);
+    openTokensTab();
+    expect(getTokensTab()).toEqual(
+      gtMd ? [undefined, 'evm--1', 'true'] : ['evm--1', '', 'false'],
+    );
+    expect(screen.queryByText(ETranslations.global_no_results)).toBeNull();
+  });
+
+  it.each([
+    ['a name search', 'PEPE', 'PEPE'],
+    ['blank records alone', address, ''],
+  ])('keeps the Tokens tab as it was for %s', async (_name, query, symbol) => {
+    mockResults[EUniversalSearchType.V2MarketToken] = {
+      items: [tokenOn('evm--1', '10', symbol), tokenOn('evm--56', '500', '')],
+    };
+    await searchFor(query);
+    openTokensTab();
+    expect(getTokensTab()).toEqual([undefined, 'evm--1,evm--56', 'false']);
+  });
+
+  it('turns the Tokens tab card into the first table row on a wide native list', async () => {
+    setIsNative(true);
+    await searchFor(address);
+    openTokensTab();
+    for (const width of [767, 768, 767]) {
+      mockBodyWidth = width;
+      fireEvent.click(screen.getByTestId('search-body-layout'));
+      expect(getTokensTab()).toEqual(
+        width >= 768
+          ? [undefined, 'evm--8453,evm--1', 'true']
+          : ['evm--8453', 'evm--1', 'false'],
+      );
+    }
+  });
+
   it('shows no card in a DApp-only search', async () => {
     mockResults = {};
     await searchFor(address, { filterTypes: [EUniversalSearchType.Dapp] });
@@ -1167,6 +1315,27 @@ describe('look up by address', () => {
       expect(screen.queryByText(ETranslations.global_no_results)).toBeTruthy();
     },
   );
+
+  it.each([HEX, HEX.slice(2)])(
+    'offers the web search of %s below the lookup row, with that text',
+    async (text) => {
+      await searchFor(text);
+      const webSearch = screen.getByTestId('web-search-row');
+      expect(webSearch.textContent).toBe(
+        `${ETranslations.explore_search_placeholder} "${text}"`,
+      );
+      expect(webSearch.dataset.text).toBe(text);
+      expect(row()?.compareDocumentPosition(webSearch)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    },
+  );
+
+  it('offers no web search when the search leaves dApps out', async () => {
+    await searchFor(HEX, { filterTypes: [EUniversalSearchType.Address] });
+    expect(row()).toBeTruthy();
+    expect(screen.queryByTestId('web-search-row')).toBeNull();
+  });
 
   it('offers no row when an account on the device has the address', async () => {
     mockResults = { [EUniversalSearchType.Address]: { items: [found] } };
@@ -1218,7 +1387,10 @@ describe('look up by address', () => {
     await press();
     await waitFor(() => expect(getResultOrder()).toEqual(['Found']));
     spies.forEach((spy) => spy.mockRestore());
-    expect(written.flat().map(String).join('\n')).not.toContain(HEX.slice(2));
+    // Objects are read in full, and errors by their message.
+    expect(
+      [JSON.stringify(written), ...written.flat().map(String)].join('\n'),
+    ).not.toContain(HEX.slice(2));
   });
 
   it('shows the empty state when a press finds nothing', async () => {

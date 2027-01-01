@@ -1,8 +1,9 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIsFocused, useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
+import { initialWindowMetrics } from 'react-native-safe-area-context';
 
 import {
   Page,
@@ -10,6 +11,7 @@ import {
   YStack,
   useInModalDialog,
   useMedia,
+  useSafeAreaInsets,
 } from '@onekeyhq/components';
 import type { IPageNavigationProp } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector/AccountSelectorProvider';
@@ -20,9 +22,14 @@ import { TronRewardCenterContent } from '@onekeyhq/kit/src/views/RewardCenter/pa
 import { useSettingsPageStyle } from '@onekeyhq/kit/src/views/Setting/pages/Tab/useSettingsPageStyle';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type { IModalRewardCenterParamList } from '@onekeyhq/shared/src/routes';
+import type {
+  IModalRewardCenterParamList,
+  ISubsidyBenefit,
+} from '@onekeyhq/shared/src/routes';
 import { EModalRewardCenterRoutes } from '@onekeyhq/shared/src/routes';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
+
+import { subsidyModalSize } from '../../router/subsidyModalSize';
 
 import { MultichainBenefitCard, TronBenefitCard } from './BenefitCard';
 import { DesktopSubsidyLayout } from './DesktopSubsidyLayout';
@@ -34,7 +41,11 @@ import {
   useSubsidySignIn,
 } from './subsidyCenterHooks';
 import { SubsidyFAQ } from './SubsidyFAQ';
-import { DesktopGuestLayout, GuestSignInCard } from './SubsidyGuest';
+import {
+  DesktopGuestLayout,
+  GuestSignInCard,
+  TronGuestDetails,
+} from './SubsidyGuest';
 import {
   SubsidyRecentRecords,
   SubsidyRecordsPaged,
@@ -71,13 +82,15 @@ function SubsidyCenter() {
         EModalRewardCenterRoutes.RewardCenter
       >
     >();
-  const { signedIn, showLogin } = useSubsidySignIn();
+  const { isLoggedIn, loginPending, showLogin } = useSubsidySignIn();
   const identity = useSubsidyIdentity();
   const { gtMd } = useMedia();
   const wide = Boolean(
     gtMd &&
     (platformEnv.isDesktop || platformEnv.isWeb || platformEnv.isExtension),
   );
+  // The auth atom updates before the login dialog has finished closing.
+  const signedIn = isLoggedIn && !(wide && loginPending);
   // False while the full record list covers this page.
   const isFocused = useIsFocused();
   const summaryQuery = useSubsidySummary(identity);
@@ -97,6 +110,12 @@ function SubsidyCenter() {
       ? Boolean(historyQuery.data?.hasMore)
       : recordTotal > SUBSIDY_RECENT_RECORD_LIMIT;
   const desktopGuest = wide && !signedIn;
+  // The wide layout unmounts when the window narrows. Keep the preview
+  // for this guest session so widening the window restores it.
+  const [guestBenefit, setGuestBenefit] = useState<ISubsidyBenefit>();
+  useEffect(() => {
+    if (signedIn) setGuestBenefit(undefined);
+  }, [signedIn]);
   const { pageBackgroundColor, headerStyle, headerBackgroundColor } =
     useSettingsPageStyle(wide && signedIn);
   // The TRON energy entries that predate the subsidy center (wallet "More",
@@ -105,12 +124,30 @@ function SubsidyCenter() {
   const opensTronClaim = Boolean(
     routeParams?.accountId && routeParams?.networkId,
   );
-  const { activePanel, setPanel, openTron, handlePageMounted, claimDialog } =
-    useSubsidyPanels({ wide, opensTronClaim });
+  const {
+    activePanel,
+    setPanel,
+    resumeAfterLogin,
+    openTron,
+    handlePageMounted,
+    claimDialog,
+  } = useSubsidyPanels({
+    wide,
+    opensTronClaim,
+    canResume: signedIn && isFocused,
+  });
   const {
     activeAccount: { account, network, wallet },
   } = useActiveAccount({ num: 0 });
   const dialog = useInModalDialog();
+  // The dialog already clears the home indicator, including its native
+  // fallback when a modal reports zero. Only reduce the extra footer padding.
+  const { bottom } = useSafeAreaInsets();
+  const bottomInset =
+    bottom ||
+    (subsidyDialogProps.useInitialSafeAreaBottomInsetFallback
+      ? initialWindowMetrics?.insets.bottom
+      : 0);
   // A claim or redemption adds a record and can change the totals: the
   // summary, the recent records and an open record list of the member it was
   // issued to reload. The request can outlive this page and the session, so
@@ -123,6 +160,22 @@ function SubsidyCenter() {
   const loadingClaimDetails = useLoadingClaimDetails(
     routeParams?.networkId || network?.id,
   );
+
+  if (desktopGuest) {
+    return (
+      <Page onMounted={handlePageMounted}>
+        <DesktopGuestLayout
+          benefit={guestBenefit}
+          onBenefitChange={setGuestBenefit}
+          onSignIn={() =>
+            showLogin(
+              guestBenefit ? () => resumeAfterLogin(guestBenefit) : undefined,
+            )
+          }
+        />
+      </Page>
+    );
+  }
 
   // The blocks below are built once; the wide and the narrow page only
   // arrange them.
@@ -144,25 +197,35 @@ function SubsidyCenter() {
   const isSelected = (panel: ISubsidyPanel) =>
     wide && signedIn ? activePanel === panel : undefined;
 
-  const showMultichainDetails = () => {
+  const handleBenefitPress = (benefit: ISubsidyBenefit) => {
+    const isTron = benefit === 'tron';
+    if (isTron && signedIn) {
+      openTron();
+      return;
+    }
     if (wide) {
-      setPanel('multichain');
+      setPanel(benefit);
       return;
     }
     const detailsDialog = dialog.show({
-      title: multichainTitle,
+      title: isTron
+        ? intl.formatMessage({ id: ETranslations.subsidy_tron_energy__title })
+        : multichainTitle,
       ...subsidyDialogProps,
-      onConfirmText: signedIn
-        ? intl.formatMessage({ id: ETranslations.global_got_it })
-        : intl.formatMessage({ id: ETranslations.sign_in_to_onekey_id__title }),
+      footerProps: bottomInset ? { pb: '$2' } : undefined,
+      onConfirmText: intl.formatMessage({
+        id: signedIn
+          ? ETranslations.global_got_it
+          : ETranslations.sign_in_to_onekey_id__title,
+      }),
       onConfirm: async ({ preventClose }) => {
         if (!signedIn) {
           preventClose();
           await detailsDialog.close();
-          await showLogin();
+          await showLogin(isTron ? () => resumeAfterLogin('tron') : undefined);
         }
       },
-      renderContent: multichainDetails,
+      renderContent: isTron ? <TronGuestDetails /> : multichainDetails,
     });
   };
   const multichainCard = (
@@ -170,7 +233,7 @@ function SubsidyCenter() {
       wide={wide}
       signedIn={signedIn}
       selected={isSelected('multichain')}
-      onPress={desktopGuest ? () => showLogin() : showMultichainDetails}
+      onPress={() => handleBenefitPress('multichain')}
     />
   );
 
@@ -200,29 +263,9 @@ function SubsidyCenter() {
         claimed={claimed}
         validUntil={validUntil}
         exhausted={exhausted}
-        onPress={async () => {
-          if (!signedIn) {
-            await showLogin(openTron);
-            return;
-          }
-          openTron();
-        }}
+        onPress={() => handleBenefitPress('tron')}
       />
     );
-    if (desktopGuest) {
-      return (
-        <DesktopGuestLayout
-          benefitsTitle={benefitsTitle}
-          benefitCards={
-            <>
-              {tronCard}
-              {multichainCard}
-            </>
-          }
-          onSignIn={showLogin}
-        />
-      );
-    }
     if (wide) {
       let detail: ReactNode;
       let detailTitle: string | undefined;
@@ -318,6 +361,12 @@ function SubsidyCenter() {
         headerContainerBackgroundColor={headerBackgroundColor}
         headerStyle={headerStyle}
         title={intl.formatMessage({ id: ETranslations.subsidy_center__title })}
+        headerTitle={undefined}
+        {...(!platformEnv.isNative && {
+          ...subsidyModalSize,
+          headerLeft: undefined,
+        })}
+        headerRight={undefined}
       />
       <Page.Body>
         {wide ? (

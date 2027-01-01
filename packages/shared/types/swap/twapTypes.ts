@@ -138,19 +138,24 @@ export interface ISwapTwapOrderTokenInfo {
   logoURI?: string;
 }
 
-// Part item on a `/swap/v1/twap-orders` list row (amounts in atoms, times in seconds).
-export interface ISwapTwapOrderPart {
+// Pending windows on the list are a projection of the detailed parts.
+export interface ISwapTwapFundingWindow {
   index: number;
   validFrom: number;
   validTo: number;
+  sellAmount: string;
+  executedSellAmount: string;
+}
+
+export interface ISwapTwapOrderPart extends ISwapTwapFundingWindow {
   orderUid: string;
   orderSupportUrl?: string;
   status: ESwapTwapPartStatus;
   reason?: ESwapTwapPartSkipReason;
-  sellAmount: string;
   buyAmount: string;
-  executedSellAmount: string;
   executedBuyAmount: string;
+  // Already in buy-token units, unlike the atomic amounts above.
+  surplus?: string;
 }
 
 export interface ISwapTwapOrderState {
@@ -174,6 +179,9 @@ export interface ISwapTwapOrderState {
   cowEventId?: string;
   fromTokenInfo?: ISwapTwapOrderTokenInfo;
   toTokenInfo?: ISwapTwapOrderTokenInfo;
+  skippedParts?: number;
+  hasPartActivity?: boolean;
+  fundingWindows?: ISwapTwapFundingWindow[];
   parts: ISwapTwapOrderPart[];
 }
 

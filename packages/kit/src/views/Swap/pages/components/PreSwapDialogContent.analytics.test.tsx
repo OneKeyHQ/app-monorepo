@@ -31,6 +31,7 @@ function useTestSwapStepsAtom() {
   return useContext(ReviewStateContext);
 }
 const mockSetAtom = jest.fn();
+let mockThemeName = 'light';
 const mockAtoms = {
   useSwapStepsAtom: useTestSwapStepsAtom,
   useSwapStepNetFeeLevelAtom: () => [
@@ -81,7 +82,18 @@ jest.mock('@onekeyhq/kit/src/hooks/useHandleAppStateActive', () => ({
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
-jest.mock('@onekeyhq/shared/src/locale', () => ({ ETranslations: {} }));
+jest.mock('@onekeyhq/shared/src/locale', () => ({
+  ETranslations: {
+    global_review_order: 'Review order',
+    trade_privacy_mode: 'Privacy mode',
+    swap_page_button_refresh_quotes: 'Refresh',
+  },
+}));
+jest.mock('./SwapReviewBackground', () => ({
+  SwapReviewVeil: ({ isDark }: { isDark: boolean }) => (
+    <div data-testid="review-veil" data-dark={isDark} />
+  ),
+}));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: { isNative: false },
@@ -203,10 +215,39 @@ jest.mock('@onekeyhq/components', () => {
         {children}
       </button>
     ),
-    Dialog: { Header: () => null, Title: Container },
+    Dialog: {
+      Header: ({
+        title,
+        children,
+      }: {
+        title: string;
+        children?: ReactNode;
+      }) => <h1>{children ?? title}</h1>,
+      Title: Container,
+    },
+    DialogContainer: ({
+      renderContent,
+      contentContainerProps,
+      floatingPanelProps,
+    }: {
+      renderContent: ReactNode;
+      contentContainerProps?: { bg: string };
+      floatingPanelProps?: { overflow: string };
+    }) => (
+      <div
+        data-testid="review-sheet"
+        data-bg={contentContainerProps?.bg}
+        data-card-overflow={floatingPanelProps?.overflow}
+      >
+        {renderContent}
+      </div>
+    ),
+    Theme: Container,
+    useThemeName: () => mockThemeName,
     Divider: () => null,
     HeightTransition: Container,
-    Icon: () => null,
+    Icon: ({ name }: { name: string }) => <span data-testid={name} />,
+    isLiquidGlassAvailable: () => true,
     NumberSizeableText: Container,
     Popover: () => null,
     SizableText: Container,
@@ -287,6 +328,170 @@ function createSession() {
     session: createSwapReviewAnalytics({ logger, clock: () => 0 }),
   };
 }
+
+const { getSwapReviewPresentation } =
+  require('./SwapReviewPrivacy') as typeof import('./SwapReviewPrivacy');
+const platform = require('@onekeyhq/shared/src/platformEnv').default as {
+  isNative: boolean;
+};
+
+describe('Swap and Bridge review presentation', () => {
+  afterEach(() => {
+    platform.isNative = false;
+    mockThemeName = 'light';
+    jest.useRealTimers();
+  });
+
+  it('leaves ordinary reviews and non-native dialogs unchanged', () => {
+    expect(getSwapReviewPresentation(true, 'body')).toEqual({
+      renderContent: 'body',
+    });
+    platform.isNative = true;
+    expect(getSwapReviewPresentation(false, 'body')).toEqual({
+      renderContent: 'body',
+    });
+  });
+
+  it('updates the private sheet and veil together without remounting the review', () => {
+    platform.isNative = true;
+    const { dialogContainer } = getSwapReviewPresentation(
+      true,
+      'Order details',
+    );
+    const ref = { current: null };
+    const { rerender } = render(dialogContainer?.({ ref }));
+    const sheet = screen.getByTestId('review-sheet');
+    const veil = screen.getByTestId('review-veil');
+    expect(sheet.dataset.bg).toBe('$bg');
+    expect(sheet.dataset.cardOverflow).toBe('hidden');
+    expect(veil.dataset.dark).toBe('false');
+
+    mockThemeName = 'dark';
+    rerender(dialogContainer?.({ ref }));
+    expect(screen.getByTestId('review-sheet')).toBe(sheet);
+    expect(screen.getByTestId('review-veil')).toBe(veil);
+    expect(sheet.dataset.bg).toBe('#101010');
+    expect(sheet.dataset.cardOverflow).toBe('hidden');
+    expect(veil.dataset.dark).toBe('true');
+  });
+
+  it.each([true, false])(
+    'preserves the review background and title icon through submission (private %s)',
+    (isPrivate) => {
+      platform.isNative = true;
+      const onDone = jest.fn();
+      const { dialogContainer, renderContent } = getSwapReviewPresentation(
+        isPrivate,
+        <StateProvider initialState={makeState()}>
+          <PreSwapDialogContent
+            onConfirm={jest.fn()}
+            onDone={onDone}
+            preSwapBeforeStepActions={jest.fn()}
+            preSwapStepsStart={jest.fn()}
+          />
+        </StateProvider>,
+      );
+      render(dialogContainer?.({ ref: { current: null } }) ?? renderContent);
+      const veil = screen.queryByTestId('review-veil');
+      expect(!!veil).toBe(isPrivate);
+      const expectReviewAppearance = () => {
+        const heading = screen.getByRole('heading');
+        expect(heading.textContent).toBe('Review order');
+        expect(
+          !!heading.querySelector('[data-testid="AnonymousHiddenOutline"]'),
+        ).toBe(isPrivate);
+        expect(screen.queryByTestId('review-veil')).toBe(veil);
+        expect(veil?.dataset.dark).toBe(isPrivate ? 'false' : undefined);
+      };
+      expectReviewAppearance();
+
+      const showStep = (step: ISwapStep) => {
+        act(() => mockSetReviewState((prev) => ({ ...prev, steps: [step] })));
+        expectReviewAppearance();
+      };
+      const type = ESwapStepType.SEND_TX;
+      showStep({ type, status: ESwapStepStatus.LOADING });
+      showStep({ type, status: ESwapStepStatus.READY });
+      showStep({ type, status: ESwapStepStatus.PENDING });
+      expect(screen.getByTestId('swap-review-result')).toBeTruthy();
+      showStep({ type, status: ESwapStepStatus.SUCCESS });
+      showStep({
+        type,
+        status: ESwapStepStatus.FAILED,
+        submitResultUnknown: true,
+      });
+      showStep({
+        type,
+        status: ESwapStepStatus.FAILED,
+        errorMessage: 'Failure',
+      });
+      expect(screen.getByText('Failure')).toBeTruthy();
+      fireEvent.click(screen.getByText('result-action'));
+      expect(onDone).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([ESwapTabSwitchType.SWAP, ESwapTabSwitchType.BRIDGE])(
+    'keeps disabled, risk and expiry gates for private %s',
+    async (swapType) => {
+      platform.isNative = true;
+      jest.useFakeTimers();
+      const state = makeState();
+      Object.assign(state.preSwapData, {
+        swapType,
+        supportPreBuild: false,
+        estimateNetworkFeeLoading: true,
+      });
+      state.quoteResult = {
+        ...state.quoteResult!,
+        expiredTime: 10,
+        quoteShowTip: { title: 'Risk', detail: 'Risk details' },
+      };
+      const onConfirm = jest.fn();
+      const refresh = jest.fn(async () => {});
+      const { dialogContainer } = getSwapReviewPresentation(
+        true,
+        <StateProvider initialState={state}>
+          <PreSwapDialogContent
+            onConfirm={onConfirm}
+            onDone={jest.fn()}
+            refreshReviewQuote={refresh}
+            preSwapBeforeStepActions={jest.fn()}
+            preSwapStepsStart={jest.fn()}
+          />
+        </StateProvider>,
+      );
+      render(dialogContainer?.({ ref: { current: null } }));
+      expect(screen.getByRole('heading').textContent).toBe('Review order');
+      expect(screen.getByTestId('review-veil')).toBeTruthy();
+      expect(screen.getByTestId('swap-btn').hasAttribute('disabled')).toBe(
+        true,
+      );
+      act(() =>
+        mockSetReviewState((prev) => ({
+          ...prev,
+          preSwapData: {
+            ...prev.preSwapData,
+            estimateNetworkFeeLoading: false,
+          },
+        })),
+      );
+      fireEvent.click(screen.getByTestId('swap-btn'));
+      expect(onConfirm).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('risk-cancel'));
+      act(() => {
+        jest.advanceTimersByTime(11_000);
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByText('Refresh'));
+      });
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(onConfirm).not.toHaveBeenCalled();
+      expect(screen.getByRole('heading').textContent).toBe('Review order');
+      expect(screen.getByTestId('review-veil')).toBeTruthy();
+    },
+  );
+});
 
 describe('PreSwapDialogContent approval failure result', () => {
   it('shows the failed approval and retries it without closing the review', () => {
@@ -376,6 +581,34 @@ describe('PreSwapDialogContent approval failure result', () => {
 });
 
 describe('PreSwapDialogContent analytics integration', () => {
+  it('ignores another Confirm until the network fee warning finishes closing', () => {
+    const initial = makeState();
+    initial.preSwapData.supportPreBuild = false;
+    let pending = false;
+    const onConfirm = jest.fn(() => {
+      pending = true;
+    });
+    render(
+      <StateProvider initialState={initial}>
+        <PreSwapDialogContent
+          isNetworkFeeConfirmationPending={() => pending}
+          onConfirm={onConfirm}
+          onDone={jest.fn()}
+          preSwapBeforeStepActions={jest.fn()}
+          preSwapStepsStart={jest.fn()}
+        />
+      </StateProvider>,
+    );
+
+    const pressConfirm = () => fireEvent.click(screen.getByTestId('swap-btn'));
+    pressConfirm();
+    pressConfirm();
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    pending = false;
+    pressConfirm();
+    expect(onConfirm).toHaveBeenCalledTimes(2);
+  });
+
   it('resumes the original quote deadline after a batch fee change', async () => {
     jest.useFakeTimers();
     try {

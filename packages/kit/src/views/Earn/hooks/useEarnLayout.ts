@@ -17,6 +17,12 @@ export function useIsEarnDesktopDesign(): boolean {
   return useIsWebHorizontalLayout();
 }
 
+// Electron keeps its account readers mounted across the phone breakpoint.
+// Product catalogs and navigation still follow the rendered layout.
+export function usesDesktopEarnReads(wide: boolean): boolean {
+  return wide || Boolean(platformEnv.isDesktop);
+}
+
 // Inside desktop-design windows, offers or markets sit beside the form from
 // 1024 px.
 export function useIsEarnWindowColumns(): boolean {

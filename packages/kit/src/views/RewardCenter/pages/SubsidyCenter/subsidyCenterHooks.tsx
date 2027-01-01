@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -10,28 +10,31 @@ import type { ITronRewardCardState } from '@onekeyhq/kit/src/views/RewardCenter/
 import { getCachedTronPool } from '@onekeyhq/kit/src/views/RewardCenter/pages/RewardCenter';
 import { getTronClaimLabel } from '@onekeyhq/kit/src/views/RewardCenter/tronClaimLabel';
 import { tronRewardActionSize } from '@onekeyhq/kit/src/views/RewardCenter/tronRewardActionSize';
+import type { ISubsidyBenefit } from '@onekeyhq/shared/src/routes';
 
 import type { ISubsidyPanel } from './DesktopSubsidyLayout';
 
 export function useSubsidySignIn() {
   const intl = useIntl();
   const { isLoggedIn, loginOneKeyId } = useOneKeyAuth();
-  const loginPending = useRef(false);
+  const loginPendingRef = useRef(false);
+  const [loginPending, setLoginPending] = useState(false);
   const isMounted = useIsMounted();
   const showLogin = async (onSuccess?: () => void) => {
-    if (loginPending.current) return;
-    loginPending.current = true;
+    if (loginPendingRef.current) return;
+    loginPendingRef.current = true;
+    setLoginPending(true);
     try {
       await loginOneKeyId();
+      if (isMounted.current) onSuccess?.();
     } catch (error) {
       showOneKeyIdLoginFailedToast({ error, intl });
-      return;
     } finally {
-      loginPending.current = false;
+      loginPendingRef.current = false;
+      if (isMounted.current) setLoginPending(false);
     }
-    if (isMounted.current) onSuccess?.();
   };
-  return { signedIn: Boolean(isLoggedIn), showLogin };
+  return { isLoggedIn: Boolean(isLoggedIn), loginPending, showLogin };
 }
 
 // Which benefit is open: the panel beside the sidebar on the wide page, the
@@ -39,8 +42,10 @@ export function useSubsidySignIn() {
 export function useSubsidyPanels({
   wide,
   opensTronClaim,
+  canResume,
 }: {
   wide: boolean;
+  canResume: boolean;
   opensTronClaim: boolean;
 }) {
   const [activePanel, setPanel] = useState<ISubsidyPanel>('tron');
@@ -49,6 +54,19 @@ export function useSubsidyPanels({
     setPanel('tron');
     setClaimDialogOpen(!wide);
   }, [wide]);
+  // Select the panel before the first member render. Only the TRON sheet
+  // needs to wait for focus and the current breakpoint after sign-in.
+  const [pendingTron, setPendingTron] = useState(false);
+  const resumeAfterLogin = useCallback((benefit: ISubsidyBenefit) => {
+    setPanel(benefit);
+    setPendingTron(benefit === 'tron');
+  }, []);
+  useEffect(() => {
+    if (!canResume || !pendingTron) return;
+    setPendingTron(false);
+    setClaimDialogOpen(!wide);
+  }, [canResume, pendingTron, wide]);
+
   // The claim sheet opens once the page has settled; opening it during the
   // push transition would race the modal animation.
   const handlePageMounted = useCallback(() => {
@@ -59,6 +77,7 @@ export function useSubsidyPanels({
   return {
     activePanel,
     setPanel,
+    resumeAfterLogin,
     openTron,
     handlePageMounted,
     claimDialog: {

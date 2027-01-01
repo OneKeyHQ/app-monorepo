@@ -28,19 +28,9 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import {
-  AmountKeypad,
-  AmountKeypadPanel,
-  AmountKeypadShortcut,
-  AmountRejectShake,
-} from '@onekeyhq/kit/src/components/AmountKeypad';
-import {
-  PercentageStageOnKeyboard,
-  calcPercentBalance,
-} from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
-import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
+import { useEarnAmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useEarnAmountKeypad';
+import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useRouteIsFocused as useIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
@@ -222,6 +212,7 @@ type IUniversalWithdrawProps = {
   initialAmount?: string;
   /** Stands in the amount box's place: a whole-stake withdrawal lists its stakes there (D397) */
   amountSlot?: ReactNode;
+  preserveSubmittedAmount?: boolean;
   tokenImageUri?: string;
   tokenSymbol?: string;
   requestSymbol?: string;
@@ -392,6 +383,7 @@ export function UniversalWithdraw({
   providerName,
   initialAmount,
   amountSlot,
+  preserveSubmittedAmount,
   minAmount = '0',
   decimals,
   protocolVault,
@@ -451,7 +443,6 @@ export function UniversalWithdraw({
     }),
     [copy],
   );
-  const { isAmountFocused, onAmountFocusChange } = useAmountInputFocus();
   const navigation = useAppNavigation();
   const isEarnDesktopDesign = useIsEarnWideDesktop();
   // The phone design's withdraw sheet, once Phase 2 ships (P251-P270)
@@ -479,7 +470,7 @@ export function UniversalWithdraw({
   const price = Number(tokenPrice) > 0 ? tokenPrice : '0';
   const [loading, setLoading] = useState<boolean>(false);
   const withdrawAllRef = useRef(false);
-  const [isWithdrawAll, setIsWithdrawAll] = useState(false);
+  const [isMaxSelected, setIsMaxSelected] = useState(false);
   const shouldUseLiveBalanceForMax = maxWithdrawAmountMode !== 'fixed';
   const isCancelWithdrawal = initialWithdrawType === 'cancel';
   const requiresConfirmedWithdrawal = Boolean(withdrawalSafetyPolicy);
@@ -498,6 +489,34 @@ export function UniversalWithdraw({
     isCancelWithdrawal ? '0' : (initialAmount ?? ''),
   );
   const amountValue = getTypedAmountValue(typedAmountValue);
+  const remainingLessThanMinAmountWarning = useMemo<boolean>(() => {
+    const minimum = new BigNumber(minAmount);
+    const amount = new BigNumber(amountValue);
+    const available = new BigNumber(balance);
+    const remaining = available.minus(amount);
+    return (
+      minimum.isFinite() &&
+      minimum.gt(0) &&
+      amount.isFinite() &&
+      amount.gte(minimum) &&
+      available.isFinite() &&
+      remaining.gt(0) &&
+      remaining.lt(minimum)
+    );
+  }, [minAmount, amountValue, balance]);
+  // USDai quotes read the exact shares, even when the build uses withdrawAll.
+  // Keep the typed amount so a balance change can undo the full redemption.
+  const isVaultShareWithdrawal =
+    earnUtils.isUSDaiProvider({ providerName: providerName ?? '' }) &&
+    amountUnit === 'shares' &&
+    !isCancelWithdrawal &&
+    earnProtocol.getWithdrawShareSource() === 'vault';
+  const redeemAllShares =
+    isVaultShareWithdrawal &&
+    areWithdrawAssetsReady &&
+    shouldUseLiveBalanceForMax &&
+    remainingLessThanMinAmountWarning;
+  const isWithdrawAll = isMaxSelected || redeemAllShares;
   const [isEmptyHold, setIsEmptyHold] = useState(false);
   useEffect(() => {
     if (!isEmptyHold) return undefined;
@@ -505,14 +524,37 @@ export function UniversalWithdraw({
     return () => clearTimeout(timer);
   }, [isEmptyHold, typedAmountValue]);
   const amountForRequest = useMemo(() => {
+    if (redeemAllShares) {
+      return new BigNumber(balance).toFixed();
+    }
     if (maxWithdrawAmountMode !== 'fixed' || isInvalidAmount(amountValue)) {
       return amountValue;
     }
     const amount = new BigNumber(amountValue);
     return amount.isFinite() ? amount.toFixed() : amountValue;
-  }, [amountValue, maxWithdrawAmountMode]);
+  }, [amountValue, balance, maxWithdrawAmountMode, redeemAllShares]);
   const [selectedWithdrawPathIndex, setSelectedWithdrawPathIndex] = useState(0);
   const [claimRefreshKey, setClaimRefreshKey] = useState(0);
+  const [awaitingClaimRefreshKey, setAwaitingClaimRefreshKey] =
+    useState<number>();
+  const pendingClaimsRef = useRef(
+    new Map<
+      string,
+      {
+        scope: string;
+        txid: string;
+        controller: AbortController;
+      }
+    >(),
+  );
+  const [, setPendingClaimsRevision] = useState(0);
+  useEffect(
+    () => () => {
+      pendingClaimsRef.current.forEach((entry) => entry.controller.abort());
+      pendingClaimsRef.current.clear();
+    },
+    [],
+  );
   // Tracks the withdraw type the user explicitly picked in the path selector.
   // Default selection always prefers the first enabled option (instant); this
   // ref lets an explicit manual choice (e.g. queued in the overlap range) win,
@@ -699,10 +741,12 @@ export function UniversalWithdraw({
       status: 'pending',
     });
   }
+  const requiresSettledShareQuote =
+    isEtherFiShareWithdrawal || isVaultShareWithdrawal;
   const isTransactionConfirmationCurrent =
     resolvedTransactionConfirmationRequestKey ===
       transactionConfirmationRequestKey &&
-    (!isEtherFiShareWithdrawal ||
+    (!requiresSettledShareQuote ||
       (quoteSettlement.key === transactionConfirmationRequestKey &&
         quoteSettlement.status === 'succeeded'));
   // Preserve the last response only to retain the selected path while loading.
@@ -711,7 +755,7 @@ export function UniversalWithdraw({
     snapshot: transactionConfirmationSnapshot,
     currentRequestKey: transactionConfirmationRequestKey,
     resolvedRequestKey:
-      isEtherFiShareWithdrawal && !isTransactionConfirmationCurrent
+      requiresSettledShareQuote && !isTransactionConfirmationCurrent
         ? undefined
         : resolvedTransactionConfirmationRequestKey,
     requiresCurrentRequest: requiresEarnWithdrawPath,
@@ -1027,6 +1071,11 @@ export function UniversalWithdraw({
       transactionOutputTokenAddress,
     ]),
   );
+  // A balance refresh can switch between partial and full redemption. Keep
+  // this separate from the auto-cleared input and from post-send callbacks.
+  const vaultBalanceGuard = useCommittedEarnScopeGuard(
+    isVaultShareWithdrawal ? JSON.stringify([balance, minAmount]) : '',
+  );
   const sendAttemptRef = useRef(0);
   const policyScopeGuard = useCommittedEarnScopeGuard(
     requiresConfirmedWithdrawal ? 'strict' : 'legacy',
@@ -1087,6 +1136,7 @@ export function UniversalWithdraw({
     tokenAddress: approveTarget?.token?.address ?? '',
     spenderAddress: approveTarget?.spenderAddress ?? '',
     initialValue: currentAllowance,
+    deferInitialRead: footerActionOverride?.loading,
     refreshOnMount: requiresConfirmedWithdrawal,
     retryTrackingOnError: requiresConfirmedWithdrawal,
     approveType,
@@ -1254,7 +1304,9 @@ export function UniversalWithdraw({
         return;
       }
       if (!amountBN.isNaN() && allowanceBN.gte(amountBN)) {
-        if (requiresConfirmedWithdrawal) retryAllowance();
+        // The initial read may have failed. Reconcile the displayed allowance
+        // before leaving the approval step, including for legacy withdrawals.
+        retryAllowance();
         return;
       }
       const account = await backgroundApiProxy.serviceAccount.getAccount({
@@ -1614,7 +1666,7 @@ export function UniversalWithdraw({
   if (seededAmount !== amountSeed) {
     setSeededAmount(amountSeed);
     setAmountValue(isCancelWithdrawal ? '0' : (initialAmount ?? ''));
-    setIsWithdrawAll(false);
+    setIsMaxSelected(false);
     setSelectedWithdrawPathIndex(0);
     setWithdrawProgressStep(EStakeProgressStep.approve);
     setIgnoreAllowanceCheck(false);
@@ -1875,15 +1927,27 @@ export function UniversalWithdraw({
     [networkId],
   ).result;
 
+  // Whole-stake order withdrawals (no editable amount box, or a disabled fixed
+  // order input) pass preserveSubmittedAmount so closing the wallet
+  // confirmation without signing returns to the picked stake ready to retry
+  // (OK-70089)
+  const keepsSubmittedAmount = Boolean(preserveSubmittedAmount);
+
   const resetAmount = useCallback(() => {
-    setAmountValue(isCancelWithdrawal ? '0' : '');
-    setCheckoutAmountMessage('');
-    setCheckAmountAlerts([]);
+    if (!keepsSubmittedAmount) {
+      setAmountValue(isCancelWithdrawal ? '0' : '');
+      setCheckoutAmountMessage('');
+      setCheckAmountAlerts([]);
+      withdrawAllRef.current = false;
+      setIsMaxSelected(false);
+    } else if (initialAmount !== undefined) {
+      setAmountValue(isCancelWithdrawal ? '0' : initialAmount);
+      withdrawAllRef.current = false;
+      setIsMaxSelected(false);
+    }
     setIgnoreAllowanceCheck(false);
     setPendingEthenaCooldownUnstake(false);
-    withdrawAllRef.current = false;
-    setIsWithdrawAll(false);
-  }, [isCancelWithdrawal]);
+  }, [initialAmount, isCancelWithdrawal, keepsSubmittedAmount]);
 
   const handleSelectWithdrawPath = useCallback(
     (index: number) => {
@@ -1978,25 +2042,26 @@ export function UniversalWithdraw({
       sendAttemptRef.current += 1;
       const sendAttempt = sendAttemptRef.current;
       const pressedSeeding = seedingRef.current;
-      const isResultCurrent =
-        requiresConfirmedWithdrawal || workflowHandoff
-          ? () => isSendScopeCurrent() && sendAttemptRef.current === sendAttempt
-          : undefined;
+      const guardWithdrawal =
+        requiresConfirmedWithdrawal ||
+        Boolean(workflowHandoff) ||
+        isVaultShareWithdrawal;
+      const isVaultBalanceCurrent = vaultBalanceGuard.capture();
+      const isResultCurrent = guardWithdrawal
+        ? () => isSendScopeCurrent() && sendAttemptRef.current === sendAttempt
+        : undefined;
       const isSendCurrent = isResultCurrent
         ? () =>
             isPolicyCurrent() &&
             isResultCurrent() &&
+            isVaultBalanceCurrent() &&
             sendEligibilityRef.current &&
             isWithdrawalGuardAllowed()
         : undefined;
-      const isActionCurrent =
-        requiresConfirmedWithdrawal || workflowHandoff
-          ? () =>
-              isPolicyCurrent() &&
-              isScopeCurrent() &&
-              withdrawalReadyRef.current &&
-              isWithdrawalGuardAllowed()
-          : undefined;
+      const isActionCurrent = isSendCurrent
+        ? () =>
+            isSendCurrent() && isScopeCurrent() && withdrawalReadyRef.current
+        : undefined;
       setSendCurrent?.(
         isSendCurrent ?? (() => isPolicyCurrent() && isSendScopeCurrent()),
       );
@@ -2045,7 +2110,9 @@ export function UniversalWithdraw({
           (isActionCurrent?.() ?? true);
         const started = await onConfirm?.({
           amount: isCancelWithdrawal ? '0' : amountForRequest,
-          withdrawAll: withdrawAllRef.current && shouldUseLiveBalanceForMax,
+          withdrawAll:
+            (withdrawAllRef.current || redeemAllShares) &&
+            shouldUseLiveBalanceForMax,
           isTaskIntentCurrent,
           effectiveApy: transactionConfirmation?.effectiveApy,
           withdrawType: selectedWithdrawType,
@@ -2115,6 +2182,8 @@ export function UniversalWithdraw({
     [
       amountForRequest,
       requiresConfirmedWithdrawal,
+      isVaultShareWithdrawal,
+      vaultBalanceGuard,
       approvalScopeGuard,
       sendScopeGuard,
       policyScopeGuard,
@@ -2133,6 +2202,7 @@ export function UniversalWithdraw({
       selectedWithdrawType,
       selectedWayReceiveAmount,
       isCancelWithdrawal,
+      redeemAllShares,
       shouldUseLiveBalanceForMax,
     ],
   );
@@ -2202,19 +2272,48 @@ export function UniversalWithdraw({
       ]),
     [accountAddress, requiresConfirmedWithdrawal, checkAmountRequestParams],
   );
+  // USDai has one queued path. Its share minimum is the same before and
+  // after the quote selects that path. Keep only that message across the
+  // automatic rechecks, without reusing a verdict or skipping a check.
+  const minimumScope =
+    earnUtils.isUSDaiProvider({ providerName: providerName ?? '' }) &&
+    (!selectedWithdrawType || selectedWithdrawType === 'queued') &&
+    areWithdrawAssetsReady &&
+    !isDisabled
+      ? JSON.stringify([
+          { ...checkAmountRequestParams, withdrawType: undefined },
+          accountAddress,
+          amountUnit,
+          checkAmountRetrySequence,
+          claimRefreshKey,
+          intl.locale,
+        ])
+      : undefined;
   const checkAmountLifecycleKey = JSON.stringify([
     checkAmountRequestKey,
     checkAmountRetrySequence,
     isWithdrawPathReady,
     areWithdrawAssetsReady,
     isDisabled,
+    minimumScope,
   ]);
-  const [checkAmountSettlement, setCheckAmountSettlement] = useState({
+  const [checkAmountSettlement, setCheckAmountSettlement] = useState<{
+    key: string;
+    settled: boolean;
+    minimumScope?: string;
+  }>({
     key: checkAmountLifecycleKey,
     settled: false,
   });
   if (checkAmountSettlement.key !== checkAmountLifecycleKey) {
-    setCheckAmountSettlement({ key: checkAmountLifecycleKey, settled: false });
+    setCheckAmountSettlement({
+      key: checkAmountLifecycleKey,
+      settled: false,
+      minimumScope:
+        checkAmountSettlement.minimumScope === minimumScope
+          ? minimumScope
+          : undefined,
+    });
   }
   useLayoutEffect(() => {
     checkAmountRequestKeyRef.current = checkAmountRequestKey;
@@ -2226,12 +2325,15 @@ export function UniversalWithdraw({
       requestKey,
       settlementKey,
       params,
+      messageScope,
     }: {
       requestId: number;
       requestKey: string;
       settlementKey: string;
       params: typeof checkAmountRequestParams;
+      messageScope?: string;
     }) => {
+      let minimumMessageScope: string | undefined;
       try {
         const response =
           await backgroundApiProxy.serviceStaking.checkAmount(params);
@@ -2251,6 +2353,9 @@ export function UniversalWithdraw({
           setCheckoutAmountMessage('');
           setCheckAmountAlerts(verdict.alerts);
         } else {
+          if (response.code === 70_044 && verdict.message) {
+            minimumMessageScope = messageScope;
+          }
           setCheckoutAmountMessage(
             verdict.message ??
               intl.formatMessage({
@@ -2283,7 +2388,11 @@ export function UniversalWithdraw({
             requestKey,
           })
         ) {
-          setCheckAmountSettlement({ key: settlementKey, settled: true });
+          setCheckAmountSettlement({
+            key: settlementKey,
+            settled: true,
+            minimumScope: minimumMessageScope,
+          });
           setCheckAmountLoading(false);
         }
       }
@@ -2318,6 +2427,7 @@ export function UniversalWithdraw({
       requestId,
       requestKey,
       settlementKey: checkAmountLifecycleKey,
+      messageScope: minimumScope,
     });
 
     return () => {
@@ -2337,6 +2447,7 @@ export function UniversalWithdraw({
     checkAmountRetrySequence,
     checkAmountRequestParams,
     debouncedCheckAmount,
+    minimumScope,
     isCancelWithdrawal,
   ]);
 
@@ -2593,7 +2704,7 @@ export function UniversalWithdraw({
   const { quoteRefreshing, handleLocalRefreshQuote } = useQuoteRefresh({
     enabled: enableQuoteRefresh,
     refreshKey,
-    amountValue,
+    amountValue: amountForRequest,
     fetchTransactionConfirmation,
     setTransactionConfirmation,
     onQuoteReset,
@@ -2623,7 +2734,7 @@ export function UniversalWithdraw({
           setWithdrawProgressStep(EStakeProgressStep.approve);
           setIsEmptyHold(true);
           setAmountValue('');
-          setIsWithdrawAll(false);
+          setIsMaxSelected(false);
           withdrawAllRef.current = false;
         }
         return value === '';
@@ -2636,7 +2747,7 @@ export function UniversalWithdraw({
       if (isOverflowDecimals) {
         setAmountValue((oldValue) => oldValue);
       } else {
-        if (value !== amountValue || isMax !== isWithdrawAll) {
+        if (value !== amountValue || isMax !== isMaxSelected) {
           sendScopeGuard.invalidate();
         }
         setIgnoreAllowanceCheck(false);
@@ -2646,10 +2757,10 @@ export function UniversalWithdraw({
         setAmountValue(value);
       }
       withdrawAllRef.current = !!isMax;
-      setIsWithdrawAll(!!isMax);
+      setIsMaxSelected(!!isMax);
       return !isOverflowDecimals;
     },
-    [decimals, isCancelWithdrawal, amountValue, isWithdrawAll, sendScopeGuard],
+    [decimals, isCancelWithdrawal, amountValue, isMaxSelected, sendScopeGuard],
   );
 
   const currentValue = useMemo<string | undefined>(() => {
@@ -2659,22 +2770,6 @@ export function UniversalWithdraw({
     return undefined;
   }, [amountValue, price]);
 
-  const remainingLessThanMinAmountWarning = useMemo<boolean>(() => {
-    if (Number(minAmount) > 0) {
-      const minAmountBN = new BigNumber(Number(minAmount));
-      const amountValueBN = new BigNumber(amountValue);
-      const balanceBN = new BigNumber(balance);
-      if (minAmountBN.gt(0) && amountValueBN.gt(0) && balanceBN.gte(0)) {
-        return (
-          amountValueBN.gt(0) &&
-          amountValueBN.gte(minAmountBN) &&
-          balanceBN.minus(amountValueBN).gt(0) &&
-          balanceBN.minus(amountValueBN).lt(minAmountBN)
-        );
-      }
-    }
-    return false;
-  }, [minAmount, amountValue, balance]);
   const onBlurAmountValue = useOnBlurAmountValue(
     typedAmountValue,
     setAmountValue,
@@ -2697,14 +2792,8 @@ export function UniversalWithdraw({
     [balance, decimals, onChangeAmountValue],
   );
 
-  // Bumped to shake the amount when the keypad refuses a key
-  const [amountRejectTick, setAmountRejectTick] = useState(0);
-  const handleAmountReject = useCallback(() => {
-    setAmountRejectTick((tick) => tick + 1);
-  }, []);
-
   // Only the settled check of the amount, path and retry on screen counts:
-  // until it settles the form shows no verdict and holds its button. Pending
+  // pending checks hold the button even when a minimum stays visible. Pending
   // mirrors isCheckableAmount in the check effect, so it never waits for a
   // check that is not made.
   const hasCurrentCheckAmountResult =
@@ -2727,9 +2816,13 @@ export function UniversalWithdraw({
     availableAmount.isFinite() &&
     availableAmount.gte(0) &&
     new BigNumber(amountValue).gt(availableAmount);
+  const recheckingMinimum =
+    isCurrentCheckAmountPending &&
+    !!minimumScope &&
+    checkAmountSettlement.minimumScope === minimumScope;
   const isCheckAmountMessageError =
     isOverBalance ||
-    (hasCurrentCheckAmountResult &&
+    ((hasCurrentCheckAmountResult || recheckingMinimum) &&
       amountValue.length > 0 &&
       !!checkAmountMessage);
   const amountErrorText = isOverBalance
@@ -2961,12 +3054,24 @@ export function UniversalWithdraw({
   });
   const isFeeShort = canUseFeeWays && feeShortfall.isFeeShort;
   const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
-  // On native the modal's form types its amount on the in-app keypad
-  // (Send's keypad zone) instead of the system keyboard; a form whose
-  // button stands inline, or one that lists stakes in the amount's place,
-  // keeps the system keyboard
-  const editor = useAmountEditor(typedAmountValue ?? '');
+  // On native the modal's form types its amount on the in-app keypad instead
+  // of the system keyboard; a form whose button stands inline, or one that
+  // lists stakes in the amount's place, keeps the system keyboard. The keypad
+  // comes up over the steps and the button only while the amount is being
+  // typed (OK-70031). 100% is Max, the whole balance
   const isInAppKeypad = platformEnv.isNative && !isActionInline && !amountSlot;
+  const amountKeypad = useEarnAmountKeypad({
+    isInAppKeypad,
+    testIDPrefix: 'earn-withdraw-amount',
+    value: typedAmountValue,
+    onChange: onChangeAmountValue,
+    maxDecimals: decimals ?? 6,
+    balance,
+    onSelectStage: (stage) =>
+      stage === 100 ? onMax() : onSelectPercentageStage(stage),
+    tokenSymbol: inputSymbol,
+    disabled: amountInputDisabled || isTransacting,
+  });
 
   const confirmText = useMemo(() => {
     if (shouldApprove) {
@@ -3275,6 +3380,7 @@ export function UniversalWithdraw({
           actionSymbol,
           previewVault,
           accountAddress,
+          claimRefreshKey,
         ])
       : undefined;
   const [waysPreview, setWaysPreview] = useState<{
@@ -3476,7 +3582,106 @@ export function UniversalWithdraw({
       />
     );
   }
-  const handleClaimed = () => setClaimRefreshKey((key) => key + 1);
+  const quoteScopeRef = useRef(quoteScope);
+  useLayoutEffect(() => {
+    quoteScopeRef.current = quoteScope;
+  }, [quoteScope]);
+  useEffect(
+    () => () => {
+      let changed = false;
+      pendingClaimsRef.current.forEach((entry, key) => {
+        if (entry.scope === quoteScope) {
+          entry.controller.abort();
+          pendingClaimsRef.current.delete(key);
+          changed = true;
+        }
+      });
+      if (changed) {
+        setPendingClaimsRevision((rev) => rev + 1);
+      }
+    },
+    [quoteScope],
+  );
+  const isClaimTxPending = Array.from(pendingClaimsRef.current.values()).some(
+    (entry) => entry.scope === quoteScope,
+  );
+  const handleClaimed = useCallback(() => {
+    setClaimRefreshKey((key) => {
+      const next = key + 1;
+      setAwaitingClaimRefreshKey(next);
+      return next;
+    });
+  }, []);
+  const handleClaimSubmitted = useCallback(
+    ({
+      txid,
+      accountId: claimAccountId,
+      networkId: claimNetworkId,
+      expectedAccountAddress,
+    }: {
+      txid: string;
+      accountId: string;
+      networkId: string;
+      expectedAccountAddress?: string;
+    }) => {
+      const trimmedTxid = txid.trim();
+      const normalizedTxid = trimmedTxid.toLowerCase();
+      if (!normalizedTxid) return;
+      const submittedScope = quoteScopeRef.current;
+      const claimKey = `${submittedScope}::${normalizedTxid}`;
+      if (pendingClaimsRef.current.has(claimKey)) {
+        return;
+      }
+      const controller = new AbortController();
+      pendingClaimsRef.current.set(claimKey, {
+        scope: submittedScope,
+        txid: normalizedTxid,
+        controller,
+      });
+      setPendingClaimsRevision((rev) => rev + 1);
+      void (async () => {
+        try {
+          const finalStatus = await waitForTxFinalStatus({
+            accountId: claimAccountId,
+            networkId: claimNetworkId,
+            txid: trimmedTxid,
+            expectedAccountAddress,
+            signal: controller.signal,
+          });
+          if (
+            !controller.signal.aborted &&
+            pendingClaimsRef.current.get(claimKey)?.controller === controller &&
+            quoteScopeRef.current === submittedScope &&
+            finalStatus === EOnChainHistoryTxStatus.Success
+          ) {
+            handleClaimed();
+          }
+        } finally {
+          if (
+            pendingClaimsRef.current.get(claimKey)?.controller === controller
+          ) {
+            pendingClaimsRef.current.delete(claimKey);
+            setPendingClaimsRevision((rev) => rev + 1);
+          }
+        }
+      })();
+    },
+    [handleClaimed],
+  );
+  const hasSettledClaimRefresh =
+    awaitingClaimRefreshKey !== undefined &&
+    claimRefreshKey >= awaitingClaimRefreshKey &&
+    (isAmountEmpty
+      ? !waysPreviewScope || waysPreview?.scope === waysPreviewScope
+      : isTransactionConfirmationCurrent);
+  useEffect(() => {
+    if (hasSettledClaimRefresh) {
+      setAwaitingClaimRefreshKey(undefined);
+    }
+  }, [hasSettledClaimRefresh]);
+  const isClaimRefreshing =
+    awaitingClaimRefreshKey !== undefined && !hasSettledClaimRefresh;
+  const isClaimBusy = isClaimTxPending || isClaimRefreshing;
   // A single way's claim, on its own line under the result it holds back,
   // Claim on it whatever its state (WD-16, P0R-4)
   const claimRows =
@@ -3495,8 +3700,10 @@ export function UniversalWithdraw({
                   tip={box.tip}
                   protocolInfo={protocolInfo}
                   tokenInfo={tokenInfo}
-                  isLocked={isActionLocked}
+                  isLocked={isActionLocked || isClaimBusy}
+                  isClaimPending={isClaimBusy}
                   onClaimed={handleClaimed}
+                  onClaimSubmitted={handleClaimSubmitted}
                 />,
               ]
             : [],
@@ -3684,7 +3891,11 @@ export function UniversalWithdraw({
     );
 
   const amountBox = (
-    <Stack position="relative" opacity={amountInputDisabled ? 0.7 : 1}>
+    <Stack
+      position="relative"
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
+      opacity={amountInputDisabled ? 0.7 : 1}
+    >
       <StakingAmountInput
         title={
           inputTitle ||
@@ -3719,11 +3930,7 @@ export function UniversalWithdraw({
         }}
         enableMaxAmount
         usePercentageKeyboardAccessory
-        keypad={
-          isInAppKeypad ? { editor, maxDecimals: decimals ?? 6 } : undefined
-        }
-        inAppKeypad={isInAppKeypad}
-        onAmountFocusChange={onAmountFocusChange}
+        {...amountKeypad.inputProps}
         onSelectPercentageStage={onSelectPercentageStage}
       />
       {amountInputDisabled ? (
@@ -3731,50 +3938,6 @@ export function UniversalWithdraw({
       ) : null}
     </Stack>
   );
-
-  // Send's keypad zone under the form: the quick amounts until there's an
-  // amount, then the button in their place. 100% is Max, the whole balance.
-  // A button that doesn't act on an amount (cancelling a withdrawal, the
-  // page's or a guard's own action) takes the slot from the start.
-  const isAmountFreeAction = Boolean(
-    isCancelWithdrawal || footerActionOverride || actionGuard?.action,
-  );
-  const keypadZone = isInAppKeypad
-    ? (action: ReactNode) => (
-        <AmountKeypadPanel
-          showAction={Number(typedAmountValue) > 0 || isAmountFreeAction}
-          action={action}
-          shortcuts={[25, 50, 100].map((stage) => (
-            <AmountKeypadShortcut
-              key={stage}
-              testID={`earn-withdraw-amount-shortcut-${stage}`}
-              disabled={
-                amountInputDisabled || isTransacting || !(Number(balance) > 0)
-              }
-              onPress={() =>
-                stage === 100 ? onMax() : onSelectPercentageStage(stage)
-              }
-            >
-              {`${stage}%`}
-            </AmountKeypadShortcut>
-          ))}
-        >
-          <AmountKeypad
-            editor={editor}
-            testID="earn-withdraw-amount-keypad"
-            value={typedAmountValue}
-            onChange={onChangeAmountValue}
-            maxDecimals={decimals ?? 6}
-            onReject={handleAmountReject}
-            // The keys stay on screen while submitting, so they stop with it
-            disabled={amountInputDisabled || isTransacting}
-            accessibilityAnnouncement={`${typedAmountValue || '0'} ${
-              inputSymbol ?? ''
-            }`}
-          />
-        </AmountKeypadPanel>
-      )
-    : undefined;
 
   const retryLabel = intl.formatMessage({ id: ETranslations.global_retry });
   const renderRetry = (testID: string, handleRetry: () => void) => (
@@ -3861,8 +4024,8 @@ export function UniversalWithdraw({
   // the form needs, with Retry where one helps (GLOBAL-12), then the server's
   // warnings, then its tips
   const formLines: ReactElement[] = [];
-  if (showAmountError && amountErrorText) {
-    formLines.push(
+  const amountErrorLine =
+    showAmountError && amountErrorText ? (
       <WithdrawFormLine
         key="amount-error"
         testID="earn-amount-error"
@@ -3876,8 +4039,13 @@ export function UniversalWithdraw({
               )
             : undefined
         }
-      />,
-    );
+      />
+    ) : null;
+  // Keep a balance error next to the amount, above the protocol card.
+  const showErrorByAmount = isOverBalance && Boolean(offerSwitch);
+  const showLegacyAmountError = isCheckAmountMessageError && !showErrorByAmount;
+  if (amountErrorLine && !showErrorByAmount) {
+    formLines.push(amountErrorLine);
   }
   if (
     amountUnit === 'shares' &&
@@ -4047,17 +4215,10 @@ export function UniversalWithdraw({
   );
 
   return (
-    <StakingFormWrapper>
+    <StakingFormWrapper onTouchStart={amountKeypad.onFormTouchStart}>
       <Stack position="relative">
         <YStack gap="$2">
-          {amountSlot ??
-            (isInAppKeypad ? (
-              <AmountRejectShake trigger={amountRejectTick}>
-                {amountBox}
-              </AmountRejectShake>
-            ) : (
-              amountBox
-            ))}
+          {amountSlot ?? amountKeypad.renderAmountBox(amountBox)}
           <ManagePageV2ReceiveInput
             receive={transactionConfirmation?.receive}
             config={effectiveReceiveInputConfig}
@@ -4095,6 +4256,7 @@ export function UniversalWithdraw({
         ) : null}
       </Stack>
 
+      {showErrorByAmount ? <Stack px="$3.5">{amountErrorLine}</Stack> : null}
       {offerSwitch}
       {usesWithdrawRedesign ? (
         <>
@@ -4139,8 +4301,10 @@ export function UniversalWithdraw({
                       tip={tip}
                       protocolInfo={protocolInfo}
                       tokenInfo={tokenInfo}
-                      isLocked={isActionLocked || isWaysHeld}
+                      isLocked={isActionLocked || isWaysHeld || isClaimBusy}
+                      isClaimPending={isClaimBusy}
                       onClaimed={handleClaimed}
+                      onClaimSubmitted={handleClaimSubmitted}
                     />
                   );
                 }
@@ -4236,7 +4400,7 @@ export function UniversalWithdraw({
               })
             : null}
           <HeightTransition duration={200}>
-            {isCheckAmountMessageError && !checkAmountFetchFailed ? (
+            {showLegacyAmountError && !checkAmountFetchFailed ? (
               <YStack pt="$2" px="$3.5">
                 <SizableText
                   testID="earn-amount-error"
@@ -4248,7 +4412,7 @@ export function UniversalWithdraw({
               </YStack>
             ) : null}
           </HeightTransition>
-          {isCheckAmountMessageError && checkAmountFetchFailed ? (
+          {showLegacyAmountError && checkAmountFetchFailed ? (
             <Notice
               type="critical"
               announce
@@ -4467,16 +4631,8 @@ export function UniversalWithdraw({
         }
         confirmText={feeWaysButton?.label ?? effectiveConfirmText}
         confirmButtonProps={confirmButtonProps}
-        keypadZone={keypadZone}
-        keyboardStage={
-          isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
-            <PercentageStageOnKeyboard
-              isAmountFocused={isAmountFocused && !amountInputDisabled}
-              onSelectPercentageStage={onSelectPercentageStage}
-              reserveSpaceUntilKeyboardShown={!amountInputDisabled}
-            />
-          )
-        }
+        keypad={amountKeypad.keypad}
+        keypadRaised={amountKeypad.keypadRaised}
       />
     </StakingFormWrapper>
   );

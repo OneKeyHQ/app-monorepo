@@ -419,22 +419,30 @@ export type IEarnServerOrderDetail = {
 };
 
 export type IEarnServerOrderWaitResult = {
-  status: 'success' | 'failed' | 'submitted' | 'timeout';
+  status: 'success' | 'failed' | 'submitted' | 'timeout' | 'accountChanged';
   order?: IEarnServerOrderDetail;
 };
 
+export type IEarnServerClaimRequest = IStakeClaimBaseParams & {
+  identity: string;
+  expectedAccountAddress: string;
+};
+
 /**
- * Outcome of asking the server to run a claim step itself (OK-61790). A
- * timeout means the claim transaction was not mined in time; it is not a
- * failure, because the server runs the step on its own once it is. A
- * rejection carries the server's own wording when it sent one (redeem limit,
- * vault paused): the caller shows it in its own dialog, so the request never
- * throws and the global error toast stays out of the way.
+ * A timeout ends the wait for the claim to become available. An unconfirmed
+ * conversion may already have executed even though we have no order to poll.
+ * Only a confirmed rejection allows another attempt.
  */
-export type IEarnServerClaimRequestResult =
+export type IEarnServerClaimSubmission =
   | { status: 'accepted'; orderId: string }
+  | { status: 'unconfirmed' }
   | { status: 'timeout' }
   | { status: 'rejected'; message?: string };
+
+// An accepted conversion stays in the background until the order wait ends.
+export type IEarnServerClaimRequestResult =
+  | Exclude<IEarnServerClaimSubmission, { status: 'accepted' | 'timeout' }>
+  | IEarnServerOrderWaitResult;
 
 // Babylon
 export type IStakeTxBtcBabylon = {
@@ -1017,13 +1025,14 @@ export interface IEarnRewardClaimGroup {
 }
 
 export interface IEarnBorrowUnclaimableReward {
-  title: IEarnText;
+  title?: IEarnText;
   items: {
     id: string;
+    fiatValue?: string;
     title: IEarnText;
-    description: IEarnText;
+    description?: IEarnText;
     token: IBorrowToken;
-    button: IEarnLinkActionIcon;
+    button?: IEarnLinkActionIcon;
   }[];
 }
 
@@ -2018,6 +2027,7 @@ export enum EBorrowActionsEnum {
 export enum EBorrowProviderEnum {
   Kamino = 'kamino',
   Aave = 'aave',
+  MorphoMarket = 'morpho-market',
 }
 
 export type IStakeProtocolListItem = {
@@ -2954,10 +2964,26 @@ export interface IBorrowEstimateFee {
   sponsor?: IEarnSponsorInfo;
 }
 
+/**
+ * What Morpho still needs allowed before an action: its router to spend the
+ * token, or to act for the account in every market on the network
+ */
+export type IBorrowCheckApproval =
+  | { type: 'approve'; spender: string; token: string; amount: string }
+  | { type: 'authorize'; spender: string };
+
 export interface IBorrowCheckAmount {
   result: boolean;
   alerts: ICheckAmountAlert[];
   riskOfLiquidationAlert?: boolean;
+  /** Morpho only */
+  quote?: {
+    approvals?: IBorrowCheckApproval[];
+    /** With repayAll: the most the repayment may take, in the loan token */
+    maxRepayAssets?: string;
+    /** With repayAll: how long that holds, a time in seconds */
+    deadline?: number;
+  };
 }
 
 export interface IBorrowAlertButton {
@@ -2973,7 +2999,35 @@ export interface IBorrowAlert {
   buttons?: IBorrowAlertButton[];
 }
 
+export interface IBorrowReservePairToken {
+  reserveAddress: string;
+  symbol: string;
+  logoURI: string;
+}
+
+/** One market of a protocol whose markets are a pair each (Morpho) */
+export interface IBorrowReservePair {
+  marketAddress: string;
+  /** "cbBTC / USDC · 86%" */
+  marketName: string;
+  collateral: IBorrowReservePairToken;
+  loan: IBorrowReservePairToken;
+  /** Whether Earn takes deposits of the loan token here */
+  canSupply: boolean;
+  /** Whether it lends against the collateral */
+  canBorrow: boolean;
+  borrowApy: string;
+  liquidationLtv: string;
+  /** With an account that owes in the market */
+  healthFactorDetail?: IBorrowHealthFactor['healthFactor'];
+}
+
 export interface IBorrowReserveItem {
+  /**
+   * Set on an entry that stands for a protocol's every market on a network:
+   * the markets it lists. The account's rows then name theirs
+   */
+  pairs?: IBorrowReservePair[];
   alerts?: IBorrowAlert[];
   overview: {
     netWorth: IEarnText;
@@ -3017,6 +3071,8 @@ export interface IBorrowReserveItem {
     };
   };
   supplied: {
+    /** Set locally when parsing discarded an unusable deposit row. */
+    hasDroppedAssets?: true;
     suppliedBalance: {
       title: IEarnText;
     };
@@ -3028,6 +3084,8 @@ export interface IBorrowReserveItem {
       title: IEarnText;
     };
     assets: {
+      /** The pair's market, on an entry that lists `pairs` */
+      marketAddress?: string;
       reserveAddress: string;
       token: IBorrowToken;
       apyDetail: IBorrowApy;
@@ -3046,6 +3104,8 @@ export interface IBorrowReserveItem {
     }[];
   };
   borrowed: {
+    /** Set locally when parsing discarded an unusable debt row. */
+    hasDroppedAssets?: true;
     borrowedBalance: {
       title: IEarnText;
     };
@@ -3055,6 +3115,8 @@ export interface IBorrowReserveItem {
     };
     borrowPowerUsed?: string;
     assets: {
+      /** The pair's market, on an entry that lists `pairs` */
+      marketAddress?: string;
       reserveAddress: string;
       token: IBorrowToken;
       apyDetail: IBorrowApy;
@@ -3077,6 +3139,8 @@ export interface IBorrowReserveItem {
       categories: string[];
       walletBalance: IBorrowBalance;
       canBeCollateral: boolean;
+      /** Account-specific maximum LTV, in percentage points. */
+      maxLtv?: string;
       liquidationLtv?: string;
       /** display text such as "$5.27B"; the server sends no number */
       reserveSize?: IEarnText;
@@ -3089,6 +3153,10 @@ export interface IBorrowReserveItem {
   };
   borrow: {
     alert?: IEarnAlert;
+    /** Market credit less weighted debt in USD, before the borrow buffer. */
+    netBorrowPowerUsd?: string;
+    /** Fraction already deducted from each asset's available balance. */
+    bufferRatio?: string;
     assets: {
       reserveAddress: string;
       token: IBorrowToken;
@@ -3154,10 +3222,13 @@ export interface IBorrowReserveDetailRisk {
 }
 
 export interface IBorrowReserveDetail {
+  /** Morpho only: the market the reserve is in */
+  market?: Pick<IBorrowReservePair, 'canSupply'>;
   reserveSize: string;
   utilizationRatio: string;
   liquidity: string;
   oraclePrice: string;
+  oraclePriceUsd?: string;
   platformBonus?: {
     icon: {
       icon: IKeyOfIcons;

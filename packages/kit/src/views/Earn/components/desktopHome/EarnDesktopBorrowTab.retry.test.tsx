@@ -2,7 +2,7 @@
 
 import type { ComponentProps, ReactNode } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { buildBorrowMarketKey } from '@onekeyhq/shared/src/utils/borrowMarketKey';
 
@@ -24,6 +24,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     getBorrowLoanPairs: (...params: unknown[]): unknown =>
       mockGetLoanPairs(...params),
   },
+  serviceNetwork: { getNetworksByIds: async () => ({ networks: [] }) },
 }));
 
 jest.mock('@onekeyhq/components', () => {
@@ -107,6 +108,18 @@ jest.mock('@onekeyhq/components', () => {
     Skeleton: () => null,
     SizableText: Box,
     Stack: Box,
+    Tooltip: ({
+      renderTrigger,
+      renderContent,
+    }: {
+      renderTrigger: ReactNode;
+      renderContent: ReactNode;
+    }) => (
+      <div>
+        {renderTrigger}
+        <span data-testid="tooltip">{renderContent}</span>
+      </div>
+    ),
     XStack: Box,
     YStack: Box,
     useMedia: () => ({ gtMd: mockIsWide }),
@@ -136,9 +149,18 @@ jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
   }) => <div data-testid={testID}>{children}</div>,
 }));
 jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
-  NetworkAvatar: () => null,
+  NetworkAvatar: ({ networkId }: { networkId: string }) => (
+    <i data-network={networkId} />
+  ),
 }));
-jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
+jest.mock('@onekeyhq/kit/src/components/Token', () => ({
+  Token: ({ cornerBadge }: { cornerBadge?: ReactNode }) => (
+    <div>{cornerBadge}</div>
+  ),
+}));
+jest.mock('./useEarnDesktopSurfaces', () => ({
+  useEarnDesktopSurfaces: () => ({ rest: '$bgSubdued' }),
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({}));
 jest.mock('@onekeyhq/kit/src/routes/LazyRootNavigators', () => ({}));
 jest.mock('../../../Staking/router', () => ({}));
@@ -349,6 +371,15 @@ it('keeps all market pairs usable after a cold wallet failure and retries only f
   expect(screen.queryByTestId('earn-loans-wallet-retry')).toBeNull();
   fireEvent.change(getCollateral(), { target: { value: 'all' } });
   expect(screen.getByText('Aave Ethereum')).toBeTruthy();
+});
+
+// OK-70461
+it("puts a market's network on its logo, named only where it is pointed at", () => {
+  render(<EarnDesktopBorrowTab {...baseProps} />);
+  const row = within(screen.getByTestId('earn-desktop-loan-eth-usdc'));
+  expect(row.getByText('Aave Ethereum')).toBeTruthy();
+  expect(row.getByTestId('tooltip').textContent).toBe('evm--1');
+  expect(row.getAllByText('evm--1')).toHaveLength(1);
 });
 
 it('retains successful public rows, scopes reserve failures by network and leaves the account retry independent', async () => {

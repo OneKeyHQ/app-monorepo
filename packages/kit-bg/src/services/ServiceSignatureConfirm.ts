@@ -82,6 +82,10 @@ import {
 import ServiceBase from './ServiceBase';
 import { checksumDisplayComponentAddresses } from './utils/displayComponentAddressUtils';
 import {
+  PARSED_DISPLAY_PRICE_CURRENCY_HEADERS,
+  tagDisplayComponentPriceCurrency,
+} from './utils/displayComponentPriceUtils';
+import {
   getPermit2ServerDisplayExtras,
   shouldUseLocalPermit2Display,
 } from './utils/permit2SignatureConfirmUtils';
@@ -958,9 +962,20 @@ class ServiceSignatureConfirm extends ServiceBase {
           xpub,
           origin,
         },
-        { headers: walletTypeHeaders },
+        {
+          headers: {
+            ...walletTypeHeaders,
+            ...PARSED_DISPLAY_PRICE_CURRENCY_HEADERS,
+          },
+        },
       );
-      return resp.data.data;
+      const parsedTx = resp.data.data;
+      if (parsedTx?.display?.components) {
+        parsedTx.display.components = tagDisplayComponentPriceCurrency(
+          parsedTx.display.components,
+        );
+      }
+      return parsedTx;
     };
 
     if (xpubs.length <= 1) {
@@ -1147,16 +1162,23 @@ class ServiceSignatureConfirm extends ServiceBase {
           origin,
         },
         {
-          headers:
-            await this.backgroundApi.serviceAccountProfile._getWalletTypeHeader(
+          headers: {
+            ...(await this.backgroundApi.serviceAccountProfile._getWalletTypeHeader(
               {
                 accountId,
               },
-            ),
+            )),
+            ...PARSED_DISPLAY_PRICE_CURRENCY_HEADERS,
+          },
         },
       );
 
       const parsedMessage = resp.data.data;
+      if (parsedMessage?.display?.components) {
+        parsedMessage.display.components = tagDisplayComponentPriceCurrency(
+          parsedMessage.display.components,
+        );
+      }
 
       if (
         swapInfo &&

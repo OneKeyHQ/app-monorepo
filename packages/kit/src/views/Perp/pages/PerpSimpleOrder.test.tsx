@@ -34,6 +34,7 @@ import { getPerpsPositionSession } from '@onekeyhq/kit/src/states/jotai/contexts
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 
 import {
   createPerpsTestExchange,
@@ -57,6 +58,7 @@ const route = {
     addPositionAccountAddress: undefined as string | undefined,
   },
 };
+const mockTradeClick = jest.fn<void, [unknown]>();
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     app: {
@@ -65,7 +67,10 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
       },
     },
     perp: {
-      common: { perpTradingModeSwitch: jest.fn() },
+      common: {
+        perpTradingModeSwitch: jest.fn(),
+        perpTradeButtonClick: (params: unknown) => mockTradeClick(params),
+      },
       hyperliquid: {
         orderOpen: jest.fn(),
         updateLeverage: jest.fn(),
@@ -130,6 +135,7 @@ let midPrice = '50000';
 let maxTradeSize = '1';
 let shortMaxTradeSize: string | undefined;
 let markPx: string | undefined;
+const twapMarkAtom = atom('');
 const contextMark = '50000';
 let exchangeLeverage = 10;
 let exchangeMode: 'cross' | 'isolated' = 'cross';
@@ -138,7 +144,7 @@ let mobileMode = 'simple';
 const pendingLeverageAtom = atom<
   Partial<Record<string, IPerpsSimplePendingLeverage>>
 >({});
-const quoteFresh = true;
+let quoteFresh = true;
 let dialogContent: ReactNode;
 const closeSettings = jest.fn((onClose?: () => void) => onClose?.());
 const closeOrderType = jest.fn();
@@ -206,6 +212,8 @@ const showOrderType = jest.fn(
   },
 );
 let modalPage = true;
+let tabInFront = ETabRoutes.Perp;
+const switchTabAsync = jest.fn();
 const navigation = {
   setOptions: jest.fn(),
   addListener: () => () => {},
@@ -251,6 +259,7 @@ const switchTradeInstrument = jest.fn(async () => true);
 const actions = {
   current: {
     submitOrder,
+    resetTradingForm: jest.fn(),
     getOrderSigner: jest.fn(),
     updateLeverage,
     switchTradeInstrument,
@@ -390,6 +399,23 @@ const mocks = {
   '@onekeyhq/components': {
     useTabSceneWindow: () => ({ width: 390, height: 844 }),
     useIsModalPage: () => modalPage,
+    switchTabAsync,
+    rootNavigationRef: {
+      current: {
+        getRootState: () => ({
+          routes: [
+            {
+              name: ERootRoutes.Main,
+              state: { routes: [{ name: tabInFront }] },
+            },
+            {
+              name: ERootRoutes.Modal,
+              state: { routes: [{ state: { routes: [route] } }] },
+            },
+          ],
+        }),
+      },
+    },
     LinearGradient: Empty,
     ImpactFeedbackStyle: { Light: 'light', Medium: 'medium' },
     ButtonPressHapticProvider: Mirror,
@@ -491,6 +517,7 @@ const mocks = {
   },
   '../utils/perpsMarketDataFreshness': {
     isPerpsOrderFormDataOfInstrument: async () => true,
+    shouldBlockPerpsTradingForMarketData: () => !quoteFresh,
   },
   '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/atoms': {
     useActiveAccount: () => {
@@ -504,6 +531,7 @@ const mocks = {
   },
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid': {
     useTradingFormAtom: () => [{}],
+    usePerpsActivePositionAtom: () => [testStore.get(positionsAtom())],
 
     useActiveTradeInstrumentAtom: () => [instrument],
     useHyperliquidActions: () => actions,
@@ -524,6 +552,11 @@ const mocks = {
     default: { toastIfError: jest.fn() },
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
+    usePerpsTwapMarkPrice: () =>
+      useAtomValue(twapMarkAtom, { store: testStore }),
+    useSpotActiveAssetCtxMarkPriceAtom: () => [
+      useAtomValue(twapMarkAtom, { store: testStore }),
+    ],
     perpsActiveAssetAtom: { get: async () => instrument },
     perpsActiveAssetCtxAtom: { get: async () => undefined },
     perpsActiveAssetDataAtom: {
@@ -675,6 +708,7 @@ const mocks = {
   },
   '../hooks/usePerpsMarketDataFreshness': {
     getCurrentPerpsMarketDataFreshness: () => ({ isReady: quoteFresh }),
+    usePerpsOrderFormMarketDataFreshness: () => ({ isReady: quoteFresh }),
   },
   '../hooks/useShowDepositWithdrawModal': {
     useShowDepositWithdrawModal: () => ({
@@ -724,6 +758,7 @@ beforeEach(() => {
   getMarketOrderReferencePrice.mockImplementation(async (coin) =>
     coin === 'BTC' ? midPrice : undefined,
   );
+  quoteFresh = true;
   midPrice = '50000';
   maxTradeSize = '1';
   shortMaxTradeSize = undefined;
@@ -757,21 +792,34 @@ function tapPercentage(view: ReturnType<typeof render>, percent: number) {
   view.rerender(<PerpSimpleOrder />);
 }
 
-it.each([false, true])(
-  'exits Easy order on a Pro switch (modal=%s)',
-  async (modal) => {
+it.each([
+  ['a page of the Perps tab', false, ETabRoutes.Perp, 'popToTop'],
+  ['a modal over the Perps tab', true, ETabRoutes.Perp, 'popStack'],
+  ['a modal over another tab', true, ETabRoutes.Home, 'switchTabAsync'],
+] as const)(
+  'goes on in the Perps tab after a Pro switch in %s',
+  async (_page, modal, tab, exit) => {
     modalPage = modal;
+    tabInFront = tab;
     const view = render(<PerpSimpleOrder />);
     try {
       mobileMode = 'pro';
       await act(async () => {
         view.rerender(<PerpSimpleOrder />);
       });
-      expect(navigation.popStack).toHaveBeenCalledTimes(modal ? 1 : 0);
-      expect(navigation.popToTop).toHaveBeenCalledTimes(modal ? 0 : 1);
+      expect(navigation.popStack.mock.calls).toHaveLength(
+        exit === 'popStack' ? 1 : 0,
+      );
+      expect(navigation.popToTop.mock.calls).toHaveLength(
+        exit === 'popToTop' ? 1 : 0,
+      );
+      expect(switchTabAsync.mock.calls.map(([to]: ETabRoutes[]) => to)).toEqual(
+        exit === 'switchTabAsync' ? [ETabRoutes.Perp] : [],
+      );
     } finally {
       mobileMode = 'simple';
       modalPage = true;
+      tabInFront = ETabRoutes.Perp;
       view.unmount();
       jest.clearAllMocks();
     }
@@ -883,6 +931,27 @@ it('waits for the routed market before showing the order form', async () => {
   expect(sdkOrder).not.toHaveBeenCalled();
 });
 
+it('holds an order until Perps has the account that the wallet shows', async () => {
+  // Opened from the wallet right after its account was switched.
+  testStore.set(selectedWalletIdAtom, 'wallet-b');
+  const view = render(<PerpSimpleOrder />);
+  await act(async () => {});
+  const submit = () => view.getByTestId('perps-simple-submit');
+  expect(submit().hasAttribute('disabled')).toBe(true);
+  fireEvent.click(submit());
+  await act(async () => {});
+  expect(showOrderConfirmDialog).not.toHaveBeenCalled();
+  expect(sdkOrder).not.toHaveBeenCalled();
+
+  act(() =>
+    testStore.set(activeSignerAtom, {
+      accountId: 'wallet-b',
+      signingMode: 'main',
+    }),
+  );
+  expect(submit().hasAttribute('disabled')).toBe(false);
+});
+
 it.each([
   ['long', ETranslations.perp_long],
   ['short', ETranslations.perp_short],
@@ -974,6 +1043,7 @@ it('offers a deposit for a nonzero percentage only when directional capacity is 
   tapPercentage(view, 50);
   fireEvent.click(view.getByRole('button', { name: depositLabel }));
   expect(showDepositWithdrawModal).toHaveBeenCalledWith('deposit');
+  expect(mockTradeClick).not.toHaveBeenCalled();
   tapPercentage(view, 0);
   expect(view.queryByRole('button', { name: depositLabel })).toBeNull();
   expect(view.getByTestId('perps-simple-submit').hasAttribute('disabled')).toBe(
@@ -1293,6 +1363,33 @@ async function reviewWithDialog(
   return { page, dialog };
 }
 
+it('reports a limit click only once while confirmation is open', () => {
+  const page = render(<PerpSimpleOrder />);
+  fireEvent.click(page.getByTestId('perps-simple-order-type'));
+  const submit = page.getByTestId('perps-simple-submit');
+  fireEvent.click(submit);
+  fireEvent.click(submit);
+  expect(mockTradeClick).toHaveBeenCalledTimes(1);
+  expect(mockTradeClick).toHaveBeenCalledWith({
+    tradingUiMode: 'simple',
+    validationState: 'valid',
+  });
+  expect(showOrderConfirmDialog).toHaveBeenCalledTimes(1);
+});
+
+it('reports a stale quote once without opening confirmation', () => {
+  quoteFresh = false;
+  const page = render(<PerpSimpleOrder />);
+  fireEvent.click(page.getByTestId('perps-simple-submit'));
+  expect(mockTradeClick).toHaveBeenCalledTimes(1);
+  expect(mockTradeClick).toHaveBeenCalledWith({
+    tradingUiMode: 'simple',
+    validationState: 'invalid',
+    localInvalidReason: 'marketDataUnavailable',
+  });
+  expect(showOrderConfirmDialog).not.toHaveBeenCalled();
+});
+
 describe('Easy orders at the exchange SDK', () => {
   const previousScope = globalThis.$onekeyIsInBackground;
   const readExchangeAsset = jest.fn();
@@ -1438,6 +1535,11 @@ describe('Easy orders at the exchange SDK', () => {
     });
     const page = render(<PerpSimpleOrder />);
     fireEvent.click(page.getByTestId('perps-simple-submit'));
+    expect(mockTradeClick).toHaveBeenCalledTimes(1);
+    expect(mockTradeClick).toHaveBeenCalledWith({
+      tradingUiMode: 'simple',
+      validationState: 'valid',
+    });
     expect(getMarketOrderReferencePrice).toHaveBeenCalledTimes(1);
     act(() =>
       testStore.set(activeSignerAtom, {
@@ -1987,6 +2089,110 @@ describe('Easy orders at the exchange SDK', () => {
     },
   );
 
+  const crossed = { title: ETranslations.target_market_data_changed__msg };
+  const equal = { message: ETranslations.perps_trigger_price_equal_current };
+  const unavailable = { title: ETranslations.provider_unavailable };
+  it.each([
+    ['perp', 'long', true, ['50001'], crossed],
+    ['spot', 'short', false, ['49999'], crossed],
+    ['perp', 'short', false, ['50002'], undefined],
+    ['spot', 'long', true, ['50001', '49998'], undefined],
+    ['perp', 'long', true, ['50000'], equal],
+    ['spot', 'short', true, [''], unavailable],
+    ['perp', 'long', undefined, ['50001'], undefined],
+  ] as const)(
+    'checks the reviewed Pro TWAP trigger on %s %s (above: %s, marks: %j)',
+    async (mode, side, expectedTwapTriggerAbove, marks, error) => {
+      const { showOrderConfirmDialog: show } = jest.requireActual<
+        typeof import('../components/TradingPanel/modals/OrderConfirmModal')
+      >('../components/TradingPanel/modals/OrderConfirmModal');
+      const hooks = mocks['../hooks'];
+      jest.doMock('../hooks/useTradingCalculationsForSide', () => hooks);
+      const { useOrderConfirm } = jest.requireActual<
+        typeof import('../hooks/useOrderConfirm')
+      >('../hooks/useOrderConfirm');
+      jest.spyOn(hooks, 'useOrderConfirm').mockImplementation(useOrderConfirm);
+      const context =
+        mocks['@onekeyhq/kit/src/states/jotai/contexts/hyperliquid'];
+      const twapTriggerPrice =
+        expectedTwapTriggerAbove === undefined ? '' : '50000';
+      jest
+        .spyOn(context, 'useActiveTradeInstrumentAtom')
+        .mockReturnValue([{ ...instrument, mode }]);
+      jest.spyOn(context, 'useTradingFormAtom').mockReturnValue([
+        {
+          type: 'market',
+          orderMode: 'twap',
+          side,
+          twapTriggerPrice,
+          twapDurationMinutes: '5',
+        },
+      ]);
+      submitOrder.mockResolvedValue(undefined);
+      testStore.set(twapMarkAtom, expectedTwapTriggerAbove ? '49999' : '50001');
+      show({
+        sourcePage: { hostKey: 'main-host', ownerKey: 'perps-page' },
+        intl: createIntl({ locale: 'en', onError: () => {} }),
+        expectedAccountAddress: accountA,
+        overrideSide: side,
+        expectedTwapTriggerAbove,
+      });
+      const dialog = render(<>{dialogContent}</>);
+      for (const mark of marks) {
+        act(() => testStore.set(twapMarkAtom, mark));
+      }
+      await act(async () => fireEvent.click(dialog.getByTestId('perp-btn')));
+      if (error) {
+        expect(submitOrder).not.toHaveBeenCalled();
+        expect(actions.current.resetTradingForm).not.toHaveBeenCalled();
+        expect(mocks['@onekeyhq/components'].Toast.error).toHaveBeenCalledWith(
+          expect.objectContaining(error),
+        );
+      } else {
+        expect(submitOrder).toHaveBeenCalledTimes(1);
+        expect(submitOrder).toHaveBeenCalledWith(
+          expect.objectContaining({
+            twapTriggerAbove: expectedTwapTriggerAbove,
+            formData: expect.objectContaining({ side, twapTriggerPrice }),
+          }),
+        );
+      }
+    },
+  );
+
+  it('confirms the displayed Pro slider quantity for the selected side', async () => {
+    const { showOrderConfirmDialog: show } = jest.requireActual<
+      typeof import('../components/TradingPanel/modals/OrderConfirmModal')
+    >('../components/TradingPanel/modals/OrderConfirmModal');
+    const hooks = mocks['../hooks'];
+    const context =
+      mocks['@onekeyhq/kit/src/states/jotai/contexts/hyperliquid'];
+    const confirmation = { isSubmitting: false, handleConfirm: jest.fn() };
+    const computedSizeForSide = new BigNumber(50);
+    jest.spyOn(hooks, 'useOrderConfirm').mockReturnValue(confirmation);
+    jest.spyOn(hooks, 'useTradingCalculationsForSide').mockReturnValue({
+      computedSizeForSide,
+      orderValue: computedSizeForSide.times(midPrice),
+    });
+    const form = {
+      type: 'market',
+      side: 'long',
+      sizeInputMode: 'slider',
+      sizePercent: 25,
+    };
+    jest.spyOn(context, 'useTradingFormAtom').mockReturnValue([form]);
+    show({
+      sourcePage: { hostKey: 'main-host', ownerKey: 'perps-page' },
+      intl: createIntl({ locale: 'en', onError: () => {} }),
+      expectedAccountAddress: accountA,
+      overrideSide: 'short',
+    });
+    const dialog = render(<>{dialogContent}</>);
+    expect(dialog.getByText('50.00000 BTC')).toBeTruthy();
+    await act(async () => fireEvent.click(dialog.getByTestId('perp-btn')));
+    expect(confirmation.handleConfirm).toHaveBeenCalledWith('short', '50');
+  });
+
   it.each([
     ['refresh', true],
     ['wallet', true],
@@ -2019,6 +2225,15 @@ describe('Easy orders at the exchange SDK', () => {
       });
       const dialog = render(<>{dialogContent}</>);
       const confirm = dialog.getByTestId('perp-btn');
+      if (change === 'wallet' && !synced) {
+        // A partially updated page must block locally. When both UI mirrors
+        // still agree on B, the original background signer check must hold.
+        expect(confirm.hasAttribute('disabled')).toBe(true);
+        await act(async () => fireEvent.click(confirm));
+        expect(orderOpen).not.toHaveBeenCalled();
+        act(() => testStore.set(selectedWalletIdAtom, 'wallet-b'));
+        expect(confirm.hasAttribute('disabled')).toBe(false);
+      }
       // The background already uses wallet-a/main. Extension pages can
       // receive that update after the user presses Confirm.
       if (synced) {

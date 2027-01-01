@@ -28,7 +28,10 @@ import {
   useEarnDesktopWalletHoldings,
 } from '../../components/desktopHome/useEarnDesktopHomeData';
 import { EarnProviderMirror } from '../../EarnProviderMirror';
-import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
+import {
+  useIsEarnDesktopDesign,
+  usesDesktopEarnReads,
+} from '../../hooks/useEarnLayout';
 
 /**
  * Loans on a phone-wide screen: the Loans list the wide home has as a tab,
@@ -59,7 +62,7 @@ function EarnLoansContent() {
   // The account's loans, over the list
   const accountMarkets = useEarnDesktopAccountMarkets({
     markets: marketList,
-    sharedCurrency: wide ? currencyInfo.id : undefined,
+    sharedCurrency: usesDesktopEarnReads(wide) ? currencyInfo.id : undefined,
     isListReady,
     isActive,
     listGeneration,

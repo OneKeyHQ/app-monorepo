@@ -14,7 +14,6 @@ import {
   holdingKeyOf,
   sumEarnClaimableRewards,
   sumEarnDefiAssets,
-  sumEarnPendingRewards,
 } from './earnPositionModel';
 import {
   ACCRUING_TOOLTIP,
@@ -550,11 +549,9 @@ describe('earn position model: rewards claimable stage', () => {
     expect(
       pending.flatMap((group) => group.rows).every((row) => !row.asset.claim),
     ).toBe(true);
-    expect(sumEarnPendingRewards(view.protocols)).toBeCloseTo(
-      0.0026 * 0.9992 + 0.059_38 * 0.0046,
-      9,
-    );
-    // Claimable never lists them: the header adds up to the two lists
+    expect(pending[0].value.value).toBeCloseTo(0.0026 * 0.9992, 9);
+    expect(pending[1].value.value).toBeCloseTo(0.059_38 * 0.0046, 9);
+    // Pending rewards stay out of the claimable list.
     expect(claimable.map((group) => group.key)).not.toContain('evm--1-native');
     expect(claimable.map((group) => group.key)).not.toContain(
       'evm--8453-morpho',
@@ -673,7 +670,6 @@ describe('earn position model: rewards claimable stage', () => {
     expect(stale.principalValue.hasAvailableValue).toBe(false);
     expect(stale.protocols[0].positions[0].value.value).toBeGreaterThan(0);
     expect(sumEarnClaimableRewards(stale.protocols)).toBe(0);
-    expect(sumEarnPendingRewards(stale.protocols)).toBe(0);
   });
 
   it('leaves a reward the server has not priced on the DeFi Assets card, not in the list', () => {

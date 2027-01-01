@@ -10,6 +10,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useEarnDesktopHomeCopy } from '../../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../../components/desktopHome/earnDesktopPressable';
@@ -74,18 +75,18 @@ export function LoanPhoneMarketCard({
   } else if (isLoanGain(rate)) {
     rateColor = '$textSuccess';
   }
-  // One card shows no Max LTV figure to turn red: every reason is a line
-  const blockText = block
-    ? getLoanBlockText({
-        block,
-        route,
-        currency,
-        earnCopy,
-        collateralOffText: intl.formatMessage({
-          id: ETranslations.defi_enable_as_collateral__title,
-        }),
-      })
-    : undefined;
+  // The borrow input already explains how much supply clears a deficit.
+  const blockText =
+    block && !(block.kind === 'maxLtv' && metrics.supplyThreshold)
+      ? getLoanBlockText({
+          block,
+          route,
+          currency,
+          earnCopy,
+          intl,
+          canCreateAddress: Boolean(item.facts?.createAddress),
+        })
+      : undefined;
   const isPressable = !disabled;
   return (
     <YStack
@@ -111,8 +112,8 @@ export function LoanPhoneMarketCard({
         ai="center"
         gap="$3"
         minHeight={CARD_TOP_HEIGHT}
-        // Dimmed where the market can't take the plan; its reason keeps its
-        // own color
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
+        // Dim only the market row so its reason keeps its own color.
         opacity={isBlocked ? 0.6 : 1}
       >
         <LoanMarketCell
@@ -159,7 +160,7 @@ export function LoanPhoneMarketCard({
  * The Loans panel in the phone design (P430): the form in the phone's
  * centred column (640 at most on a wide native screen, 12-06 Q6). The
  * liquidation price, the ways, the steps and the button stay in the page's
- * footer, pinned to the bottom and lifted over the keyboard
+ * footer, pinned to the bottom, where the keyboard covers them
  */
 export function LoansSheetPhoneLayout({ form }: { form: ReactNode }) {
   return (

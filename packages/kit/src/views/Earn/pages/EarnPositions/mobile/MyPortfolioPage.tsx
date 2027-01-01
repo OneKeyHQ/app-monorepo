@@ -59,7 +59,10 @@ import { NetworkFilterPill } from '../../../components/NetworkFilterPill';
 import { PortfolioPendingTxsProvider } from '../../../components/PortfolioTabContent';
 import { useEarnPhonePhase } from '../../../earnPhoneRollout';
 import { EarnNavigation } from '../../../earnUtils';
-import { isEarnDesktopDesignPlatform } from '../../../hooks/useEarnLayout';
+import {
+  isEarnDesktopDesignPlatform,
+  usesDesktopEarnReads,
+} from '../../../hooks/useEarnLayout';
 import { useEarnServerOrderRefresh } from '../../../hooks/useEarnServerOrderRefresh';
 import { useHeaderHeightCacheKey } from '../../../hooks/useHeaderHeightCacheKey';
 import { useNativeStackHeaderHeightEstimate } from '../../../hooks/useNativeStackHeaderHeightEstimate';
@@ -96,7 +99,6 @@ import {
   countEarnPositionsByNetwork,
   filterEarnProtocolsByNetworks,
   sumEarnClaimableRewards,
-  sumEarnPendingRewards,
 } from './earnPositionModel';
 import {
   failedLendingMarketKeys,
@@ -326,7 +328,8 @@ export function MyPortfolioPage({
     currencyId,
   });
   const refreshBatchRewards = batchRewards?.refresh;
-  const sharedCurrency = desktopReads ? currencyId : undefined;
+  const sharedReads = usesDesktopEarnReads(desktopReads);
+  const sharedCurrency = sharedReads ? currencyId : undefined;
   const {
     response: loadedResponse,
     hasIncompletePrincipal,
@@ -338,7 +341,7 @@ export function MyPortfolioPage({
     refresh: refreshPositions,
   } = useEarnPortfolioPositions({ isActive: isFocused, sharedCurrency });
   const hasRetainedPrincipal =
-    desktopReads && hasReadOnlyPrincipal(readOnlyPositions);
+    sharedReads && hasReadOnlyPrincipal(readOnlyPositions);
   // The account's positions in the lending markets, each market's answer as
   // the home last had it until this page's own lands
   const marketSource = useEarnBorrowMarketList({
@@ -357,7 +360,7 @@ export function MyPortfolioPage({
   });
   const homeFigures = useHomeNetWorthFigures(
     getHomeNetWorthAccountKey({
-      desktopReads,
+      desktopReads: sharedReads,
       accountId: activeAccount.account?.id,
       indexedAccountId:
         activeAccount.account?.indexedAccountId ||
@@ -426,6 +429,12 @@ export function MyPortfolioPage({
           response: loadedResponse,
           getRewards: batchRewards?.get,
           entries: lendingMarkets.entries,
+          supply: platformEnv.isDesktop
+            ? {
+                isCurrent:
+                  lendingMarkets.hasSettled && !lendingMarkets.isRefreshPending,
+              }
+            : undefined,
           indexedAccountId: lendingIndexedAccountId,
         })
       : loadedResponse;
@@ -436,6 +445,8 @@ export function MyPortfolioPage({
     readsLendingMarkets,
     lendingIndexedAccountId,
     lendingMarkets.entries,
+    lendingMarkets.hasSettled,
+    lendingMarkets.isRefreshPending,
     loadedResponse,
   ]);
   const {
@@ -593,8 +604,8 @@ export function MyPortfolioPage({
     indexedAccountId:
       activeAccount.account?.indexedAccountId ||
       activeAccount.indexedAccount?.id,
-    onRefresh: ({ provider, networkId }) => {
-      void refreshAll({ provider, networkId });
+    onRefresh: (order) => {
+      void refreshAll(order);
     },
   });
 
@@ -816,22 +827,19 @@ export function MyPortfolioPage({
     () => buildEarnPendingRewardGroups(visibleProtocols),
     [visibleProtocols],
   );
-  // Product rule: the header Rewards figure equals what the Claimable and
-  // Pending lists add up to, filter aside — the ledger totals are over every
-  // network, so the protocol part is summed over every protocol too.
+  // Count claimable rewards across the wallet, independent of the selected
+  // stage, network filter and ledger pagination.
   const rewardsHeaderFiat = useMemo(
     () =>
       sumRewardsHeaderFiat({
         ledgerRewardsFiatValue: rewardsError
           ? undefined
-          : rewardsTotals?.rewards,
+          : rewardsTotals?.claimable,
         borrowRewardsValue: batchRewards?.claimableFiat,
-        positionRewardsValue:
-          sumEarnClaimableRewards(view.protocols) +
-          sumEarnPendingRewards(view.protocols),
+        positionRewardsValue: sumEarnClaimableRewards(view.protocols),
       }),
     [
-      rewardsTotals?.rewards,
+      rewardsTotals?.claimable,
       rewardsError,
       view.protocols,
       batchRewards?.claimableFiat,
@@ -869,7 +877,7 @@ export function MyPortfolioPage({
   const handleRedeem = useCallback(
     async (
       target: IEarnPositionManageTarget,
-      { byOrder }: { byOrder: boolean },
+      { byOrder, tokenImageUri }: { byOrder: boolean; tokenImageUri?: string },
     ) => {
       const onSuccess = () => {
         void refreshAll({ provider: target.provider });
@@ -880,6 +888,7 @@ export function MyPortfolioPage({
           params: {
             networkId: target.networkId,
             symbol: target.symbol,
+            tokenImageUri,
             provider: target.provider,
             vault: target.vault,
             tab: 'withdraw',
@@ -1028,6 +1037,10 @@ export function MyPortfolioPage({
       selectedNetworkIds={selectedNetworkIds}
       networkAssetCounts={networkAssetCounts}
       countLabel={intl.formatMessage({ id: ETranslations.earn_positions })}
+      allNetworksCount={Object.values(networkAssetCounts).reduce(
+        (total, count) => total + count,
+        0,
+      )}
       onSelectionChange={setSelectedNetworkIds}
       variant="compact"
       PillComponent={tableLayout ? NetworkFilterPill : undefined}
@@ -1081,7 +1094,7 @@ export function MyPortfolioPage({
         {
           key: 'rewards',
           label: intl.formatMessage({
-            id: ETranslations.earn_rewards,
+            id: ETranslations.referral_earnings__title,
           }),
           figure: rewardsTabFigure,
         },
@@ -1146,7 +1159,7 @@ export function MyPortfolioPage({
     // Web's earlier phone layout states none
     if ((!tableLayout && !isPhoneDesign) || isEmptyAssets) return undefined;
     if (
-      desktopReads &&
+      sharedReads &&
       readOnlyPositions?.size &&
       !isFirstLoad &&
       !portfolioError
@@ -1168,7 +1181,7 @@ export function MyPortfolioPage({
     return homeFigures?.earnings24h;
   }, [
     keepsEarlierNativeFigures,
-    desktopReads,
+    sharedReads,
     isValueUnknown,
     tableLayout,
     isPhoneDesign,

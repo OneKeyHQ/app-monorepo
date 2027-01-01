@@ -10,7 +10,12 @@ import {
   ArbitrumUSDC,
 } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { getUSDaiSwapSlippage } from '@onekeyhq/shared/src/utils/usdAiSwapSlippage';
+import {
+  USD_AI_QUOTE_DRIFT_TOLERANCE_BPS,
+  USD_AI_SWAP_QUOTE_EXPIRED_MESSAGE,
+  getUSDaiSwapSlippage,
+  isUSDaiSwapQuoteExpiredError,
+} from '@onekeyhq/shared/src/utils/usdAiSwapSlippage';
 import type {
   IFetchBuildTxResult,
   IFetchQuoteResult,
@@ -27,6 +32,11 @@ const ROUTER = '0x1231deb6f5749ef6ce6943a275a1d3e7486f4eae';
 const SINGLE = 'swapTokensSingleV3ERC20ToERC20';
 const MULTIPLE = 'swapTokensMultipleV3ERC20ToERC20';
 const SWAP = '(address,address,address,address,uint256,bytes,bool)';
+export {
+  USD_AI_QUOTE_DRIFT_TOLERANCE_BPS,
+  USD_AI_SWAP_QUOTE_EXPIRED_MESSAGE,
+  isUSDaiSwapQuoteExpiredError,
+};
 // GenericSwapFacetV3 runs in the Diamond. Only these ERC-20 calls guarantee
 // the receiver and minimum output in the outer call.
 const router = new Interface([
@@ -49,8 +59,30 @@ function rejectSwap(): never {
   throw new OneKeyLocalError('Unsupported USD.AI swap');
 }
 
+function rejectExpiredQuote(): never {
+  throw new OneKeyLocalError({
+    message: USD_AI_SWAP_QUOTE_EXPIRED_MESSAGE,
+    data: { usdAiReason: 'quote_expired' },
+  });
+}
+
 function isAddress(value: unknown, address: string) {
   return typeof value === 'string' && isSameEvmAddress(value, address);
+}
+
+function slippageBound(
+  expected: BigNumber,
+  slippage: number,
+  roundingMode: BigNumber.RoundingMode,
+) {
+  return expected
+    .times(new BigNumber(100).minus(slippage))
+    .shiftedBy(-2)
+    .integerValue(roundingMode);
+}
+
+function slippageFloor(expected: BigNumber, slippage: number) {
+  return slippageBound(expected, slippage, BigNumber.ROUND_DOWN);
 }
 
 function minimumOutput(
@@ -59,10 +91,7 @@ function minimumOutput(
   slippage: number,
 ) {
   const expected = new BigNumber(result.toAmount ?? '').shiftedBy(decimals);
-  const minimum = expected
-    .times(new BigNumber(100).minus(slippage))
-    .shiftedBy(-2)
-    .integerValue(BigNumber.ROUND_DOWN);
+  const minimum = slippageFloor(expected, slippage);
   if (!expected.isInteger() || !minimum.gt(0) || expected.gte('1e78'))
     return rejectSwap();
   if (result.minToAmount === undefined) return minimum;
@@ -149,15 +178,42 @@ export function verifyUSDaiSwap({
 
   const data = readUSDaiCall(encodedTx, owner, ROUTER);
   const { name, args } = decodeSwap(data);
+  // LI.FI can omit attribution in calldata. Reject a conflicting value.
   const [, integrator, , receiver, minAmountOut, swaps] = args;
   const output = new BigNumber(String(minAmountOut));
-  const slippage = getUSDaiSwapSlippage(quote, build.slippage);
+  const quoteSlippage = getUSDaiSwapSlippage(quote);
+  const effectiveSlippage = getUSDaiSwapSlippage(quote, build.slippage);
+  const quoteExpected = new BigNumber(quote.toAmount ?? '').shiftedBy(decimals);
+  const buildExpected = new BigNumber(build.toAmount ?? '').shiftedBy(decimals);
+  const explicitQuoteFloor = minimumOutput(quote, decimals, quoteSlippage);
+  const buildFloor = minimumOutput(build, decimals, effectiveSlippage);
   if (
-    integrator !== 'onekey' ||
+    !quoteExpected.isInteger() ||
+    !quoteExpected.gt(0) ||
+    !buildExpected.isInteger() ||
+    !buildExpected.gt(0) ||
+    minimum.gt(quoteExpected)
+  )
+    return rejectSwap();
+  const quoteSlippageFloor = slippageFloor(quoteExpected, quoteSlippage);
+  const quoteSlippageCeiling = slippageBound(
+    quoteExpected,
+    quoteSlippage,
+    BigNumber.ROUND_CEIL,
+  );
+  // Keep any floor explicitly promised above the quote's own ordinary slippage
+  // (quote.minToAmount above floor, or LI.FI estimate.toAmountMin above its
+  // rounded slippage product) unscaled and without any 1-unit relaxation,
+  // independent of build.slippage tightening.
+  const strictQuoteFloor = BigNumber.max(
+    explicitQuoteFloor.gt(quoteSlippageFloor) ? explicitQuoteFloor : 0,
+    minimum.gt(quoteSlippageCeiling) ? minimum : 0,
+  );
+  if (
+    (integrator !== '' && integrator !== 'onekey') ||
     !isAddress(receiver, owner) ||
-    output.lt(minimum) ||
-    output.lt(minimumOutput(quote, decimals, slippage)) ||
-    output.lt(minimumOutput(build, decimals, slippage))
+    output.lt(buildFloor) ||
+    (strictQuoteFloor.gt(0) && output.lt(strictQuoteFloor))
   )
     return rejectSwap();
 
@@ -174,6 +230,13 @@ export function verifyUSDaiSwap({
     }
   }
   if (!spent.eq(input)) return rejectSwap();
+  if (
+    buildExpected
+      .times(10_000)
+      .lt(quoteExpected.times(10_000 - USD_AI_QUOTE_DRIFT_TOLERANCE_BPS))
+  ) {
+    return rejectExpiredQuote();
+  }
   return { accountId, owner, amount, data, spender: ROUTER };
 }
 

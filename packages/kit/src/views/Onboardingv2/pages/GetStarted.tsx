@@ -313,6 +313,7 @@ function HeroSentenceNative({
       }}
       minHeight={isMeasured ? totalHeight : undefined}
       opacity={isMeasured ? 1 : 0}
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
     >
       {hasPrefix ? (
         <SizableText

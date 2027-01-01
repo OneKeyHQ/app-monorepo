@@ -15,7 +15,10 @@ import {
   releaseEarnFunding,
   reserveEarnFunding,
 } from './earnFundingRegistry';
-import { isEarnBridge } from './earnRouter.utils';
+import {
+  isEarnBridge,
+  resolveEarnQuoteExpectedAmount,
+} from './earnRouter.utils';
 import {
   EarnSwapError,
   confirmEarnSwap,
@@ -27,6 +30,7 @@ import {
   persistEarnSwapHistory,
 } from './earnRouterSwapHistory';
 
+import type { IEarnVaultQuoteLimits } from './earnRouter.utils';
 import type { IEarnSwapAccount } from './earnRouterSwap';
 import type { IEarnSwapReviewDialogOptions } from './EarnSwapReviewDialog';
 
@@ -41,6 +45,8 @@ export async function sendEarnTransfer({
   currencyInfo,
   navigateToConfirm,
   isCurrent,
+  conflictScopes,
+  transferLimits,
   beforeSend,
   onQuote,
   onBroadcast,
@@ -59,7 +65,10 @@ export async function sendEarnTransfer({
   >['navigationToTxConfirm'];
   // A stale window cannot initiate a send. Accepted broadcasts still belong to this order.
   isCurrent: () => boolean;
-  // The provider's own check of the least that will arrive; false stops it
+  conflictScopes?: string[];
+  transferLimits?: IEarnVaultQuoteLimits;
+  // Follows Swap's optional minToAmount contract: passes minToAmount when the
+  // provider supplies one, or falls back to toAmount for estimate-only quotes.
   beforeSend?: (
     expectedAmount: string,
     quotedAmount?: string,
@@ -67,7 +76,7 @@ export async function sendEarnTransfer({
   // The quote the wallet is asked to confirm, for the window to show
   onQuote?: (quote: IFetchQuoteResult) => void;
   // The moment the wallet has sent it
-  onBroadcast: () => void;
+  onBroadcast: (txId: string) => void;
   reviewDialog?: Omit<IEarnSwapReviewDialogOptions, 'rebuildPrepared'>;
 }): Promise<boolean> {
   const receiver =
@@ -92,9 +101,9 @@ export async function sendEarnTransfer({
       { flow: 'funding', step: 'recordTransfer', networkId: account.networkId },
       error,
     );
-  const notifyBroadcast = () => {
+  const notifyBroadcast = (txId: string) => {
     try {
-      onBroadcast();
+      onBroadcast(txId);
     } catch (error) {
       log(error);
     }
@@ -111,7 +120,7 @@ export async function sendEarnTransfer({
       }))
     )
       throw new EarnSwapError('unknown');
-    notifyBroadcast();
+    notifyBroadcast(held.txId);
     await releaseEarnFunding(fundingKey, held.txId);
     return true;
   }
@@ -121,15 +130,17 @@ export async function sendEarnTransfer({
     amount,
     account,
     toAccount,
+    standalone: true,
+    transferLimits,
   });
   if (!isCurrent()) return false;
   onQuote?.(quote);
+  const quoteExpectedAmount = resolveEarnQuoteExpectedAmount(
+    quote.minToAmount,
+    quote.toAmount,
+  );
   const mayProceed =
-    !beforeSend ||
-    (await beforeSend(
-      quote.minToAmount || quote.toAmount || '0',
-      quote.toAmount,
-    ));
+    !beforeSend || (await beforeSend(quoteExpectedAmount, quote.toAmount));
   if (!mayProceed || !isCurrent()) return false;
   const prepared = await prepareEarnSwap({
     quote,
@@ -142,11 +153,29 @@ export async function sendEarnTransfer({
   });
   let activePrepared = prepared;
   if (!isCurrent()) return false;
+  // The builder can reduce the quoted minimum before the first review,
+  // just as it can when the user edits slippage.
+  const built = prepared.buildRes.result;
+  const builtToAmount = built.toAmount || quote.toAmount;
+  const minimum = resolveEarnQuoteExpectedAmount(
+    built.minToAmount,
+    builtToAmount,
+  );
+  if (
+    beforeSend &&
+    (minimum !== quoteExpectedAmount || builtToAmount !== quote.toAmount) &&
+    (!(await beforeSend(minimum, builtToAmount)) || !isCurrent())
+  ) {
+    return false;
+  }
   const swapRecovery = createEarnSwapRecovery({
     prepared: activePrepared,
     currencyInfo,
   });
-  const reservation = reserveEarnFunding(fundingKey, { amount });
+  const reservation = reserveEarnFunding(fundingKey, {
+    amount,
+    conflictScopes,
+  });
   if (!reservation) throw new EarnSwapError('unknown');
   let broadcast = false;
   try {
@@ -176,14 +205,15 @@ export async function sendEarnTransfer({
                 slippageOverride: slippagePercentage,
               });
               const rebuiltResult = rebuiltPrepared.buildRes.result;
+              const rebuiltToAmount = rebuiltResult.toAmount || quote.toAmount;
               const mayUseRebuilt =
                 !beforeSend ||
                 (await beforeSend(
-                  rebuiltResult.minToAmount ||
-                    rebuiltResult.toAmount ||
-                    quote.toAmount ||
-                    '0',
-                  rebuiltResult.toAmount || quote.toAmount,
+                  resolveEarnQuoteExpectedAmount(
+                    rebuiltResult.minToAmount,
+                    rebuiltToAmount,
+                  ),
+                  rebuiltToAmount,
                 ));
               if (!mayUseRebuilt) {
                 const blockedError = new EarnSwapError('unsupported');
@@ -203,7 +233,7 @@ export async function sendEarnTransfer({
       onAccepted: async (txId, sent) => {
         broadcast = true;
         try {
-          notifyBroadcast();
+          notifyBroadcast(txId);
           await persistEarnSwapHistory({
             txId,
             swapInfo: activePrepared.execution.swapInfo,

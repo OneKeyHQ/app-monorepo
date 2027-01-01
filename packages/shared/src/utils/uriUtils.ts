@@ -2,8 +2,10 @@ import { toASCII, toUnicode } from 'punycode/';
 import isIP from 'validator/lib/isIP';
 import isURL from 'validator/lib/isURL';
 
+import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { IUrlValue } from '@onekeyhq/shared/types/uri';
 
+import { ONEKEY_API_HOST, ONEKEY_TEST_API_HOST } from '../config/appConfig';
 import { ONEKEY_APP_DEEP_LINK_NAME } from '../consts/deeplinkConsts';
 import {
   PROTOCOLS_SUPPORTED_TO_OPEN,
@@ -586,9 +588,10 @@ export const checkIsDomain = (domain: string) => DOMAIN_REGEXP.test(domain);
 
 // oxlint-disable-next-line @cspell/spellchecker
 // check the ens format 元宇宙.bnb / diamondgs198.x
+// No name service allows white space in a name.
 export const addressIsEnsFormat = (address: string) => {
   const parts = address.split('.');
-  return parts.length > 1 && parts.every((o) => Boolean(o) && o === o.trim());
+  return parts.length > 1 && parts.every((o) => Boolean(o) && !/\s/.test(o));
 };
 
 export function isValidDeepLink(url: string) {
@@ -876,8 +879,36 @@ function sanitizeUrlForTelemetry(rawUrl: string): string {
   return `${host}${normalizedPath}`;
 }
 
+const ONEKEY_API_SERVICES = new Set<string>(
+  Object.values(EServiceEndpointEnum),
+);
+
+/**
+ * Whether `hostname` is a service of the OneKey API, such as
+ * `wallet.onekeycn.com` (see buildServiceEndpoint). The API domains also serve
+ * pages, such as the test web app: those are not the API.
+ */
+function isOneKeyApiHost(hostname: string): boolean {
+  return (
+    (hostname.endsWith(`.${ONEKEY_API_HOST}`) ||
+      hostname.endsWith(`.${ONEKEY_TEST_API_HOST}`)) &&
+    ONEKEY_API_SERVICES.has(hostname.split('.')[0])
+  );
+}
+
+/**
+ * The first three parts of a path. On the OneKey API these are the service, its
+ * version and a resource, and what a request fills in comes after them.
+ */
+function getRouteParts(pathname: string): string[] {
+  return pathname.split('/').filter(Boolean).slice(0, 3);
+}
+
 // What a request log line holds in place of a URL it cannot name.
 const REQUEST_LOG_URL_PLACEHOLDER = '<redacted-url>';
+
+// Schemes whose host a line holds.
+const REQUEST_LOG_HOST_SCHEMES = new Set(['http:', 'https:', 'ws:', 'wss:']);
 
 // Local resources: the line holds the scheme alone, never what follows it.
 const REQUEST_LOG_LOCAL_SCHEMES = new Set([
@@ -888,35 +919,31 @@ const REQUEST_LOG_LOCAL_SCHEMES = new Set([
   'moz-extension:',
 ]);
 
-// Empty, or a path with one leading slash. `//host` and `/\host` name a host,
-// also with tabs or line breaks in between, which the URL parser removes.
-const REQUEST_LOG_RELATIVE_PATH_REGEXP = /^(?:$|[?#]|\/(?![\t\n\r]*[/\\]))/;
-
 /**
- * The URL of a request as the local request log holds it. Users export that
- * log: the login (`user:password@`) of a URL, its query and its fragment stay
- * out of it.
- * - An absolute http(s) URL: origin and path, as the URL parser reads them.
- * - A relative path: up to the first `?` or `#`.
- * - Anything else (no parse, `//host`, a login without a scheme, another
- *   scheme): the scheme alone for a local resource, else a fixed placeholder.
+ * A URL as the local request log and Sentry breadcrumbs hold it. Users export
+ * that log, and a path, a query, a fragment or a login can hold user data.
+ * - http(s) and ws(s): scheme, host and port. A URL of the OneKey API also
+ *   keeps the first three parts of its path (see getRouteParts). The rule goes
+ *   by position only: it never judges a part by how it looks.
+ * - A local resource: the scheme alone.
+ * - Anything else (no parse, no host, another scheme): a fixed placeholder. A
+ *   relative path is one of these, so callers pass the full URL.
  */
 function sanitizeUrlForRequestLog(rawUrl: string): string {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return `${parsed.origin}${parsed.pathname}`;
-    }
-    // `user:password@host` parses with the user name as its scheme, so only a
-    // known scheme is logged.
-    return REQUEST_LOG_LOCAL_SCHEMES.has(parsed.protocol)
-      ? parsed.protocol
-      : REQUEST_LOG_URL_PLACEHOLDER;
-  } catch {
-    return REQUEST_LOG_RELATIVE_PATH_REGEXP.test(rawUrl)
-      ? (rawUrl.split(/[?#]/, 1)[0] ?? '')
-      : REQUEST_LOG_URL_PLACEHOLDER;
+  const parsed = safeParseURL(rawUrl);
+  if (!parsed) {
+    return REQUEST_LOG_URL_PLACEHOLDER;
   }
+  const { protocol, host, hostname, pathname } = parsed;
+  if (REQUEST_LOG_HOST_SCHEMES.has(protocol)) {
+    const route = isOneKeyApiHost(hostname) ? getRouteParts(pathname) : [];
+    return [`${protocol}//${host}`, ...route].join('/');
+  }
+  // `user:password@host` parses with the user name as its scheme, so only a
+  // known scheme is logged.
+  return REQUEST_LOG_LOCAL_SCHEMES.has(protocol)
+    ? protocol
+    : REQUEST_LOG_URL_PLACEHOLDER;
 }
 
 /**
@@ -1022,6 +1049,8 @@ export default {
   ensureHttpPrefix,
   buildGoogleSearchUrl,
   sanitizeUrlForTelemetry,
+  isOneKeyApiHost,
+  getRouteParts,
   sanitizeUrlForRequestLog,
   sanitizeTextForTelemetry,
   sanitizeWebsiteEntryForTelemetry,

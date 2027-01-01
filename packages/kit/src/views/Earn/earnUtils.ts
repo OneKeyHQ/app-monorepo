@@ -911,6 +911,9 @@ export const EarnNavigation = {
             ? protocol.provider.vault
             : undefined,
           logoURI,
+          ...(protocol.aprInfo?.button?.type === 'redeem'
+            ? { fromPortfolio: true }
+            : {}),
         });
         return;
       }
@@ -947,6 +950,9 @@ export const EarnNavigation = {
           ? protocol.provider.vault
           : undefined,
         logoURI,
+        ...(protocol.aprInfo?.button?.type === 'redeem'
+          ? { fromPortfolio: true }
+          : {}),
       });
       return;
     }

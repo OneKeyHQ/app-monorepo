@@ -102,18 +102,25 @@ export function holdingMenuTokens(
   offers: IEarnDesktopHoldOffer[] | undefined,
   accountNetworks: ReadonlySet<string>,
 ) {
-  if (!offers?.length) return tokens;
+  if (!offers?.length || !accountNetworks.size) return tokens;
+  const recommendations = offers.filter(
+    ({ catalogOffer }) => catalogOffer?.disable !== undefined,
+  );
+  if (!recommendations.length) return tokens;
   return tokens.map((token) => {
-    const networks = new Map(
-      token.networks.map((network) => [network.id, network]),
+    if (!token.assetId) return token;
+    const candidates = recommendations.filter(
+      ({ catalogAsset }) => token.assetId === catalogAsset?.assetId,
     );
-    offers.forEach(({ catalogAsset, catalogOffer }) => {
-      if (
-        !catalogOffer?.disable ||
-        !token.assetId ||
-        token.assetId !== catalogAsset?.assetId
-      )
-        return;
+    if (!candidates.length) return token;
+    // A holding's menu follows its account-scoped recommendations. The
+    // public catalog can also include networks this wallet cannot use.
+    const supported = token.networks.filter(({ id }) =>
+      accountNetworks.has(id),
+    );
+    const networks = new Map(supported.map((network) => [network.id, network]));
+    candidates.forEach(({ catalogOffer }) => {
+      if (!catalogOffer?.disable) return;
       const { networkId: id, networkName, networkLogoURI } = catalogOffer;
       if (!accountNetworks.has(id) || networks.has(id)) return;
       networks.set(id, {
@@ -122,7 +129,8 @@ export function holdingMenuTokens(
         logoURI: networkLogoURI || '',
       });
     });
-    return networks.size === token.networks.length
+    return networks.size === supported.length &&
+      supported.length === token.networks.length
       ? token
       : { ...token, networks: [...networks.values()] };
   });

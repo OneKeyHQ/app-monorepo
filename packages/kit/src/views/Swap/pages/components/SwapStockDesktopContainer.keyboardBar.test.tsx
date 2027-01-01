@@ -8,6 +8,8 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { act, render } from '@testing-library/react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
 import { StockAmountInput } from './SwapStockDesktopContainer';
 
 type IMockInputProps = {
@@ -17,7 +19,25 @@ type IMockInputProps = {
   onFocus?: () => void;
   onBlur?: () => void;
 };
-let mockKeypadField: { editor: unknown } | undefined;
+let mockKeypadField:
+  | {
+      editor: {
+        caret: number;
+        revision: number;
+        applyKey: (
+          source: string,
+          key: string,
+        ) => { status: string; value?: string };
+        onSelection: (range: {
+          value: string;
+          start: number;
+          end: number;
+        }) => void;
+      };
+    }
+  | undefined;
+let mockKeypadSelectStage: ((stage: number) => void) | undefined;
+let mockCardTouchCancel: (() => void) | undefined;
 let mockLastInputProps: IMockInputProps | undefined;
 let mockKeypadStore: { markPayCardTouch: () => void } | undefined;
 type IMockNotification = { swapPercentageInputStageShowForNative?: boolean };
@@ -107,8 +127,16 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/shared/src/locale', () => ({ ETranslations: {} }));
 jest.mock('@onekeyhq/components', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
-  const Box = ({ children }: { children?: ReactNode }) =>
-    createElement('div', null, children);
+  const Box = ({
+    children,
+    onTouchCancel,
+  }: {
+    children?: ReactNode;
+    onTouchCancel?: () => void;
+  }) => {
+    if (onTouchCancel) mockCardTouchCancel = onTouchCancel;
+    return createElement('div', null, children);
+  };
   const stub = () => null;
   return new Proxy(
     { XStack: Box, YStack: Box, SizableText: Box } as Record<string, unknown>,
@@ -191,11 +219,19 @@ jest.mock('./SwapAmountKeypadContext', () => ({
 jest.mock('./SwapAmountKeypad', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
   return {
-    SwapAmountKeypad: ({ visible }: { visible: boolean }) =>
-      createElement('div', {
+    SwapAmountKeypad: ({
+      visible,
+      onSelectStage,
+    }: {
+      visible: boolean;
+      onSelectStage?: (stage: number) => void;
+    }) => {
+      mockKeypadSelectStage = onSelectStage;
+      return createElement('div', {
         'data-testid': 'keypad',
         'data-visible': String(visible),
-      }),
+      });
+    },
   };
 });
 jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => {
@@ -212,31 +248,52 @@ jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
 type IAmountInputState = ComponentProps<
   typeof StockAmountInput
 >['amountInputState'];
+type IMockMaxSnapshot = { displayAmount: string };
 
 function renderPayCard({
   balanceActionsReady = true,
   forceLoading = false,
-}: { balanceActionsReady?: boolean; forceLoading?: boolean } = {}) {
+  inputValue = '',
+  maxAmountSnapshot,
+  isBuySide = true,
+}: {
+  balanceActionsReady?: boolean;
+  forceLoading?: boolean;
+  inputValue?: string;
+  maxAmountSnapshot?: IMockMaxSnapshot;
+  isBuySide?: boolean;
+} = {}) {
+  const onBalanceMaxPress = jest.fn();
   const onSelectPercentageStage = jest.fn();
-  const amountInputState = {
-    balanceActionsReady,
-    inputValue: '',
-    isBuySide: true,
-    onSelectPercentageStage,
-    payTokens: [],
-    selectablePayTokens: [],
-    shouldRenderSkeleton: false,
-  } as unknown as IAmountInputState;
-  const view = render(
+  const buildCard = (nextValue: string, nextSnapshot?: IMockMaxSnapshot) => (
     <StockAmountInput
       fetchLoading={false}
       storeName={'swap' as ComponentProps<typeof StockAmountInput>['storeName']}
-      amountInputState={amountInputState}
+      amountInputState={
+        {
+          balanceActionsReady,
+          inputValue: nextValue,
+          maxAmountSnapshot: nextSnapshot,
+          isBuySide,
+          onBalanceMaxPress,
+          onSelectPercentageStage,
+          payTokens: [],
+          selectablePayTokens: [],
+          shouldRenderSkeleton: false,
+        } as unknown as IAmountInputState
+      }
       deferInitialContent={false}
       forceLoading={forceLoading}
-    />,
+    />
   );
-  return { view, onSelectPercentageStage };
+  const view = render(buildCard(inputValue, maxAmountSnapshot));
+  return {
+    view,
+    onBalanceMaxPress,
+    onSelectPercentageStage,
+    setAmount: (nextValue: string, nextSnapshot?: IMockMaxSnapshot) =>
+      view.rerender(buildCard(nextValue, nextSnapshot)),
+  };
 }
 
 const lastBarFlag = () =>
@@ -245,6 +302,9 @@ const lastBarFlag = () =>
 
 beforeEach(() => {
   mockLastInputProps = undefined;
+  mockKeypadField = undefined;
+  mockKeypadSelectStage = undefined;
+  mockCardTouchCancel = undefined;
   mockKeypadStore = undefined;
   mockSetInAppNotification.mockClear();
 });
@@ -326,3 +386,195 @@ it("on the Trade tab's keypad the pay amount has no keyboard bar and focus raise
   });
   jest.useRealTimers();
 });
+
+it.each([true, false])(
+  'Android Stocks shows the start on blur and reveals the Max tail on re-entry (buy=%s)',
+  (isBuySide) => {
+    const android = platformEnv.isNativeAndroid;
+    jest.useFakeTimers();
+    platformEnv.isNativeAndroid = true;
+    try {
+      mockKeypadStore = { markPayCardTouch: jest.fn() };
+      const inputValue = '635.933735076166428812';
+      const initialSnapshot = { displayAmount: inputValue };
+      const { setAmount, onSelectPercentageStage } = renderPayCard({
+        isBuySide,
+        inputValue,
+        maxAmountSnapshot: initialSnapshot,
+      });
+      act(() => mockLastInputProps?.onFocus?.());
+      expect(mockKeypadField?.editor.caret).toBe(inputValue.length);
+      act(() => mockLastInputProps?.onBlur?.());
+      expect(mockKeypadField?.editor.caret).toBe(0);
+      const tap = (at: number) =>
+        mockKeypadField?.editor.onSelection({
+          value: inputValue,
+          start: at,
+          end: at,
+        });
+      // Pre-focus point tap on blurred Max still opens at the end.
+      act(() => {
+        tap(12);
+        mockLastInputProps?.onFocus?.();
+      });
+      expect(mockKeypadField?.editor.caret).toBe(inputValue.length);
+      act(() => tap(15));
+      expect(mockKeypadField?.editor.caret).toBe(15);
+      // Failed/pending 100% press (no new snapshot) keeps manual selection.
+      const manualRevision = mockKeypadField?.editor.revision;
+      act(() => mockKeypadSelectStage?.(100));
+      expect(onSelectPercentageStage).toHaveBeenCalledWith(100);
+      setAmount(inputValue, initialSnapshot);
+      expect(mockKeypadField?.editor.revision).toBe(manualRevision);
+      expect(mockKeypadField?.editor.caret).toBe(15);
+      // Confirmed repeated Max commits a fresh snapshot and moves to end.
+      setAmount(inputValue, { displayAmount: inputValue });
+      expect(mockKeypadField?.editor.revision).not.toBe(manualRevision);
+      expect(mockKeypadField?.editor.caret).toBe(inputValue.length);
+      act(() => {
+        expect(
+          mockKeypadField?.editor.applyKey(inputValue, 'backspace'),
+        ).toEqual({
+          status: 'accepted',
+          value: inputValue.slice(0, -1),
+        });
+      });
+    } finally {
+      platformEnv.isNativeAndroid = android;
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+      jest.useRealTimers();
+    }
+  },
+);
+
+it.each([true, false])(
+  'Android Stocks keeps direct index-0 taps without selection change and accepts single native end/middle/range taps before or after focus (buy=%s)',
+  (isBuySide) => {
+    const android = platformEnv.isNativeAndroid;
+    jest.useFakeTimers();
+    platformEnv.isNativeAndroid = true;
+    try {
+      mockKeypadStore = { markPayCardTouch: jest.fn() };
+      const inputValue = '12345';
+      renderPayCard({ isBuySide, inputValue });
+      expect(mockKeypadField?.editor.caret).toBe(0);
+      // Direct tap before digit 0: native keeps 0 and skips onSelectionChanged.
+      act(() => {
+        mockLastInputProps?.onFocus?.();
+      });
+      expect(mockKeypadField?.editor.caret).toBe(0);
+      act(() => {
+        expect(mockKeypadField?.editor.applyKey(inputValue, '9')).toEqual({
+          status: 'accepted',
+          value: '912345',
+        });
+      });
+      act(() => mockLastInputProps?.onBlur?.());
+      // Selection-before-focus without re-emit (Android View.handleFocusGainInternal
+      // -> Editor.onFocusChanged -> onFocusChange) with no Fabric onTouchStart.
+      act(() => {
+        mockKeypadField?.editor.onSelection({
+          value: inputValue,
+          start: inputValue.length,
+          end: inputValue.length,
+        });
+        mockLastInputProps?.onFocus?.();
+      });
+      expect(mockKeypadField?.editor.caret).toBe(0);
+      act(() => {
+        expect(mockKeypadField?.editor.applyKey(inputValue, '6')).toEqual({
+          status: 'accepted',
+          value: '123456',
+        });
+      });
+      act(() => mockLastInputProps?.onBlur?.());
+      // Blur echo while unfocused is ignored.
+      act(() =>
+        mockKeypadField?.editor.onSelection({
+          value: inputValue,
+          start: 0,
+          end: 0,
+        }),
+      );
+      // Focus commits before a single genuine native (5, 5) end tap.
+      act(() => mockLastInputProps?.onFocus?.());
+      expect(mockKeypadField?.editor.caret).toBe(0);
+      act(() =>
+        mockKeypadField?.editor.onSelection({
+          value: inputValue,
+          start: inputValue.length,
+          end: inputValue.length,
+        }),
+      );
+      expect(mockKeypadField?.editor.caret).toBe(inputValue.length);
+      act(() => {
+        expect(mockKeypadField?.editor.applyKey(inputValue, '6')).toEqual({
+          status: 'accepted',
+          value: '123456',
+        });
+      });
+      act(() => mockLastInputProps?.onBlur?.());
+      // Middle tap before focus overrides seeded 0 and edits at that position.
+      act(() => {
+        mockKeypadField?.editor.onSelection({
+          value: inputValue,
+          start: 2,
+          end: 2,
+        });
+        mockLastInputProps?.onFocus?.();
+      });
+      act(() => {
+        expect(
+          mockKeypadField?.editor.applyKey(inputValue, 'backspace'),
+        ).toEqual({
+          status: 'accepted',
+          value: '1345',
+        });
+      });
+      act(() => mockLastInputProps?.onBlur?.());
+      // Range before focus is preserved without collapsing.
+      act(() => {
+        mockKeypadField?.editor.onSelection({
+          value: inputValue,
+          start: 1,
+          end: 4,
+        });
+        mockLastInputProps?.onFocus?.();
+      });
+      expect(mockKeypadField?.editor.caret).toBe(0);
+      act(() => {
+        expect(mockKeypadField?.editor.applyKey(inputValue, '9')).toEqual({
+          status: 'accepted',
+          value: '195',
+        });
+      });
+      act(() => mockLastInputProps?.onBlur?.());
+      // Cancelled pre-focus selection is discarded before the next focus.
+      expect(mockCardTouchCancel).toBeDefined();
+      act(() => {
+        mockKeypadField?.editor.onSelection({
+          value: inputValue,
+          start: 1,
+          end: 4,
+        });
+        mockCardTouchCancel?.();
+        mockLastInputProps?.onFocus?.();
+      });
+      expect(mockKeypadField?.editor.caret).toBe(0);
+      act(() => {
+        expect(mockKeypadField?.editor.applyKey(inputValue, '9')).toEqual({
+          status: 'accepted',
+          value: '912345',
+        });
+      });
+    } finally {
+      platformEnv.isNativeAndroid = android;
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+      jest.useRealTimers();
+    }
+  },
+);

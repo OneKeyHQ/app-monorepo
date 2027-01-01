@@ -1,6 +1,7 @@
 import { Mutex } from 'async-mutex';
 import { uniq } from 'lodash';
 
+import type { IXmrDeviceSealedTxKeys } from '@onekeyhq/core/src/chains/xmr/types';
 import type { IEncodedTx } from '@onekeyhq/core/src/types';
 import {
   backgroundClass,
@@ -8,6 +9,7 @@ import {
   backgroundMethodForDev,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
+import { IMPL_XMR } from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
@@ -38,6 +40,7 @@ import { createTimeoutPromise } from '@onekeyhq/shared/src/utils/promiseUtils';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EHardwareCallContext } from '@onekeyhq/shared/types/device';
+import type { IDeviceSharedCallParams } from '@onekeyhq/shared/types/device';
 import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
 
 import { privacyChainAtom } from '../states/jotai/atoms';
@@ -193,6 +196,32 @@ export type ILocalWalletAccountListItem = {
 export type ILocalWalletNetworkPlaces = {
   groups: { accountIds: string[]; address?: string }[];
 };
+
+export type IXmrSentTxKeyStatus =
+  | { status: 'none' }
+  | { status: 'available'; txKey: string; additionalTxKeys: string[] }
+  | { status: 'requiresDevice' };
+
+export type IXmrRevealedTxKeys = {
+  txKey: string;
+  additionalTxKeys: string[];
+};
+
+type IXmrTxKeyVault = {
+  xmrGetTxKeysFromDevice: (params: {
+    deviceParams: IDeviceSharedCallParams;
+    deviceMaterial: IXmrDeviceSealedTxKeys;
+  }) => Promise<IXmrRevealedTxKeys>;
+};
+
+function isXmrTxKeyVault(vault: unknown): vault is IXmrTxKeyVault {
+  return (
+    typeof vault === 'object' &&
+    vault !== null &&
+    'xmrGetTxKeysFromDevice' in vault &&
+    typeof vault.xmrGetTxKeysFromDevice === 'function'
+  );
+}
 
 // Upper bound on the per-network head request inside a tick.
 const PRIVACY_CHAIN_TIP_REQUEST_TIMEOUT_MS = 30_000;
@@ -5486,6 +5515,108 @@ class ServicePrivacyChain extends ServiceBase {
       mode: 'days',
       daysAgo,
     });
+  }
+
+  // Read-only lookup for an XMR outgoing tx's saved tx key material.
+  // Never prompts the hardware device or password on page load.
+  @backgroundMethod()
+  async getXmrSentTxKeyStatus({
+    networkId,
+    accountId,
+    txid,
+  }: {
+    networkId: string;
+    accountId: string;
+    txid: string;
+  }): Promise<IXmrSentTxKeyStatus> {
+    if (
+      !networkId ||
+      !accountId ||
+      !txid.trim() ||
+      networkUtils.getNetworkImpl({ networkId }) !== IMPL_XMR
+    ) {
+      return { status: 'none' };
+    }
+    const stored =
+      await this.backgroundApi.simpleDb.privacyChainXmrSent.getXmrSentTxKeys({
+        accountId,
+        txid,
+      });
+    if (!stored) {
+      return { status: 'none' };
+    }
+    if ('device' in stored) {
+      return { status: 'requiresDevice' };
+    }
+    return {
+      status: 'available',
+      txKey: stored.txKey,
+      additionalTxKeys: stored.additionalTxKeys,
+    };
+  }
+
+  // Ephemerally reveals an XMR hardware tx's private tx key(s) by asking the
+  // device to re-encrypt them for this account's view key. Never persists or
+  // logs plaintext hardware tx keys.
+  @backgroundMethod()
+  @toastLocalWalletError()
+  async revealXmrHardwareTxKeys({
+    networkId,
+    accountId,
+    txid,
+  }: {
+    networkId: string;
+    accountId: string;
+    txid: string;
+  }): Promise<IXmrRevealedTxKeys> {
+    if (
+      !networkId ||
+      !accountId ||
+      !txid.trim() ||
+      networkUtils.getNetworkImpl({ networkId }) !== IMPL_XMR
+    ) {
+      throw new OneKeyLocalError(
+        'xmr: transaction key is not available for this transaction',
+      );
+    }
+    const stored =
+      await this.backgroundApi.simpleDb.privacyChainXmrSent.getXmrSentTxKeys({
+        accountId,
+        txid,
+      });
+    if (!stored) {
+      throw new OneKeyLocalError(
+        'xmr: transaction key is not available for this transaction',
+      );
+    }
+    if (!('device' in stored)) {
+      return {
+        txKey: stored.txKey,
+        additionalTxKeys: stored.additionalTxKeys,
+      };
+    }
+    const vault = await vaultFactory.getVault({ networkId, accountId });
+    if (!isXmrTxKeyVault(vault)) {
+      throw new OneKeyLocalError(
+        'xmr: hardware transaction key export is not supported for this account',
+      );
+    }
+    const deviceParams =
+      await this.backgroundApi.serviceAccount.getWalletDeviceParams({
+        walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+      });
+    if (!deviceParams) {
+      throw new OneKeyLocalError('xmr: hardware device parameters unavailable');
+    }
+    return this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
+      () =>
+        vault.xmrGetTxKeysFromDevice({
+          deviceParams,
+          deviceMaterial: stored.device,
+        }),
+      { deviceParams, debugMethodName: 'privacyChain.revealXmrTxKeys' },
+    );
   }
 }
 

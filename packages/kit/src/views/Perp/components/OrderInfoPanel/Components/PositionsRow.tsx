@@ -82,6 +82,7 @@ export interface IPositionRowItem {
 
 interface IPositionRowProps {
   mockedPosition: IPositionRowItem;
+  isResuming?: boolean;
   cellMinWidth: number;
   columnConfigs: IColumnConfig[];
   handleViewTpslOrders: () => void;
@@ -841,7 +842,7 @@ const PositionRowMobileHeader = memo(
     side: 'long' | 'short';
     assetInfo: IAssetInfo;
     onChangeAsset: () => void;
-    onShare: () => void;
+    onShare?: () => void;
   }) => {
     const intl = useIntl();
 
@@ -888,6 +889,7 @@ const PositionRowMobileHeader = memo(
           size="small"
           icon="ShareOutline"
           iconSize="$3.5"
+          disabled={!onShare}
           onPress={onShare}
         />
       </XStack>
@@ -1023,7 +1025,7 @@ const PositionRowMobileMargin = memo(
   }: {
     marginUsedFormatted: IOtherInfo['marginUsedFormatted'];
     isIsolatedMode: boolean;
-    onAdjustMargin: () => void;
+    onAdjustMargin?: () => void;
   }) => {
     const intl = useIntl();
 
@@ -1059,6 +1061,7 @@ const PositionRowMobileMargin = memo(
               size="small"
               icon="PencilOutline"
               iconSize="$3"
+              disabled={!onAdjustMargin}
               onPress={onAdjustMargin}
               cursor="default"
             />
@@ -1291,11 +1294,13 @@ const selectPositionActionVisibility = (settings: IPerpsCustomSettings) =>
 
 const PositionRowMobileActions = memo(
   ({
+    isResuming,
     onAddPosition,
     onSetTpsl,
     onClosePosition,
     onReversePosition,
   }: {
+    isResuming: boolean;
     onAddPosition: () => void;
     onSetTpsl: () => void;
     onClosePosition: (type: 'market' | 'limit') => void;
@@ -1373,7 +1378,8 @@ const PositionRowMobileActions = memo(
               testID={action.testID}
               size="medium"
               variant="secondary"
-              onPress={action.onPress}
+              disabled={isResuming}
+              onPress={isResuming ? undefined : action.onPress}
               flex={1}
               flexBasis={0}
               minWidth={0}
@@ -1403,6 +1409,7 @@ PositionRowMobileActions.displayName = 'PositionRowMobileActions';
 
 interface IPositionRowMobileProps {
   side: 'long' | 'short';
+  isResuming: boolean;
   assetInfo: IAssetInfo;
   sizeInfo: ISizeInfo;
   priceInfo: IPriceInfo;
@@ -1424,6 +1431,7 @@ interface IPositionRowMobileProps {
 const PositionRowMobile = memo(
   ({
     side,
+    isResuming,
     assetInfo,
     sizeInfo,
     priceInfo,
@@ -1457,7 +1465,7 @@ const PositionRowMobile = memo(
             side={side}
             assetInfo={assetInfo}
             onChangeAsset={onChangeAsset}
-            onShare={onShare}
+            onShare={isResuming ? undefined : onShare}
           />
           <PositionRowMobilePnLAndROE otherInfo={otherInfo} />
           <XStack width="100%" flex={1} alignItems="center">
@@ -1470,7 +1478,7 @@ const PositionRowMobile = memo(
             <PositionRowMobileMargin
               marginUsedFormatted={otherInfo.marginUsedFormatted}
               isIsolatedMode={isIsolatedMode}
-              onAdjustMargin={onAdjustMargin}
+              onAdjustMargin={isResuming ? undefined : onAdjustMargin}
             />
             <PositionRowMobileEntryPrice priceInfo={priceInfo} />
           </XStack>
@@ -1485,6 +1493,7 @@ const PositionRowMobile = memo(
             <PositionRowMobileLiqPrice priceInfo={priceInfo} />
           </XStack>
           <PositionRowMobileActions
+            isResuming={isResuming}
             onAddPosition={onAddPosition}
             onReversePosition={onReversePosition}
             onSetTpsl={onSetTpsl}
@@ -1500,6 +1509,7 @@ PositionRowMobile.displayName = 'PositionRowMobile';
 const PositionRow = memo(
   ({
     mockedPosition,
+    isResuming = false,
     cellMinWidth,
     columnConfigs,
     isMobile,
@@ -1805,6 +1815,7 @@ const PositionRow = memo(
       return (
         <PositionRowMobile
           side={side}
+          isResuming={isResuming}
           assetInfo={assetInfo}
           sizeInfo={sizeInfo}
           priceInfo={priceInfo}

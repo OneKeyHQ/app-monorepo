@@ -24,6 +24,7 @@ import {
   Stack,
   XStack,
   YStack,
+  isLiquidGlassAvailable,
   useMedia,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -105,6 +106,8 @@ import { getSwapAnalyticsCategoryFromSwapType } from '../../utils/swapStockAnaly
 import { buildSwapStockReviewDisplay } from '../../utils/swapStockReviewUtils';
 import { getSwapExecutionTypeFromQuoteResult } from '../../utils/swapTypeUtils';
 
+import { usePrivateReviewBackground } from './SwapReviewPrivacy';
+
 import type { ISwapReviewRebuildOptions } from '../../hooks/useSwapReviewActions';
 import type {
   ISwapReviewAnalytics,
@@ -116,6 +119,7 @@ interface IPreSwapDialogContentProps {
   reviewAnalytics?: ISwapReviewAnalytics;
   analyticsCreateFrom?: string;
   analyticsInitialState?: ISwapReviewState;
+  isNetworkFeeConfirmationPending?: () => boolean;
   onConfirm: (
     isQuoteValid?: ISwapReviewQuoteValidity,
     onCancelConfirmation?: () => void,
@@ -157,6 +161,7 @@ const PreSwapDialogContent = ({
   analyticsCreateFrom = 'swapPage',
   onDone,
   onConfirm,
+  isNetworkFeeConfirmationPending,
   disableGlobalApproveSync = false,
   preSwapBeforeStepActions,
   preSwapStepsStart,
@@ -682,6 +687,7 @@ const PreSwapDialogContent = ({
 
   const handleConfirmPress = useCallback(() => {
     if (
+      isNetworkFeeConfirmationPending?.() ||
       isRefreshingQuoteRef.current ||
       isPrimaryButtonDisabled ||
       !isQuoteValid()
@@ -707,6 +713,7 @@ const PreSwapDialogContent = ({
   }, [
     isPrimaryButtonDisabled,
     isQuoteValid,
+    isNetworkFeeConfirmationPending,
     onConfirm,
     validatedQuoteShowTip,
     reviewAnalytics,
@@ -1241,6 +1248,10 @@ const PreSwapDialogContent = ({
     quoteResult?.allowanceResult?.shouldResetApprove,
   ]);
 
+  const visibleResult =
+    showResultContent && !canShowExpiredQuoteRefresh ? resultStep : undefined;
+  const privateReview = usePrivateReviewBackground(!showMobileSlippageEditor);
+
   if (showMobileSlippageEditor) {
     return (
       <>
@@ -1277,18 +1288,39 @@ const PreSwapDialogContent = ({
     );
   }
 
+  const reviewTitle = intl.formatMessage({
+    id: ETranslations.global_review_order,
+  });
   return (
     <HeightTransition initialHeight={355}>
-      <Dialog.Header
-        title={intl.formatMessage({ id: ETranslations.global_review_order })}
-        showExitButton={!slippageSavingScope}
-      />
-      {showResultContent && resultStep && !canShowExpiredQuoteRefresh ? (
+      <Dialog.Header title={reviewTitle} showExitButton={!slippageSavingScope}>
+        {privateReview ? (
+          <XStack
+            alignItems="center"
+            gap="$2"
+            minHeight={
+              isLiquidGlassAvailable() && !slippageSavingScope ? 38 : undefined
+            }
+          >
+            <Stack
+              accessible
+              accessibilityRole="image"
+              accessibilityLabel={intl.formatMessage({
+                id: ETranslations.trade_privacy_mode,
+              })}
+            >
+              <Icon name="AnonymousHiddenOutline" size="$6" color="$icon" />
+            </Stack>
+            <Dialog.Title flexShrink={1}>{reviewTitle}</Dialog.Title>
+          </XStack>
+        ) : null}
+      </Dialog.Header>
+      {visibleResult ? (
         <PreSwapConfirmResult
           onConfirm={retryFailedApproval ? handleRetry : onDone}
           fromToken={preSwapData?.fromToken}
           supportUrl={quoteResult?.supportUrl}
-          lastStep={resultStep}
+          lastStep={visibleResult}
         />
       ) : (
         <YStack gap="$4">

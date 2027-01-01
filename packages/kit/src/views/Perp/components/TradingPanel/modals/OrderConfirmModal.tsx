@@ -137,6 +137,7 @@ interface IOrderConfirmContentProps {
   // instrument no longer matches (active-asset switch between press and confirm).
   expectedCoin?: string;
   expectedAccountAddress?: string;
+  expectedTwapTriggerAbove?: boolean;
   tradingUiMode?: IPerpsTradingUiMode;
   aggressiveLimitPriceWarning?: IAggressiveLimitPriceWarning;
   // Fired only after a successful override submit (chart popover closes itself).
@@ -303,6 +304,7 @@ function OrderConfirmContent({
   priceOverride,
   expectedCoin,
   expectedAccountAddress,
+  expectedTwapTriggerAbove,
   tradingUiMode,
   aggressiveLimitPriceWarning,
   onConfirmSuccess,
@@ -336,7 +338,6 @@ function OrderConfirmContent({
   }, [isDialogClosedRef, onClose]);
   const selectionResolved = useIsPerpsAccountSelectionResolved();
   const accountMatchesSnapshot =
-    (tradingUiMode !== 'simple' || selectionResolved) &&
     !!openingSigner &&
     perpsAccount.accountId === openingSigner.accountId &&
     details?.signingMode === openingSigner.mode &&
@@ -344,8 +345,13 @@ function OrderConfirmContent({
     perpsAccount.accountAddress?.toLowerCase() ===
       expectedAccountAddress.toLowerCase();
   useLayoutEffect(() => {
-    if (!accountMatchesSnapshot) closeDialog();
-  }, [accountMatchesSnapshot, closeDialog]);
+    if (
+      !accountMatchesSnapshot ||
+      (tradingUiMode === 'simple' && !selectionResolved)
+    ) {
+      closeDialog();
+    }
+  }, [accountMatchesSnapshot, closeDialog, selectionResolved, tradingUiMode]);
   const closeBeforeDeposit = useCallback(() => {
     closeDialog();
     beforeDeposit?.();
@@ -369,6 +375,7 @@ function OrderConfirmContent({
     useOrderConfirm({
       expectedAccountAddress,
       expectedSigner: openingSigner,
+      expectedTwapTriggerAbove,
       onSuccess: () => {
         closeDialog();
       },
@@ -685,6 +692,8 @@ function OrderConfirmContent({
   );
 
   const isConfirmLoading = isSubmitting || isPreparingEnableTrading;
+  const isConfirmDisabled =
+    isConfirmLoading || !selectionResolved || !accountMatchesSnapshot;
 
   const submitReviewedOrder = useCallback(async () => {
     if (
@@ -763,11 +772,7 @@ function OrderConfirmContent({
   ]);
 
   const handleConfirm = useCallback(async () => {
-    if (
-      isConfirmLoading ||
-      isDialogClosedRef.current ||
-      !accountMatchesSnapshot
-    ) {
+    if (isConfirmDisabled || isDialogClosedRef.current) {
       return;
     }
 
@@ -809,15 +814,15 @@ function OrderConfirmContent({
     }
 
     closeDialog();
-    void confirmOrder(overrideSide);
+    void confirmOrder(overrideSide, computedSizeForSide.toFixed());
   }, [
-    accountMatchesSnapshot,
     closeDialog,
     confirmOrder,
+    computedSizeForSide,
     enableTradingBeforeConfirm,
     formDataOverride,
     isDialogClosedRef,
-    isConfirmLoading,
+    isConfirmDisabled,
     overrideSide,
     shouldIgnoreEnableTradingResult,
     submitReviewedOrder,
@@ -1222,6 +1227,7 @@ function OrderConfirmContent({
 
         <TradingGuardWrapper
           bypassEnableTradingGuard={Boolean(enableTradingBeforeConfirm)}
+          disabled={isConfirmDisabled}
           buttonSize={dialogButtonSize}
           beforeDeposit={closeBeforeDeposit}
         >
@@ -1229,7 +1235,7 @@ function OrderConfirmContent({
             testID="perp-btn"
             variant="primary"
             size={dialogButtonSize}
-            disabled={isConfirmLoading || !accountMatchesSnapshot}
+            disabled={isConfirmDisabled}
             loading={isConfirmLoading}
             onPress={handleConfirm}
             {...buttonStyleProps}
@@ -1254,6 +1260,7 @@ export function showOrderConfirmDialog({
   price,
   expectedCoin,
   expectedAccountAddress,
+  expectedTwapTriggerAbove,
   tradingUiMode,
   aggressiveLimitPriceWarning,
   onConfirmSuccess,
@@ -1275,6 +1282,7 @@ export function showOrderConfirmDialog({
   // Coin the override ticket was built for; submit aborts on a live-coin mismatch.
   expectedCoin?: string;
   expectedAccountAddress: string | undefined;
+  expectedTwapTriggerAbove?: boolean;
   tradingUiMode?: IPerpsTradingUiMode;
   aggressiveLimitPriceWarning?: IAggressiveLimitPriceWarning;
   // Fired only after a successful override submit (chart popover closes itself).
@@ -1320,6 +1328,7 @@ export function showOrderConfirmDialog({
                 priceOverride={price}
                 expectedCoin={expectedCoin}
                 expectedAccountAddress={expectedAccountAddress}
+                expectedTwapTriggerAbove={expectedTwapTriggerAbove}
                 tradingUiMode={tradingUiMode}
                 aggressiveLimitPriceWarning={aggressiveLimitPriceWarning}
                 onConfirmSuccess={onConfirmSuccess}

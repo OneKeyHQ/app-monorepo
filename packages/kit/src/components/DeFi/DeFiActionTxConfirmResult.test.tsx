@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react';
 import { isValidElement } from 'react';
 
 import { render, waitFor } from '@testing-library/react-native';
@@ -12,6 +13,9 @@ import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import { showDeFiActionTxConfirmDialog } from './DeFiActionTxConfirmResult';
 
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
 jest.mock('@onekeyhq/components', () => ({ Dialog: { show: jest.fn() } }));
 jest.mock('@onekeyhq/kit/src/utils/waitForTxFinalStatus', () => ({
   waitForTxFinalStatus: jest.fn(),
@@ -77,4 +81,42 @@ it('keeps callers without an expected address compatible', async () => {
   expect(waitForTxFinalStatus).toHaveBeenCalledWith(
     expect.objectContaining({ expectedAccountAddress: undefined }),
   );
+});
+
+it('supports settled receipts without a single txid when allowWithoutTxid is enabled', () => {
+  const close = jest.fn();
+  const show = jest
+    .mocked(Dialog.show)
+    .mockReturnValueOnce({ close } as unknown as ReturnType<
+      typeof Dialog.show
+    >);
+  const onPortfolio = jest.fn();
+
+  void showDeFiActionTxConfirmDialog({
+    allowWithoutTxid: true,
+    resolveOnClose: true,
+    actionsLayout: 'column',
+    confirmButtonTestID: 'earn-deposit-done',
+    secondaryAction: {
+      label: 'My portfolio',
+      onPress: onPortfolio,
+      testID: 'earn-deposit-done-portfolio',
+    },
+  });
+
+  const content = show.mock.calls[0][0].renderContent;
+  if (!isValidElement(content))
+    throw new OneKeyLocalError('Missing result content');
+  const view = render(content);
+  expect(waitForTxFinalStatus).not.toHaveBeenCalled();
+
+  const confirmation = view.UNSAFE_root.findByType(PreSwapConfirmResult);
+  const confirmationProps = confirmation.props as ComponentProps<
+    typeof PreSwapConfirmResult
+  >;
+  expect(confirmationProps.lastStep.status).toBe(ESwapStepStatus.SUCCESS);
+  expect(confirmationProps.actionsLayout).toBe('column');
+  confirmationProps.secondaryAction?.onPress();
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(onPortfolio).toHaveBeenCalledTimes(1);
 });

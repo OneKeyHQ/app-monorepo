@@ -1,4 +1,10 @@
-import { forwardRef, useMemo, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -16,6 +22,11 @@ import type { IInputRef } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ISwapTokenBase } from '@onekeyhq/shared/types/swap/types';
+
+import {
+  useSwapInputFocus,
+  useSwapSystemInput,
+} from '../hooks/useSwapSystemInput';
 
 export const COMPACT_RATE_MIN_FONT_SIZE = 13;
 const COMPACT_RATE_FONT_STEPS = [20, 18, 16, 15, 14, 13] as const;
@@ -91,11 +102,28 @@ export const CompactRateNumberInput = forwardRef<
   ref,
 ) {
   const [focused, setFocused] = useState(false);
+  const { ref: inputRef, onTouchStart } = useSwapSystemInput({
+    enabled: true,
+    focused,
+  });
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => inputRef.current?.focus(),
+      blur: () => inputRef.current?.blur(),
+    }),
+    [inputRef],
+  );
   const [width, setWidth] = useState(0);
   const keyEdit = useRef(false);
   const busy = loading && !focused;
   // inputMode keeps the decimal keypad without Input rewriting pasted commas.
   const display = platformEnv.isNative && !focused && !busy && !!value;
+  // Android Fabric uses 0 as UndefinedColor, so rgba(0, 0, 0, 0) ('transparent')
+  // is dropped and falls back to opaque black text underneath the overlay.
+  const hiddenInputColor = platformEnv.isNativeAndroid
+    ? 'rgba(255, 255, 255, 0)'
+    : 'transparent';
   const size = focused
     ? fontSize
     : resolveCompactRateFontSize({
@@ -113,7 +141,8 @@ export const CompactRateNumberInput = forwardRef<
       onLayout={(event) => setWidth(Math.floor(event.nativeEvent.layout.width))}
     >
       <Input
-        ref={ref}
+        ref={inputRef}
+        onTouchStart={onTouchStart}
         testID={testID}
         accessibilityLabel={accessibilityLabel}
         value={value}
@@ -128,9 +157,9 @@ export const CompactRateNumberInput = forwardRef<
         maxFontSizeMultiplier={1.2}
         px="$0"
         textAlign="right"
-        placeholder={focused || busy ? '' : '--'}
+        placeholder={focused || busy || display ? '' : '--'}
         placeholderTextColor="$textPlaceholder"
-        {...((display || busy) && { color: 'transparent' })}
+        {...((display || busy) && { color: hiddenInputColor })}
         containerProps={{
           flex: 1,
           minWidth: 0,
@@ -249,6 +278,12 @@ const LimitRateInput = ({
     }),
     [fromTokenInfo, toTokenInfo, reverse],
   );
+  const rateKey = `${currency.from}-${currency.to}`;
+  const [rateFocused, setRateFocused] = useSwapInputFocus(rateKey);
+  const { ref: rateRef, onTouchStart } = useSwapSystemInput({
+    enabled: !compact,
+    focused: rateFocused,
+  });
   let prefixPaddingRight: '$1' | '$1.5' | '$3' = '$3';
   if (compactNarrow) {
     prefixPaddingRight = '$1';
@@ -281,7 +316,7 @@ const LimitRateInput = ({
       </SizableText>
       {compact ? (
         <CompactRateNumberInput
-          key={`${currency.from}-${currency.to}`}
+          key={rateKey}
           testID="swap-currency-input"
           accessibilityLabel={
             accessibilityLabel
@@ -306,17 +341,30 @@ const LimitRateInput = ({
           testID={testID ? `${testID}-input-box` : undefined}
         >
           <Input
+            ref={rateRef}
+            onTouchStart={onTouchStart}
             testID="swap-currency-input"
-            key={`${currency.from}-${currency.to}`}
-            autoScrollTopDelayMs={2500}
+            key={rateKey}
+            autoScrollToTop={false}
+            selection={
+              platformEnv.isNativeAndroid && !rateFocused
+                ? { start: 0, end: 0 }
+                : undefined
+            }
             keyboardType="decimal-pad"
             fontSize={getFontSize('$heading3xl')}
             fontWeight="600"
             height="$14"
             size="large"
             editable={editable}
-            onFocus={onFocus}
-            onBlur={onBlur}
+            onFocus={() => {
+              if (platformEnv.isNativeAndroid) setRateFocused(true);
+              onFocus?.();
+            }}
+            onBlur={() => {
+              if (platformEnv.isNativeAndroid) setRateFocused(false);
+              onBlur?.();
+            }}
             focusVisibleStyle={undefined}
             containerProps={{ flex: 1, borderWidth: 0 }}
             onChangeText={onChangeText}

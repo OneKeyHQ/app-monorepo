@@ -1,7 +1,12 @@
+import BigNumber from 'bignumber.js';
+
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { resolveTradingSizeBN } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
+import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import {
+  getPerpsOrderPanelActivationReview,
   getPerpsOrderPanelEnableTradingModeByAccount,
   getPerpsOrderPanelEnableTradingSignatureCount,
   getPerpsOrderPanelEnableTradingSteps,
@@ -13,6 +18,220 @@ import {
   shouldShowPerpsOrderPanelTradingButtons,
   shouldSkipPerpsOrderPanelComputedSizeValidation,
 } from './perpsOrderPanelEnableTrading';
+
+describe('getPerpsOrderPanelActivationReview', () => {
+  const before = {
+    formData: {
+      orderMode: 'trigger' as const,
+      triggerPrice: '49000',
+      sizeInputMode: EPerpsSizeInputMode.SLIDER,
+      sizePercent: 50,
+    },
+    szDecimals: 5,
+    twapTriggerReferencePriceBN: new BigNumber(50_000),
+    computedSizeForSide: new BigNumber('0.002'),
+    orderValue: new BigNumber(100),
+    midPriceBN: new BigNumber(50_000),
+  };
+
+  it.each([0, Number.NaN, Number.POSITIVE_INFINITY])(
+    'uses the first valid quote when the press had no order value (%s)',
+    (value) => {
+      const unavailable = {
+        ...before,
+        formData: {
+          ...before.formData,
+          orderMode: 'standard' as const,
+          type: 'limit' as const,
+        },
+        orderValue: new BigNumber(value),
+      };
+      const ready = {
+        ...unavailable,
+        computedSizeForSide: new BigNumber('0.001'),
+        orderValue: new BigNumber(100),
+      };
+      expect(
+        getPerpsOrderPanelActivationReview(unavailable, ready, false),
+      ).toEqual({});
+    },
+  );
+
+  it.each(['0.004', '0.00099'])(
+    'keeps the pressed quantity when the slider recalculates to %s',
+    (size) => {
+      const after = {
+        ...before,
+        computedSizeForSide: new BigNumber(size),
+        midPriceBN: new BigNumber(50_100),
+      };
+      expect(getPerpsOrderPanelActivationReview(before, after, false)).toEqual({
+        reviewedSize: '0.002',
+      });
+      expect(getPerpsOrderPanelActivationReview(before, after, true)).toEqual({
+        reviewedSize: '0.002',
+      });
+    },
+  );
+
+  it('keeps a reduce-only sell at the amount shown before a mid-price tick', () => {
+    const formData = {
+      orderMode: 'standard' as const,
+      type: 'market' as const,
+      side: 'short' as const,
+      reduceOnly: true,
+      sizeInputMode: EPerpsSizeInputMode.SLIDER,
+      sizePercent: 50,
+    };
+    const atPrice = (price: string) => {
+      const size = resolveTradingSizeBN({
+        ...formData,
+        price,
+        markPrice: '50000',
+        maxTradeSzs: ['0', '2'],
+        szDecimals: before.szDecimals,
+      });
+      return {
+        ...before,
+        formData,
+        midPriceBN: new BigNumber(price),
+        computedSizeForSide: size,
+        orderValue: size.times(price),
+      };
+    };
+    const press = atPrice('50000');
+    const activated = atPrice('50010');
+    expect(press.computedSizeForSide.toFixed()).toBe('1');
+    expect(activated.computedSizeForSide.toFixed()).toBe('0.9998');
+    expect(getPerpsOrderPanelActivationReview(press, activated, true)).toEqual({
+      reviewedSize: '1',
+    });
+  });
+
+  it('keeps the pressed scale reduction while the position changes', () => {
+    const press = {
+      ...before,
+      formData: {
+        ...before.formData,
+        orderMode: 'scale' as const,
+        scaleReduceOnly: true,
+      },
+    };
+    const activated = { ...press, computedSizeForSide: new BigNumber('0.001') };
+    expect(getPerpsOrderPanelActivationReview(press, activated, true)).toEqual({
+      reviewedSize: '0.002',
+    });
+  });
+
+  it.each([48_900, 49_000, 0, Number.NaN])(
+    'stops when the original trigger direction cannot be confirmed at %s',
+    (price) => {
+      const after = { ...before, midPriceBN: new BigNumber(price) };
+      expect(getPerpsOrderPanelActivationReview(before, after, false)).toEqual({
+        blocked: true,
+      });
+    },
+  );
+
+  it('checks TWAP triggers against the mark even when the mid is unchanged', () => {
+    const order = {
+      ...before,
+      formData: {
+        ...before.formData,
+        orderMode: 'twap' as const,
+        twapTriggerPrice: '50500',
+      },
+    };
+    const after = {
+      ...order,
+      twapTriggerReferencePriceBN: new BigNumber(51_000),
+    };
+    expect(getPerpsOrderPanelActivationReview(order, after, false)).toEqual({
+      blocked: true,
+    });
+  });
+
+  it('stops a spot limit switched to market during activation, preserving an unchanged market order', () => {
+    const limit = {
+      ...before,
+      isSpot: true,
+      formData: {
+        ...before.formData,
+        orderMode: 'standard' as const,
+        type: 'limit' as const,
+      },
+    };
+    const market = {
+      ...limit,
+      formData: { ...limit.formData, type: 'market' as const },
+    };
+    expect(getPerpsOrderPanelActivationReview(limit, market, false)).toEqual({
+      blocked: true,
+    });
+    expect(getPerpsOrderPanelActivationReview(market, market, false)).toEqual(
+      {},
+    );
+  });
+
+  it('keeps the activation capacity check for TWAP', () => {
+    const order = {
+      ...before,
+      formData: { ...before.formData, orderMode: 'twap' as const },
+    };
+    const after = { ...order, maxPositionSize: 0.001_99 };
+    expect(getPerpsOrderPanelActivationReview(order, after, false)).toEqual({
+      blocked: true,
+    });
+    expect(getPerpsOrderPanelActivationReview(order, after, true)).toEqual({});
+  });
+
+  it('keeps the pressed quantity when the recalculated maximum falls below it', () => {
+    const after = {
+      ...before,
+      maxPositionSize: 0.001_99,
+      computedSizeForSide: new BigNumber('0.00099'),
+    };
+    expect(getPerpsOrderPanelActivationReview(before, after, false)).toEqual({
+      reviewedSize: '0.002',
+    });
+  });
+
+  it('still checks edits and known trigger direction before a size is available', () => {
+    const initial = { ...before, computedSizeForSide: new BigNumber(0) };
+    const edited = {
+      ...before,
+      formData: { ...before.formData, sizePercent: 75 },
+    };
+    const crossed = { ...before, midPriceBN: new BigNumber(48_900) };
+    for (const after of [edited, crossed]) {
+      expect(getPerpsOrderPanelActivationReview(initial, after, false)).toEqual(
+        {
+          blocked: true,
+        },
+      );
+    }
+  });
+
+  it('does not reuse the old amount for an edited form or invent one at first activation', () => {
+    const after = {
+      ...before,
+      formData: { ...before.formData, sizePercent: 75 },
+    };
+    expect(getPerpsOrderPanelActivationReview(before, after, false)).toEqual({
+      blocked: true,
+    });
+    expect(getPerpsOrderPanelActivationReview(before, after, true)).toEqual({
+      blocked: true,
+    });
+    expect(
+      getPerpsOrderPanelActivationReview(
+        { ...before, computedSizeForSide: new BigNumber(0) },
+        before,
+        false,
+      ),
+    ).toEqual({});
+  });
+});
 
 describe('getPerpsOrderPanelEnableTradingModeByAccount', () => {
   it('lets cached software accounts auto-enable from the order panel', () => {

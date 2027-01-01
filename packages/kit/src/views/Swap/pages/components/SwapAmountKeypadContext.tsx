@@ -1,5 +1,6 @@
 import {
   createContext,
+  createRef,
   useCallback,
   useContext,
   useEffect,
@@ -16,12 +17,21 @@ import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
 import type { GestureResponderEvent } from 'react-native';
+import type { SharedValue } from 'react-native-reanimated';
 
 // What the page's parts tell the pay amount's in-app keypad
 // (SwapAmountKeypad): where the page's main button ends on screen, a copy of
 // that button for the keypad's slot, and the page's column on screen.
 export type ISwapAmountKeypadState = {
   actionBottom?: number;
+  // Measured in the overlay window, shared with the single-column form.
+  motion?: {
+    progress: SharedValue<number>;
+    visible: boolean;
+  };
+  panelHeight?: number;
+  windowOffsetX?: number;
+  windowOffsetY?: number;
   // The page's column on screen, which the keypad spans
   paneX?: number;
   paneWidth?: number;
@@ -52,7 +62,9 @@ export function createSwapAmountKeypadStore() {
   let dismiss = dismissKeyboard;
   let payCardTouchStamp: number | undefined;
   let actionMeasurer: (() => void) | undefined;
+  let formRevealer: (() => void) | undefined;
   return {
+    formButtonRef: createRef<IElement>(),
     getState: () => state,
     setState: (patch: Partial<ISwapAmountKeypadState>) => {
       const changed = (
@@ -72,11 +84,8 @@ export function createSwapAmountKeypadStore() {
       dismiss = blur;
       raised = value;
     },
-    // While the keypad is up, a touch anywhere on the page but the pay card
-    // puts it away. A touch bubbles from where it lands up to the page, so
-    // the pay card stamps its own touches before the page sees them; the
-    // keypad lives in its own overlay window, so its keys never reach the
-    // page.
+    // The pay card and editable Limit fields stamp touches
+    // before they bubble to the page. The keypad lives in its own window.
     markPayCardTouch: (event: GestureResponderEvent) => {
       payCardTouchStamp = event.nativeEvent.timestamp;
     },
@@ -94,7 +103,9 @@ export function createSwapAmountKeypadStore() {
     // the page, and on Android nothing else puts the keys away, so what the
     // button opens (the review sheet) would open under them
     lower: () => {
-      if (raised) dismiss();
+      if (!raised) return false;
+      dismiss();
+      return true;
     },
     // The button is measured again each time the keypad rises: a page laid
     // out while it wasn't in front can have reported a stale position
@@ -105,12 +116,36 @@ export function createSwapAmountKeypadStore() {
       };
     },
     measureAction: () => actionMeasurer?.(),
+    // Restores a scrolled phone Swap form to its top when the keypad opens so
+    // collapsing the order selector never pulls the pay amount off screen.
+    registerFormRevealer: (reveal: () => void) => {
+      formRevealer = reveal;
+      return () => {
+        if (formRevealer === reveal) formRevealer = undefined;
+      };
+    },
+    revealForm: () => formRevealer?.(),
   };
 }
 
 export type ISwapAmountKeypadStore = ReturnType<
   typeof createSwapAmountKeypadStore
 >;
+
+// The single-column Swap form keeps its button above the shortcuts.
+// Outside it (e.g. Stocks) the keypad can host the page button.
+export const SWAP_KEYPAD_SPACING = {
+  normal: { formGap: '$5', actionGap: '$4', saved: 0 },
+  compact: { formGap: '$3', actionGap: '$2', saved: 16 },
+  // In addition to the two gaps, the cards give back 8 + 4 + 6pt.
+  short: { formGap: '$1', actionGap: '$1', saved: 28 + 18 },
+} as const;
+
+export type ISwapKeypadSpacing = keyof typeof SWAP_KEYPAD_SPACING;
+
+export const SwapKeypadFormContext = createContext<
+  ISwapKeypadSpacing | undefined
+>(undefined);
 
 // Provided by the page on phones and tablets only
 export const SwapAmountKeypadContext = createContext<

@@ -66,7 +66,11 @@ import {
   isDetailSearchChainToken,
 } from '@onekeyhq/kit/src/views/Market/utils/marketSearchList';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { isGoogleSearchItem } from '@onekeyhq/shared/src/consts/discovery';
+import {
+  GOOGLE_LOGO_URL,
+  SEARCH_ITEM_ID,
+  isGoogleSearchItem,
+} from '@onekeyhq/shared/src/consts/discovery';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -81,6 +85,7 @@ import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { isMarketSearchStockListing } from '@onekeyhq/shared/src/utils/marketSearchStock';
 import { isHex64KeyFormat } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 import type {
@@ -317,6 +322,21 @@ export function UniversalSearch({
     () => new Set(filterTypes?.length ? filterTypes : getDefaultFilterTypes()),
     [filterTypes],
   );
+  // A search scoped to market assets (the Market detail favorites sidebar) says
+  // so in its placeholder instead of promising to search anything.
+  const isMarketOnlySearch = useMemo(
+    () =>
+      Array.from(allowedSearchTypeSet).every((type) =>
+        PRIMARY_SEARCH_TYPES.includes(type),
+      ),
+    [allowedSearchTypeSet],
+  );
+  let searchPlaceholderId = ETranslations.global_search_everything;
+  if (isMarketOnlySearch) {
+    searchPlaceholderId = ETranslations.market_search_token_stock_address;
+  } else if (platformEnv.isWebDappMode) {
+    searchPlaceholderId = ETranslations.global_search;
+  }
   // Plain O(1) Set lookups — no useMemo needed; each boolean is stable by value
   // whenever allowedSearchTypeSet is.
   const shouldIncludeSettings = allowedSearchTypeSet.has(
@@ -466,8 +486,8 @@ export function UniversalSearch({
     [displaySections],
   );
   const selectorTokens = useUniversalSearchSelectorTokens(tokenSectionItems);
-  // A searched contract address: All leads with its token, as the first row of
-  // a table or, where the list is too narrow for one, as a card.
+  // A searched contract address: All and Tokens lead with its token, as the
+  // first row of a table or, where the list is too narrow for one, as a card.
   const addressToken = useMemo(
     () => findContractAddressToken(tokenSectionItems, searchValue),
     [searchValue, tokenSectionItems],
@@ -480,22 +500,24 @@ export function UniversalSearch({
   );
   // The rows leave out the card's token, and the records without a symbol the
   // search adds for other chains it has no token data on.
-  const isListedInAll = useCallback(
+  const isTokenListed = useCallback(
     (item: IUniversalSearchResultItem) =>
       !isAddressMatched ||
       item.type !== EUniversalSearchType.V2MarketToken ||
       (item !== cardToken && Boolean(item.payload.symbol?.trim())),
     [cardToken, isAddressMatched],
   );
-  const allTabTokens = useMemo(() => {
+  const listedTokens = useMemo(() => {
     const listed = selectorTokens.entries.filter(({ raw }) =>
-      isListedInAll(raw),
+      isTokenListed(raw),
     );
     const entries = addressToken
       ? sortBy(listed, ({ raw }) => raw !== addressToken)
       : listed;
     return { entries, tokens: entries.map(({ token }) => token) };
-  }, [addressToken, isListedInAll, selectorTokens]);
+  }, [addressToken, isTokenListed, selectorTokens]);
+  // When every match is a blank record, Tokens still lists them.
+  const tokensTabTokens = addressToken ? listedTokens : selectorTokens;
 
   // Tabs without results stay hidden.
   const visibleTabTitles = useMemo(() => {
@@ -1192,7 +1214,7 @@ export function UniversalSearch({
       const sectionsWithSliceData = displaySections.flatMap((i) => {
         if (isAddressMatched && isMarketSection(i.tabIndex)) {
           // Previewed after filtering, so rows left out take no slot.
-          const rows = i.data.filter(isListedInAll);
+          const rows = i.data.filter(isTokenListed);
           if (!rows.length && !cardToken) {
             return [];
           }
@@ -1237,7 +1259,7 @@ export function UniversalSearch({
     isAddressMatched,
     isFocusInMarketTab,
     isInAllTab,
-    isListedInAll,
+    isTokenListed,
     showsCustomerSupport,
   ]);
 
@@ -1502,10 +1524,14 @@ export function UniversalSearch({
   const ShowMoreButton = useMobileListOwner
     ? MobileMarketSearchShowMoreButton
     : MarketSearchShowMoreButton;
+  const tokenCard = useMemo(
+    () =>
+      cardToken ? (
+        <UniversalSearchTokenCard item={cardToken} onPress={pressMarketItem} />
+      ) : null,
+    [cardToken, pressMarketItem],
+  );
   const renderMarketAll = useCallback(() => {
-    const tokenCard = cardToken ? (
-      <UniversalSearchTokenCard item={cardToken} onPress={pressMarketItem} />
-    ) : null;
     const stockLoadMore = isLoneStockSection
       ? {
           isLoadingMore: isLoadingMoreStocks,
@@ -1554,7 +1580,7 @@ export function UniversalSearch({
             } else if (isMarketSection(section.tabIndex)) {
               body = (
                 <MobileMarketSearchTokenRows
-                  entries={allTabTokens.entries.slice(0, section.data.length)}
+                  entries={listedTokens.entries.slice(0, section.data.length)}
                   showMore={Boolean(section.showMore)}
                   onShowMore={() => handleTabPress(section.title)}
                   onPress={pressMarketItem}
@@ -1624,7 +1650,7 @@ export function UniversalSearch({
             content = (
               <MarketSearchTokenSection
                 showTradeButton={Boolean(addressToken)}
-                items={allTabTokens.tokens.slice(0, section.data.length)}
+                items={listedTokens.tokens.slice(0, section.data.length)}
                 showMore={Boolean(section.showMore)}
                 onShowMore={() => handleTabPress(section.title)}
                 onPress={handleTokenRowPress}
@@ -1669,8 +1695,8 @@ export function UniversalSearch({
     renderItem,
     ShowMoreButton,
     addressToken,
-    allTabTokens,
-    cardToken,
+    listedTokens,
+    tokenCard,
     stockResult.items,
   ]);
 
@@ -1792,7 +1818,31 @@ export function UniversalSearch({
               address={lookupAddress}
               isLookingUp={isAddressLookupRun}
               onLookUp={handleAddressLookUp}
-            />
+            >
+              {/* The text may be a transaction hash, which the app cannot look
+                  up: a press on this row asks, and then searches the web. */}
+              {effectiveDeferredTypes.includes(EUniversalSearchType.Dapp) ? (
+                <UniversalSearchDappItem
+                  item={{
+                    type: EUniversalSearchType.Dapp,
+                    payload: {
+                      dappId: SEARCH_ITEM_ID,
+                      name: `${intl.formatMessage({
+                        id: ETranslations.explore_search_placeholder,
+                      })} "${lookupAddress}"`,
+                      url: uriUtils.buildGoogleSearchUrl(lookupAddress),
+                      logo: GOOGLE_LOGO_URL,
+                      description: '',
+                      networkIds: [],
+                      tags: [],
+                    },
+                  }}
+                  getSearchInput={getSearchInput}
+                  source={source}
+                  hex64WebSearchText={lookupAddress}
+                />
+              ) : null}
+            </UniversalSearchAddressLookup>
           ) : (
             noResultsComponent
           );
@@ -1834,23 +1884,32 @@ export function UniversalSearch({
         ) {
           content = !useMobileListOwner ? (
             <UniversalSearchTokenTab
-              tokens={selectorTokens.tokens}
+              tokens={tokensTabTokens.tokens}
               itemByTokenId={selectorTokens.itemByTokenId}
               onPress={pressMarketItem}
+              showTradeButton={Boolean(addressToken)}
             />
           ) : (
             <MobileMarketSearchTokenList
-              entries={selectorTokens.entries}
+              entries={tokensTabTokens.entries}
               onPress={pressMarketItem}
               tableLayout={tableLayout}
+              showTradeButton={Boolean(addressToken)}
               listHeader={
                 tableLayout ? (
                   <YStack>
                     <MobileMarketSearchSectionTitle title={tokensTabTitle} />
-                    <MarketTableHeader tableLayout showRank={false} />
+                    <MarketTableHeader
+                      tableLayout
+                      showRank={false}
+                      showTradeButton={Boolean(addressToken)}
+                    />
                   </YStack>
                 ) : (
-                  <MobileMarketSearchSectionTitle title={tokensTabTitle} />
+                  <YStack>
+                    <MobileMarketSearchSectionTitle title={tokensTabTitle} />
+                    {tokenCard}
+                  </YStack>
                 )
               }
             />
@@ -1939,8 +1998,10 @@ export function UniversalSearch({
     isInTokensTab,
     stockResult,
     selectorTokens.tokens,
-    selectorTokens.entries,
     selectorTokens.itemByTokenId,
+    tokensTabTokens,
+    addressToken,
+    tokenCard,
     pressMarketItem,
     stocksTabTitle,
     tokensTabTitle,
@@ -1955,6 +2016,8 @@ export function UniversalSearch({
     searchRun,
     effectiveDeferredTypes,
     handleAddressLookUp,
+    getSearchInput,
+    source,
   ]);
 
   return (
@@ -1974,11 +2037,7 @@ export function UniversalSearch({
                 : undefined
             }
             py={searchBarGlassActive ? '$2' : undefined}
-            placeholder={intl.formatMessage({
-              id: platformEnv.isWebDappMode
-                ? ETranslations.global_search
-                : ETranslations.global_search_everything,
-            })}
+            placeholder={intl.formatMessage({ id: searchPlaceholderId })}
             onSearchTextChange={handleTextChange}
             onChangeText={handleChangeText}
           />

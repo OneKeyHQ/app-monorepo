@@ -224,7 +224,7 @@ it('hides both the subtotal and the estimated earnings when values are hidden', 
   expect(screen.queryByText('—')).toBeNull();
 });
 
-it('uses neutral zero earnings and an empty allocation bar only for a confirmed empty home', () => {
+it('uses neutral zero earnings and hides the allocation bar for a confirmed empty home', () => {
   const empty = {
     hasPositions: false,
     hasPricedPrincipal: false,
@@ -233,17 +233,69 @@ it('uses neutral zero earnings and an empty allocation bar only for a confirmed 
     earnings24h: undefined,
     shares: { top: [], total: 0 },
   };
-  const view = render(hero({ ...empty, isEmptyPortfolio: true }));
+  const view = render(
+    hero({
+      ...empty,
+      isEmptyPortfolio: true,
+      cachedShares: {
+        top: [{ key: 'aave', name: 'Aave', value: 100, percent: 100 }],
+        total: 100,
+      },
+    }),
+  );
   expect(screen.getByText('预计 24 小时收益')).toBeTruthy();
   expect(
     screen.getByText('+$0.00', { selector: '[data-color="$text"]' }),
   ).toBeTruthy();
-  expect(screen.getByTestId('defi-stacked-bar-empty')).toBeTruthy();
+  expect(screen.queryByTestId('defi-stacked-bar-empty')).toBeNull();
+  expect(screen.queryByText('Aave')).toBeNull();
 
   view.rerender(hero({ ...empty, hasUnpricedPosition: true }));
   expect(screen.queryByText('预计 24 小时收益')).toBeNull();
   expect(screen.queryByText('+$0.00')).toBeNull();
   expect(screen.queryByTestId('defi-stacked-bar-empty')).toBeNull();
+});
+
+it('reuses cachedShares while loading or on partial read failure, and waits for loading without cache', () => {
+  const cachedShares = {
+    top: [
+      { key: 'aave', name: 'Aave', value: 60, percent: 60 },
+      { key: 'morpho', name: 'Morpho', value: 40, percent: 40 },
+    ],
+    total: 100,
+  };
+  const view = render(
+    hero({
+      isLoading: true,
+      shares: { top: [], total: 0 },
+    }),
+  );
+  expect(screen.queryByText('Aave')).toBeNull();
+
+  view.rerender(
+    hero({
+      isLoading: true,
+      shares: { top: [], total: 0 },
+      cachedShares,
+    }),
+  );
+  expect(screen.getByText(/Aave/)).toBeTruthy();
+  expect(screen.getByText(/Morpho/)).toBeTruthy();
+
+  view.rerender(
+    hero({
+      isLoading: false,
+      hasUnpricedPosition: true,
+      earnings24h: undefined,
+      shares: {
+        top: [{ key: 'aave', name: 'Aave', value: 60, percent: 100 }],
+        total: 60,
+      },
+      cachedShares,
+    }),
+  );
+  expect(screen.getByText(/Aave/)).toBeTruthy();
+  expect(screen.getByText(/Morpho/)).toBeTruthy();
 });
 
 it('shows a confirmed empty account Net Worth and +$0.00 on the phone layout, never Ready to earn', () => {

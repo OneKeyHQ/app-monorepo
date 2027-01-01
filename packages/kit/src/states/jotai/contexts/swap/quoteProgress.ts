@@ -53,9 +53,12 @@ type ISwapQuoteProgressState = {
 
 export type ISwapQuoteEventTotalCount = {
   count: number;
+  /** The limit rate sent with this event, before any later form edits. */
+  userMarketPriceRate?: string;
   eventId?: string;
   totalQuoteCountReceived?: boolean;
   paused?: boolean;
+  interrupted?: boolean;
 };
 
 type ISwapQuoteEventStateInput = {
@@ -431,6 +434,7 @@ export function hasSwapQuoteAllowanceMismatch(
 export function shouldOfferSwapQuoteRefresh({
   hasValidQuoteInput,
   isRefreshQuote,
+  isQuoteEventInterrupted = false,
   quoteResultNoMatch,
   quoteResultNoMatchDebounced,
   quoteLoading,
@@ -438,6 +442,7 @@ export function shouldOfferSwapQuoteRefresh({
 }: {
   hasValidQuoteInput: boolean;
   isRefreshQuote: boolean;
+  isQuoteEventInterrupted?: boolean;
   quoteResultNoMatch: boolean;
   quoteResultNoMatchDebounced: boolean;
   quoteLoading: boolean;
@@ -446,7 +451,7 @@ export function shouldOfferSwapQuoteRefresh({
   if (!hasValidQuoteInput) {
     return false;
   }
-  if (isRefreshQuote) {
+  if (isRefreshQuote || isQuoteEventInterrupted) {
     return true;
   }
 
@@ -676,11 +681,13 @@ export function shouldShowSwapQuoteRequestLoading({
 export function shouldShowSwapQuoteLimitWarning({
   quoteEventCompleted,
   quoteEventFetching,
+  quoteEventInterrupted,
 }: {
   quoteEventCompleted: boolean;
   quoteEventFetching: boolean;
+  quoteEventInterrupted?: boolean;
 }) {
-  return quoteEventCompleted && !quoteEventFetching;
+  return quoteEventCompleted && !quoteEventFetching && !quoteEventInterrupted;
 }
 
 export function isSwapQuoteFromCurrentEvent({

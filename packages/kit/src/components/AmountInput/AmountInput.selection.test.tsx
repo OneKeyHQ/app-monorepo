@@ -59,6 +59,25 @@ const selectAll: ISelectionEvent = {
   nativeEvent: { selection: { start: 0, end: 2 } },
 };
 
+it('keeps the Android balance labels under the same parent as the action returns', () => {
+  mockIsAndroid = true;
+  const onPress = jest.fn();
+  const input = (actionLoading: boolean) => (
+    <AmountInput
+      value="12"
+      onChange={jest.fn()}
+      balanceProps={{ value: '20', testID: 'balance', actionLoading, onPress }}
+    />
+  );
+  const view = render(input(true));
+  const balance = () => view.UNSAFE_root.findByProps({ testID: 'balance' });
+  expect(balance().props.collapsable).toBe(false);
+  expect(balance().props.onPress).toBeUndefined();
+  view.rerender(input(false));
+  expect(balance().props.collapsable).toBe(false);
+  expect(balance().props.onPress).toBe(onPress);
+});
+
 // A field that tracks the Android selection itself still tells its owner:
 // the in-app keypad's field moves the caret back to the amount's end with it
 describe('AmountInput selection', () => {
@@ -78,6 +97,17 @@ describe('AmountInput selection', () => {
     );
     mockInputProps.onSelectionChange?.(selectAll);
     expect(onSelectionChange).toHaveBeenCalledWith(selectAll);
+  });
+
+  it('does not replay a previous Android caret over an externally filled amount', () => {
+    mockIsAndroid = true;
+    const input = (value: string) => (
+      <AmountInput useNativeSelection value={value} onChange={jest.fn()} />
+    );
+    const view = render(input('1'));
+    act(() => mockInputProps.onFocus?.({}));
+    view.rerender(input('1.332284673677352793'));
+    expect(mockInputProps.selection).toBeUndefined();
   });
 
   it('leaves the selection to its owner elsewhere', () => {

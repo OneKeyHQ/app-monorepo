@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { useIsKeyboardShown } from '@onekeyhq/components';
+import { useIsKeyboardOrKeypadShown } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -36,6 +36,8 @@ import type {
 } from '../phoneGuide/earnGuideFooterSlot';
 
 export type IEarnGuideWindow = {
+  /** The guide's vault during its fee and deposit steps, even with the card hidden */
+  isGuidedDeposit: boolean;
   /** The button's words and press while the guide's ways own it */
   footerAction?: IManagePositionFooterAction;
   /** The step card and ways row at the button (EarnFormFooter) */
@@ -68,7 +70,7 @@ export function useEarnGuideWindow({
 }): IEarnGuideWindow {
   const intl = useIntl();
   const navigation = useAppNavigation();
-  const isKeyboardShown = useIsKeyboardShown();
+  const isKeyboardShown = useIsKeyboardOrKeypadShown();
   const guide = useEarnGuide();
   const { activeAccount } = useActiveAccount({ num: 0 });
   // Only the guide's window resolves the guide's account (an external one
@@ -291,6 +293,11 @@ export function useEarnGuideWindow({
     [footerCard, slotWays],
   );
   return {
+    isGuidedDeposit:
+      isOn &&
+      isGuideOffer &&
+      !isDepositSent &&
+      (step === 'fee' || step === 'deposit'),
     footerAction,
     footerSlot,
     stripCard,

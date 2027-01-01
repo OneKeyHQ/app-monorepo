@@ -37,7 +37,7 @@ import {
   isFlaggedAddress,
 } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
-import { formatHeroAmount } from '../../utils/exactAmount';
+import { formatHeroRefundAmount } from '../../utils/exactAmount';
 import { useConfirmFlaggedRowRef } from '../ConfirmSheet/ConfirmFooterRoom';
 import {
   CONFIRM_HAIRLINE_WIDTH,
@@ -519,7 +519,7 @@ function RefundNote({
   }
   return (
     <HeroAmountNote>
-      {`${intl.formatMessage({ id: ETranslations.refund__title })} ${formatHeroAmount(amount, true)} ${symbol}`}
+      {`${intl.formatMessage({ id: ETranslations.refund__title })} ${formatHeroRefundAmount(amount)} ${symbol}`}
     </HeroAmountNote>
   );
 }
@@ -1133,6 +1133,19 @@ function SignatureConfirmPageBody(props: IProps) {
             key={index}
             label={intl.formatMessage({
               id: ETranslations.sig_account_rent_label,
+            })}
+          >
+            <SignatureConfirmValueText>
+              {`${row.amount} ${row.symbol}`}
+            </SignatureConfirmValueText>
+          </Row>
+        );
+      case 'refundableFee':
+        return (
+          <Row
+            key={index}
+            label={intl.formatMessage({
+              id: ETranslations.defi_refundable_fee,
             })}
           >
             <SignatureConfirmValueText>

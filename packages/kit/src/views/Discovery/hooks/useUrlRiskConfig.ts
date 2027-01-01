@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import { EHostSecurityLevel } from '@onekeyhq/shared/types/discovery';
 import type { IHostSecurity } from '@onekeyhq/shared/types/discovery';
 
@@ -26,15 +27,46 @@ const ICON_CONFIG_LIST = {
   },
 };
 
+// Another protocol, subdomain or port is another site.
+function isSameSite(checkedUrl: string, url?: string) {
+  if (!url) return false;
+  if (checkedUrl === url) return true;
+  const origin = uriUtils.safeParseURL(checkedUrl)?.origin;
+  // URLs without a host (about:, data:) all report the origin 'null'.
+  return (
+    !!origin &&
+    origin !== 'null' &&
+    origin === uriUtils.safeParseURL(url)?.origin
+  );
+}
+
 export function useUrlRiskConfig(url?: string) {
-  const [hostSecurity, setHostSecurity] = useState<IHostSecurity | undefined>();
+  const [checked, setChecked] = useState<
+    { url: string; hostSecurity: IHostSecurity } | undefined
+  >();
   useEffect(() => {
-    if (url) {
-      void backgroundApiProxy.serviceDiscovery
-        .checkUrlSecurity({ url, from: 'app' })
-        .then(setHostSecurity);
-    }
+    // Forget the site that was left, so returning to it starts a new check.
+    setChecked((prev) =>
+      prev && isSameSite(prev.url, url) ? prev : undefined,
+    );
+    if (!url) return undefined;
+    let isCurrent = true;
+    void backgroundApiProxy.serviceDiscovery
+      .checkUrlSecurity({ url, from: 'app' })
+      .then((result) => {
+        if (isCurrent) setChecked({ url, hostSecurity: result });
+      })
+      .catch(() => {
+        if (isCurrent) setChecked(undefined);
+      });
+    return () => {
+      isCurrent = false;
+    };
   }, [url]);
+  // Compared during render: the effect above only runs after the first frame
+  // of a new URL. Pages of one site keep the result until the new one arrives.
+  const hostSecurity =
+    checked && isSameSite(checked.url, url) ? checked.hostSecurity : undefined;
   const iconConfig = useMemo(() => {
     if (!hostSecurity?.level) {
       return { iconName: 'LoaderOutline', iconColor: '$iconSubdued' } as {

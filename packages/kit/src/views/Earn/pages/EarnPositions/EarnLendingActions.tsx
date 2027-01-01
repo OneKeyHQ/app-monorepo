@@ -27,6 +27,10 @@ import type {
   IXStackProps,
 } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import {
+  RESERVE_ACTION_LABEL,
+  getReserveActionWindow,
+} from '@onekeyhq/kit/src/utils/borrowReserveActions';
 import { getBorrowMarketLabel } from '@onekeyhq/kit/src/views/Borrow/borrowMarketDisplayName';
 import { BorrowNavigation } from '@onekeyhq/kit/src/views/Borrow/borrowUtils';
 import { BorrowBonusTooltip } from '@onekeyhq/kit/src/views/Borrow/components/BorrowBonusTooltip';
@@ -40,7 +44,6 @@ import {
   EarnText,
   resolveEarnAlertType,
 } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
-import { EManagePositionType } from '@onekeyhq/kit/src/views/Staking/pages/ManagePosition/hooks/useManagePage';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
@@ -457,7 +460,8 @@ const ALERT_TONES: Record<
  * The market's warnings and its health factor's (liquidation, a frozen
  * reserve), each a line under the card's figures: the Notice's icon and the
  * server's words in the warning's color, as the market page ranks them.
- * Never dropped; the actions they need are the rows' own (PORT-16)
+ * Actions belong to the asset rows (PORT-16). Notices with different actions
+ * or details can still produce the same visible line on this card.
  */
 export function LendingAlerts() {
   const card = useContext(LendingCardContext);
@@ -465,17 +469,22 @@ export function LendingAlerts() {
   if (!alerts?.length) {
     return null;
   }
+  const visibleLines = new Set<string>();
   return (
     <YStack testID="earn-portfolio-lending-alerts" gap="$1">
-      {alerts.map((alert, index) => {
+      {alerts.map((alert) => {
         const text = alert.title?.text ? alert.title : alert.description;
         if (!text?.text) {
           return null;
         }
-        const tone = ALERT_TONES[resolveEarnAlertType(alert.badge, 'default')];
+        const type = resolveEarnAlertType(alert.badge, 'default');
+        const key = `${type}-${text.text}`;
+        if (visibleLines.has(key)) return null;
+        visibleLines.add(key);
+        const tone = ALERT_TONES[type];
         return (
           <XStack
-            key={`${text.text}-${index}`}
+            key={key}
             testID="earn-portfolio-lending-alert"
             ai="flex-start"
             gap="$2"
@@ -601,7 +610,9 @@ export function useLendingCardRewards():
         rewards.viewOnly || actions?.isPendingHistoryAvailable(networkId),
       ),
       isPending: (row: IEarnLendingRewardRow) =>
-        !row.isElsewhere && pendingIds.has(row.claimId),
+        Boolean(
+          row.isAccruing || (!row.isElsewhere && pendingIds.has(row.claimId)),
+        ),
       open: () => {
         if (
           !actions ||
@@ -615,27 +626,29 @@ export function useLendingCardRewards():
   }, [actions, networkId, openRewardsDialog, pendingClaimIds, rewards]);
 }
 
-/**
- * A lending row's Withdraw (a supply) or Repay (a loan): the market page's
- * own window, showing that side alone, as the lending details page opens
- * its Withdraw. Off where the market page has it off
- */
-export function LendingRowButton({
-  lending,
-  disabled,
-  hitSlop,
-}: {
+type ILendingActionButtonProps = {
   lending: IEarnLendingReserveRef;
   disabled: boolean;
   hitSlop?: { top: number; bottom: number; left: number; right: number };
+};
+
+/**
+ * One action of a lending row: the market page's own window for the row's
+ * account, market and reserve, showing that side alone, as the lending
+ * details page opens it. Off where the market page has it off
+ */
+function LendingActionButton({
+  lending,
+  action,
+  disabled,
+  hitSlop,
+}: ILendingActionButtonProps & {
+  action: 'supply' | 'withdraw' | 'repay';
 }) {
   const intl = useIntl();
   const navigation = useAppNavigation();
   const actions = usePortfolioLendingActions();
-  const isRepay = lending.side === 'borrowed';
-  const label = intl.formatMessage({
-    id: isRepay ? ETranslations.defi_repay : ETranslations.global_withdraw,
-  });
+  const label = intl.formatMessage({ id: RESERVE_ACTION_LABEL[action] });
   const { token, reserveAddress } = lending.reserve;
   const handlePress = useCallback(() => {
     const { market, accountId, indexedAccountId } = lending.market;
@@ -651,13 +664,11 @@ export function LendingRowButton({
       logoURI: token.logoURI,
       providerDisplayName: getBorrowMarketLabel(market),
       providerLogoURI: market.logoURI,
-      type: isRepay ? EManagePositionType.Repay : EManagePositionType.Withdraw,
-      // The window's second side alone: Withdraw, or Repay on a loan
-      withdrawOnly: true,
+      ...getReserveActionWindow(action),
     });
   }, [
+    action,
     actions,
-    isRepay,
     lending.market,
     navigation,
     reserveAddress,
@@ -666,9 +677,7 @@ export function LendingRowButton({
   ]);
   return (
     <Button
-      testID={`earn-portfolio-lending-${isRepay ? 'repay' : 'withdraw'}-${
-        token.symbol
-      }`}
+      testID={`earn-portfolio-lending-${action}-${token.symbol}`}
       size="small"
       variant="secondary"
       hitSlop={hitSlop}
@@ -678,6 +687,40 @@ export function LendingRowButton({
     >
       {label}
     </Button>
+  );
+}
+
+/**
+ * A lending row's Withdraw (a supply) or Repay (a loan), and Supply before
+ * the Withdraw where the row offers it. Each is on or off by itself: a supply
+ * that can't be added to can still be withdrawn. The pair stacks where its
+ * labels don't fit side by side
+ */
+export function LendingRowButton({
+  lending,
+  disabled,
+  hitSlop,
+}: ILendingActionButtonProps) {
+  const exit = (
+    <LendingActionButton
+      lending={lending}
+      action={lending.side === 'borrowed' ? 'repay' : 'withdraw'}
+      disabled={disabled}
+      hitSlop={hitSlop}
+    />
+  );
+  if (lending.side !== 'supplied' || !lending.supply) {
+    return exit;
+  }
+  return (
+    <XStack jc="flex-end" gap="$2" flexWrap="wrap" maxWidth="100%">
+      <LendingActionButton
+        lending={lending}
+        action="supply"
+        disabled={lending.supply.disabled}
+      />
+      {exit}
+    </XStack>
   );
 }
 

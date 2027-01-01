@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import { useIntl } from 'react-intl';
 
 import { Icon, SizableText, Stack, YStack } from '@onekeyhq/components';
@@ -32,10 +34,13 @@ export function UniversalSearchAddressLookup({
   address,
   isLookingUp,
   onLookUp,
+  children,
 }: {
   address: string;
   isLookingUp: boolean;
   onLookUp: () => void;
+  // Further rows under the same line.
+  children?: ReactNode;
 }) {
   const intl = useIntl();
   return (
@@ -56,6 +61,7 @@ export function UniversalSearchAddressLookup({
         disabled={isLookingUp}
         onPress={onLookUp}
       />
+      {children}
     </YStack>
   );
 }

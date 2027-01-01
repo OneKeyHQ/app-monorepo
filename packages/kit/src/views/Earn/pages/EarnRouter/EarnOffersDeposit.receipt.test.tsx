@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 
 import { StrictMode, createContext, useContext } from 'react';
-import type { ReactNode } from 'react';
+import type { ContextType, ReactNode } from 'react';
 
 import {
   act,
@@ -12,6 +12,7 @@ import {
 } from '@testing-library/react';
 import { createStore } from 'jotai';
 
+import { useAmountKeypadRaise } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountKeypadRaise';
 import {
   activeAccountEpochAtom,
   activeAccountsAtom,
@@ -22,6 +23,7 @@ import {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 
+import { EarnAmountBoxCarryContext } from '../../../Staking/components/StakingAmountInput';
 import { EarnOutcomeCarryContext } from '../../../Staking/components/UniversalStake/EarnFormSummary';
 import { EARN_GUIDE_VAULT } from '../../components/desktopHome/earnGuide.utils';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
@@ -74,9 +76,11 @@ let mockUseExternalActive = false;
 const mockPopStack = jest.fn();
 const mockPush = jest.fn();
 const mockPushProtocolDetails = jest.fn();
+let mockColumns = false;
 let mockIsPhoneSheet = false;
 let mockIsPhoneHome = false;
 let mockKeyboardShown = false;
+let mockBox: ContextType<typeof EarnAmountBoxCarryContext>;
 let mockCarry: {
   current?: { label: string; values: { main: string }[] };
 } | null = null;
@@ -132,7 +136,7 @@ let mockHoldingFrame:
           };
         }
     ) & {
-      catalogOffer: { disable: boolean };
+      catalogOffer: { disable?: boolean };
       catalogAsset?: { assetId: string };
     })[]
   | undefined;
@@ -143,10 +147,11 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
+    AnimatePresence: Box,
     Icon: Box,
     ScrollView: Box,
     SizableText: Box,
-    Skeleton: Box,
+    Skeleton: Object.assign(Box, { BodyMd: Box }),
     Spinner: Box,
     XStack: ({
       children,
@@ -184,13 +189,25 @@ jest.mock('@onekeyhq/components', () => {
     }) => <div data-testid={testID}>{children}</div>,
     useIsKeyboardShown: () => mockKeyboardShown,
     useIsWebHorizontalLayout: () => !mockIsPhoneSheet,
-    useMedia: () => ({ gtLg: false }),
+    useMedia: () => ({ gtLg: mockColumns }),
   };
 });
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {},
 }));
+jest.mock('@onekeyhq/kit/src/components/AmountInput', () => ({
+  AmountInput: () => <input />,
+}));
+const mockOpenAccounts = jest.fn();
+jest.mock(
+  '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorTrigger',
+  () => ({
+    useAccountSelectorTrigger: () => ({
+      showAccountSelector: mockOpenAccounts,
+    }),
+  }),
+);
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({ popStack: mockPopStack, push: mockPush }),
@@ -262,12 +279,17 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
     confirmButtonProps,
   }: {
     confirmText?: string;
-    confirmButtonProps: { testID?: string; disabled?: boolean };
+    confirmButtonProps: {
+      testID?: string;
+      disabled?: boolean;
+      onPress?: () => void;
+    };
   }) => (
     <button
       type="button"
       data-testid={confirmButtonProps.testID}
       disabled={confirmButtonProps.disabled}
+      onClick={confirmButtonProps.onPress}
     >
       {confirmText}
     </button>
@@ -310,6 +332,7 @@ jest.mock(
     ManagePositionContent: (
       props: typeof mockCurrentForm & { offerSwitch?: ReactNode },
     ) => {
+      mockBox = useContext(EarnAmountBoxCarryContext);
       mockCarry = useContext(EarnOutcomeCarryContext);
       mockBeginRunning = useContext(EarnFormRunningContext);
       mockCurrentForm = props;
@@ -344,7 +367,8 @@ jest.mock('../../hooks/useEarnAccountKey', () => ({
   useEarnAccountKey: () => '',
 }));
 jest.mock('../../utils/portfolioAccountScope', () => ({
-  earnPortfolioAccountScope: () => '',
+  earnPortfolioAccountScope: ({ account }: { account?: { id: string } }) =>
+    account?.id ?? '',
   earnPortfolioDataScope: () => '',
 }));
 jest.mock('../EarnAssetSelect/earnAssetClassLabel', () => ({
@@ -467,10 +491,12 @@ beforeEach(() => {
   mockPopStack.mockReset();
   mockPush.mockReset();
   mockPushProtocolDetails.mockReset();
+  mockColumns = false;
   mockIsPhoneSheet = false;
   mockIsPhoneHome = false;
   mockKeyboardShown = false;
   mockCurrentForm = {};
+  mockBox = null;
   mockExternalOwnerToken = undefined;
   mockUseExternalActive = false;
   mockCarry = null;
@@ -619,6 +645,8 @@ it('does not adopt a different catalog vault on first read without an explicit s
     />,
   );
   expect(screen.getByTestId('earn-offer-first-choice')).toBeDefined();
+  expect(screen.queryByTestId('earn-offer-loading-form')).toBeNull();
+  expect(screen.getByTestId('earn-offer-waiting-choice')).toBeTruthy();
   expect(onOfferChange).not.toHaveBeenCalled();
   expect(mockCurrentForm.onAmountChange).toBeUndefined();
   fireEvent.click(screen.getByRole('button', { name: first.key }));
@@ -810,6 +838,84 @@ it('does not reuse a holding recommendation after switching between namesakes', 
   expect(mockCurrentForm.provider).toBe('B');
 });
 
+it.each([
+  ['evm', 'evm--1', 'sol--101'],
+  ['sol', 'sol--101', 'evm--1'],
+])(
+  'keeps the clicked public offer and lets a %s account pick a usable offer',
+  (impl, supported, unsupported) => {
+    platformEnv.isDesktop = true;
+    const accountId = `watching--${impl}--test`;
+    mockOpenAccounts.mockClear();
+    mockUseExternalActive = true;
+    mockSelectorStore.set(selectedAccountsAtom(), {
+      0: {
+        ...defaultSelectedAccount(),
+        walletId: 'watching',
+        othersWalletAccountId: accountId,
+      },
+    });
+    mockSelectorStore.set(activeAccountsAtom(), {
+      0: {
+        ...defaultActiveAccountInfo(),
+        ready: true,
+        dbAccount: {
+          id: accountId,
+          name: 'Watch',
+          type: undefined,
+          path: '',
+          coinType: impl === 'sol' ? '501' : '60',
+          impl,
+          pub: '',
+          address:
+            impl === 'sol'
+              ? '11111111111111111111111111111111'
+              : '0x1111111111111111111111111111111111111111',
+          addresses: {},
+        },
+      },
+    });
+    const [first, second] = mockOffers;
+    mockHoldingFrame = [
+      {
+        ...first,
+        item: { ...first.item, network: { networkId: supported } },
+        catalogOffer: {},
+      },
+      {
+        ...second,
+        item: { ...second.item, network: { networkId: unsupported } },
+        catalogOffer: {},
+      },
+    ];
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId={unsupported}
+        offerKey={second.key}
+        routesBeside
+        networkAssets={{
+          tokens: [],
+          offersBySymbol: new Map(),
+          heldNetworkIdsBySymbol: new Map(),
+          networks: [],
+          networkById: new Map(),
+          stableSymbols: new Set<string>(),
+          catalogAccountNetworks: new Set([supported]),
+          isLoaded: false,
+        }}
+      />,
+    );
+    expect(screen.getByTestId('offer-card-b')).toBeTruthy();
+    expect(screen.queryByTestId('deposit-form')).toBeNull();
+    fireEvent.click(screen.getByTestId('earn-offer-switch-account'));
+    expect(mockOpenAccounts).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'a' }));
+    expect(screen.getByTestId('deposit-form')).toBeTruthy();
+    expect(screen.queryByTestId('earn-offer-switch-account')).toBeNull();
+  },
+);
+
 it('limits cached candidates to networks supported by this wallet, even before the public catalog settles', () => {
   platformEnv.isDesktop = true;
   mockVisibleOffers = [];
@@ -845,6 +951,58 @@ it('limits cached candidates to networks supported by this wallet, even before t
   view.rerender(draw(['evm--1']));
   expect(screen.getByTestId('offer-card-a')).toBeTruthy();
   expect(screen.queryByTestId('offer-card-b')).toBeNull();
+});
+
+it.each([
+  ['same native asset', 'evm--1', '', true],
+  ['another network', 'evm--8453', '', false],
+  ['a token with the same symbol', 'evm--1', '0xabc', false],
+] as const)(
+  'keeps a native balance without a Pay with selection only for the same asset: %s',
+  (_, networkId, address, expected) => {
+    platformEnv.isDesktop = true;
+    mockHoldingFrame = mockOffers.map((offer, index) => ({
+      ...offer,
+      item: {
+        ...offer.item,
+        symbol: 'ETH',
+        network: { networkId: index ? networkId : 'evm--1' },
+      },
+      catalogOffer: {
+        disable: false,
+        token: { address: index ? address : '' },
+      },
+    }));
+    render(<EarnOffersDeposit symbol="ETH" networkId="evm--1" offerKey="a" />);
+    expect(mockBox).toBeTruthy();
+    if (!mockBox) return;
+    mockBox.box.current = {
+      title: 'Deposit',
+      nativeNetworkId: 'evm--1',
+      tokenSymbol: 'ETH',
+      balance: '2',
+    };
+    fireEvent.click(screen.getByRole('button', { name: 'b' }));
+    expect(mockCurrentForm.provider).toBe('B');
+    expect(mockBox.keepsToken).toBe(expected);
+  },
+);
+
+it('drops the previous balance when the active account changes', () => {
+  platformEnv.isDesktop = true;
+  const form = () => (
+    <EarnOffersDeposit symbol="USDC" networkId="evm--1" offerKey="a" />
+  );
+  const view = render(form());
+  const previous = mockBox?.box;
+  expect(previous).toBeDefined();
+  if (previous)
+    previous.current = { title: 'Deposit', tokenSymbol: 'USDC', balance: '2' };
+  mockUseExternalActive = true;
+  view.rerender(form());
+  expect(mockBox?.box).toBeDefined();
+  expect(mockBox?.box).not.toBe(previous);
+  expect(mockBox?.box.current).toBeUndefined();
 });
 
 it('uses the cached recommendation in a wide web or extension window', () => {
@@ -1303,6 +1461,59 @@ it('forwards the verified external owner with a draft opened in protocol details
       draftOwner: { accountId: 'external--wc--test--0', ownerToken: 'owner-a' },
     }),
   );
+});
+
+it('keeps the wide placeholders and hides account data until ownership is verified', () => {
+  mockColumns = true;
+  mockSelectorStore.set(selectedAccountsAtom(), {
+    0: {
+      ...defaultSelectedAccount(),
+      walletId: 'external',
+      othersWalletAccountId: 'external--wc--test--0',
+    },
+  });
+  const form = () => (
+    <EarnOffersDeposit
+      routesBeside
+      symbol="USDC"
+      networkId="evm--1"
+      offerKey="a"
+    />
+  );
+  const view = render(form());
+  expect(screen.getByTestId('earn-modal-pending')).toBeTruthy();
+  expect(screen.queryByTestId('deposit-form')).toBeNull();
+  mockColumns = false;
+  view.rerender(form());
+  expect(screen.queryByTestId('earn-modal-pending')).toBeNull();
+  mockColumns = true;
+  mockExternalOwnerToken = 'owner-a';
+  view.rerender(form());
+  expect(screen.queryByTestId('earn-modal-pending')).toBeNull();
+  expect(screen.getByTestId('deposit-form')).toBeTruthy();
+});
+
+it('keeps the entered amount but drops the previous protocol estimate in columns', () => {
+  mockColumns = true;
+  render(
+    <EarnOffersDeposit
+      routesBeside
+      symbol="USDC"
+      networkId="evm--1"
+      offerKey="a"
+    />,
+  );
+  act(() => mockCurrentForm.onAmountChange?.('2'));
+  const previous = mockCarry;
+  if (previous)
+    previous.current = {
+      label: 'annual earnings',
+      values: [{ main: '1 USDC' }],
+    };
+  fireEvent.click(screen.getByRole('button', { name: mockOffers[1].key }));
+  expect(mockCurrentForm.initialAmount).toBe('2');
+  expect(mockCarry).not.toBe(previous);
+  expect(mockCarry?.current).toBeUndefined();
 });
 
 it('ignores a hidden form amount callback while its external owner is being revalidated', async () => {
@@ -2244,11 +2455,19 @@ describe("the phone design's panel (P410, P412, P490, P491)", () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it("keeps the offer's strip under the form until the keyboard is up (P491)", () => {
+  it("keeps the offer's strip under the form until the keyboard or the in-app keypad is up (P491)", () => {
     const view = render(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
     expect(screen.getByTestId('earn-phone-strip').textContent).toContain(
       'details-a',
     );
+    // OK-70031: Android reports no keyboard for the form's in-app keypad
+    const { result: keypad } = renderHook(() =>
+      useAmountKeypadRaise({ blurAmount: jest.fn(), isLocked: false }),
+    );
+    act(() => keypad.current.onKeypadFocusChange(true));
+    expect(screen.queryByTestId('earn-phone-strip')).toBeNull();
+    act(() => keypad.current.onKeypadFocusChange(false));
+    expect(screen.getByTestId('earn-phone-strip')).toBeTruthy();
     mockKeyboardShown = true;
     view.rerender(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
     expect(screen.queryByTestId('earn-phone-strip')).toBeNull();

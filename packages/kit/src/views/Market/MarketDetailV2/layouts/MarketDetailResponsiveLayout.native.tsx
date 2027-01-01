@@ -8,6 +8,7 @@ export function MarketDetailResponsiveLayout({
   pendingMarketAsset,
   retryMarketAsset,
   isInitialContentPending,
+  isTokenDetailRequestPending,
   disablePerpsBanner,
   disableTrade,
   isChartFullscreen,
@@ -30,6 +31,7 @@ export function MarketDetailResponsiveLayout({
       pendingMarketAsset={pendingMarketAsset}
       retryMarketAsset={retryMarketAsset}
       isInitialContentPending={isInitialContentPending}
+      isTokenDetailRequestPending={isTokenDetailRequestPending}
       disablePerpsBanner={disablePerpsBanner}
       disableTrade={disableTrade}
       isChartFullscreen={isChartFullscreen}

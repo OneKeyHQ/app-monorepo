@@ -12,6 +12,7 @@ import { StyleSheet } from 'react-native';
 
 import {
   Badge,
+  Button,
   HeightTransition,
   Icon,
   SizableText,
@@ -27,7 +28,6 @@ import { fs } from '@onekeyhq/components/src/utils/scale';
 import { AddressInfo } from '@onekeyhq/kit/src/components/AddressInfo';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
-import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import {
   CONFIRM_WIDE_LINE,
   ConfirmModalSizeProvider,
@@ -493,35 +493,9 @@ function HistoryHero({
   );
 }
 
-// Opened from a notification: the account it was sent to.
-function NotificationReceiverRow({
-  accountId,
-  networkId,
-  onOpenExplorer,
-}: {
-  accountId: string;
-  networkId: string;
-  onOpenExplorer?: (address: string) => void;
-}) {
-  const intl = useIntl();
-  const { account } = useAccountData({ networkId, accountId });
-  const address =
-    account?.addressDetail?.normalizedAddress || account?.address || '';
-  if (!address) {
-    return null;
-  }
-  return (
-    <AddressRow
-      label={intl.formatMessage({
-        id: ETranslations.history_notification_receiver_label,
-      })}
-      address={address}
-      onOpenExplorer={
-        onOpenExplorer ? () => onOpenExplorer(address) : undefined
-      }
-    />
-  );
-}
+export type IHistoryDetailsTxKey =
+  | { status: 'available'; value: string }
+  | { status: 'requiresDevice'; isRevealing: boolean; onReveal: () => void };
 
 type IHistoryDetailsLayoutProps = {
   accountId: string;
@@ -553,13 +527,16 @@ type IHistoryDetailsLayoutProps = {
     main: IHistoryDetailsEndpoint[];
     own: IHistoryDetailsEndpoint[];
   };
-  // The wallet's own side, under Show more: From for what it sent, To for what it received.
-  ownLabel: string;
+  // The wallet's own side, under Show more, is From for what it sent and To for what it received.
+  isReceived: boolean;
+  // Opened from a notification, which can be about any of the wallet's accounts and not only the one in use: the own
+  // side then stands among the rows, From above To.
+  isFromNotification?: boolean;
   // The own side's address when the account holds many (Bitcoin's): the one this transaction used, or null when it
   // used several. Left out, the row shows the account's own address.
   ownAddress?: string | null;
   txid: string;
-  notificationAccountId?: string;
+  txKey?: IHistoryDetailsTxKey;
   onOpenAddressExplorer?: (address: string) => void;
   // Whether the server warns about an address, whose ends then stay plain as on the confirm page. It is on the
   // transaction's network unless one is given.
@@ -589,10 +566,11 @@ function HistoryDetailsContent({
   counterparty,
   endpoints,
   detailRows,
-  ownLabel,
+  isReceived,
+  isFromNotification,
   ownAddress,
   txid,
-  notificationAccountId,
+  txKey,
   onOpenAddressExplorer,
   isFlaggedAddress,
   onOpenTxExplorer,
@@ -606,7 +584,8 @@ function HistoryDetailsContent({
   // In the desktop modal the details always show, as the confirmation's do.
   const isMoreShown = isWide || isMoreOpen;
   const moreRef = useRef<TamaguiElement | null>(null);
-  const hasMore = !endpoints || endpoints.own.length > 0 || moreRows.length > 0;
+  const hasOwnSide = !endpoints || endpoints.own.length > 0;
+  const hasMore = (hasOwnSide && !isFromNotification) || moreRows.length > 0;
   useEffect(() => {
     const element = moreRef.current as unknown as HTMLElement | null;
     if (platformEnv.isNative || !element) {
@@ -618,28 +597,32 @@ function HistoryDetailsContent({
       element.setAttribute('inert', '');
     }
   }, [hasMore, isMoreShown]);
+  const ownLabel = intl.formatMessage({
+    id: isReceived ? ETranslations.global_to : ETranslations.global_from,
+  });
+  const ownSide = endpoints ? (
+    endpoints.own.map((endpoint, index) => (
+      <EndpointRow
+        key={`${endpoint.label}-${index}`}
+        endpoint={endpoint}
+        onOpenAddressExplorer={onOpenAddressExplorer}
+        isFlaggedAddress={isFlaggedAddress}
+      />
+    ))
+  ) : (
+    <SignatureConfirmRow label={ownLabel}>
+      <SignatureConfirmAccountValue
+        accountId={accountId}
+        networkId={networkId}
+        label={ownLabel}
+        usedAddress={ownAddress}
+        onOpenExplorer={onOpenAddressExplorer}
+      />
+    </SignatureConfirmRow>
+  );
   const moreContent = (
     <>
-      {endpoints ? (
-        endpoints.own.map((endpoint, index) => (
-          <EndpointRow
-            key={`${endpoint.label}-${index}`}
-            endpoint={endpoint}
-            onOpenAddressExplorer={onOpenAddressExplorer}
-            isFlaggedAddress={isFlaggedAddress}
-          />
-        ))
-      ) : (
-        <SignatureConfirmRow label={ownLabel}>
-          <SignatureConfirmAccountValue
-            accountId={accountId}
-            networkId={networkId}
-            label={ownLabel}
-            usedAddress={ownAddress}
-            onOpenExplorer={onOpenAddressExplorer}
-          />
-        </SignatureConfirmRow>
-      )}
+      {isFromNotification ? null : ownSide}
       {moreRows.map((row) => (
         <SignatureConfirmRow
           key={row.label}
@@ -716,6 +699,7 @@ function HistoryDetailsContent({
           </SignatureConfirmRow>
         ))}
         <SignatureConfirmRow label={feeLabel}>{fee}</SignatureConfirmRow>
+        {isFromNotification && !isReceived ? ownSide : null}
         {endpoints?.main.map((endpoint, index) => (
           <EndpointRow
             key={`${endpoint.label}-${index}`}
@@ -737,13 +721,7 @@ function HistoryDetailsContent({
             isFlagged={isFlaggedAddress?.(counterparty.address)}
           />
         ) : null}
-        {notificationAccountId ? (
-          <NotificationReceiverRow
-            accountId={notificationAccountId}
-            networkId={networkId}
-            onOpenExplorer={onOpenAddressExplorer}
-          />
-        ) : null}
+        {isFromNotification && isReceived ? ownSide : null}
         {detailRows?.map((row) => (
           // Copied whole, as a hash is: a preimage cut into lines still copies in one piece.
           <CopyRow
@@ -777,6 +755,35 @@ function HistoryDetailsContent({
               : txid}
           </SizableText>
         </CopyRow>
+        {txKey?.status === 'available' ? (
+          <CopyRow
+            alignTop
+            label={intl.formatMessage({
+              id: ETranslations.tx_history_tx_key__title,
+            })}
+            text={txKey.value}
+            copyLabel={intl.formatMessage({ id: ETranslations.global_copy })}
+          >
+            <LongValueText value={txKey.value} />
+          </CopyRow>
+        ) : null}
+        {txKey?.status === 'requiresDevice' ? (
+          <SignatureConfirmRow
+            label={intl.formatMessage({
+              id: ETranslations.tx_history_tx_key__title,
+            })}
+          >
+            <Button
+              testID="history-details-xmr-tx-key-reveal"
+              size="small"
+              variant="secondary"
+              loading={txKey.isRevealing}
+              onPress={txKey.onReveal}
+            >
+              {intl.formatMessage({ id: ETranslations.global_view })}
+            </Button>
+          </SignatureConfirmRow>
+        ) : null}
       </YStack>
       {extra}
       {/* Nothing to fold (a Lightning payment names only its own side, among the rows): no Show more. */}

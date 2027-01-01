@@ -108,6 +108,7 @@ const SwapHistoryListModal = ({
     openOrders: twapOpenOrders,
     historyOrders: twapHistoryOrders,
     loading: twapOrdersLoading,
+    onRetry: retryTwapOrders,
     warningsByOrderId: twapWarningsByOrderId,
     getOrderFunding: getTwapOrderFunding,
   } = useSwapTwapOrders({
@@ -622,6 +623,7 @@ const SwapHistoryListModal = ({
     historyBodyContent = (
       <TwapOrderListDialogBody
         loading={twapOrdersLoading}
+        onRetry={retryTwapOrders}
         openOrders={twapOpenOrders}
         historyOrders={twapHistoryOrders}
         warningsByOrderId={twapWarningsByOrderId}

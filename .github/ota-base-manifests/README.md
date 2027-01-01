@@ -1,5 +1,7 @@
 # Pinned Official OTA Base Manifests
 
+[Manual baseline PRs and workflow inputs](#manual-baseline-prs) · [Diff verification](#diff-verification)
+
 This directory stores **CODEOWNERS-reviewed, immutable digest records** that bind
 each shipped app shell `(appVersion, platform)` (`>= 6.8.0`) to its exact
 official GHCR OCI base artifact (`ghcr.io/onekeyhq/ota-base-bundle@sha256:...`):
@@ -12,6 +14,101 @@ official GHCR OCI base artifact (`ghcr.io/onekeyhq/ota-base-bundle@sha256:...`):
 > Only commit real records produced by an approved live run of
 > [release-ota-base-archive.yml](../workflows/release-ota-base-archive.yml).
 > Never commit placeholder or unverified baseline JSON files.
+
+## Manual baseline PRs
+
+If the archive summary already contains a **Ready-to-Commit Pinned Record**,
+[open the pin PR](#open-the-pin-pr). You can do this without a GitHub App.
+
+For a new release, merge the approval PR first. CI then archives the approved
+build to GHCR. A second PR pins the resulting digest on `x` for future OTA
+updates. Each manual PR can cover all three platforms. Repeat both steps only
+for platforms whose shipped build changes, even when the version stays the same.
+Routine OTA updates reuse the existing pins.
+
+**Replacing a build on `release/*`?** First check the approval file for the
+same version and platform on `x`. A missing file is allowed. If `x` approves
+a different build, CI skips archival on push and rejects manual retries.
+Ensure the replacement source commit is in the target branch history, then
+update the conflicting approval through a reviewed PR to `x` before pinning
+the replacement. You can use the archive produced by that merge.
+
+### Verify the release build
+
+Open [release-ota-base-archive](https://github.com/OneKeyHQ/app-monorepo/actions/workflows/release-ota-base-archive.yml)
+and select **Run workflow** on the protected `x` or `release/*` branch containing
+the release commit. Run once per platform. Start with `dry_run=true` to obtain
+`packageSha256` from the summary. Use the confirmed production build. Daily
+and QA builds are ineligible.
+
+| Workflow input           | Approval JSON field   | Value                                                                                                                                      |
+| ------------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `platform`               | `platform`            | `ios`, `android` or `desktop`. Use `desktop` in the filename too.                                                                          |
+| `app_version`            | `appVersion`          | App version such as `6.9.0` (minimum `6.8.0`). Add the `v` prefix only in filenames.                                                       |
+| `source_commit`          | `sourceCommit`        | Full 40-character Git SHA used to build the shipped installer.                                                                             |
+| `build_number`           | `buildNumber`         | Optional native build number (Android `versionCode`). Store it as a numeric string.                                                        |
+| `eas_build_id`           | `buildId`             | Mobile only. Use each platform’s finished `production-store` EAS build ID.                                                                 |
+| `expected_eas_project`   | `project`             | Mobile only. The input defaults to [app.json](../../apps/mobile/app.json). The approval record requires `@owner/slug` or the project UUID. |
+| `desktop_release_run_id` | `desktopReleaseRunId` | Desktop only. Copy the digits after `/actions/runs/` in the approved `release-desktop-all` run URL. Store them as a string.                |
+| `dry_run`                | —                     | `true` verifies the build without publishing or producing a pin. Use `false` for live archival.                                            |
+| `skip_pin_pr`            | —                     | Set to `true` on a manual live run to skip automatic PR creation. Release and environment approvals still apply.                           |
+
+### Merge the release approval PR
+
+Create or replace `.github/ota-base-approvals/v<appVersion>-<platform>.json`
+using the [approval record examples](../ota-base-approvals/README.md#record-schemas-schemaversion-1).
+Keep `schemaVersion` at `1`. Fill in the fields above and the release details below.
+
+- **iOS and Android** — Copy the IPA or AAB `packageSha256` from the dry run and
+  set `storeReleaseRef` to the corresponding store release URL.
+- **Desktop** — Copy the dry run’s `packageSha256` into the recommended optional
+  `rendererPackageSha256` field. It identifies the renderer contents. Set
+  `releaseRef` to the official release URL.
+- **All platforms** — Set `approvedBy` to the independent CODEOWNER’s GitHub
+  handle and `approvedAt` to the actual approval time in ISO 8601 with a time zone.
+  That reviewer must approve the final PR head.
+
+Merge into the protected branch containing the release commit. Ask an environment
+reviewer to approve `ota-base-archive-publish` and check the `archive-base` job
+for each platform.
+
+> [!IMPORTANT]
+> A merge triggers automatic PR creation by default. If archival succeeded and
+> only **Check OTA base pin PR GitHub App configuration** failed, you can still
+> use the summary. To rerun without the App, select **Run workflow** on the
+> same branch with the same build inputs, `dry_run=false` and `skip_pin_pr=true`.
+> CI reuses the verified archive for an identical build. Stop if archival failed,
+> the approval was superseded or the record is incomplete.
+
+### Open the pin PR
+
+1. Branch from the latest `origin/x`. In each live run’s **Summary**, find
+   **Official OTA Base Archival**. Copy the complete JSON object under
+   **Ready-to-Commit Pinned Record** to **Repository Pin Path**. Replace the
+   entire file verbatim. For example, a three-platform release updates these files.
+
+   ```text
+   .github/ota-base-manifests/v6.9.0-ios.json
+   .github/ota-base-manifests/v6.9.0-android.json
+   .github/ota-base-manifests/v6.9.0-desktop.json
+   ```
+
+2. Compare `appVersion`, `platform`, `sourceCommit`, `buildId`, `buildNumber`
+   (if present) and `packageSha256` with the current approval. Desktop uses
+   `gh-run-<desktopReleaseRunId>` for `buildId`.
+3. Match `manifestDigest` to **Immutable OCI Manifest Digest** and confirm
+   `publishedReference` ends in `@<manifestDigest>`. Preserve `metadataSha256`,
+   `baseBundleSha256`, Android’s `assetIndexSha256` and all other generated fields.
+4. Commit only the changed pin files and open a PR targeting **`x`**. Link the
+   approval PR and the archival runs. Merge after CI passes and
+   `@OneKeyHQ/big-fe-reviewer` approves.
+
+### Verify the next OTA update
+
+Check `release-native-bundle` or `release-desktop-bundle` for the digest pulled
+from the pin on `x`. Look for **Verified … OTA diff** and the size ratio in
+the summary. For paired QA uploads, review the **Check QA bundle pairing** step.
+A missing or invalid pin can produce a successful full-only build.
 
 ## Trust Boundary & Enforced Controls
 
@@ -112,7 +209,7 @@ official GHCR OCI base artifact (`ghcr.io/onekeyhq/ota-base-bundle@sha256:...`):
 Android records also include `"assetIndexSha256"` (64-char SHA-256 hex of
 `base-asset-index.json`).
 
-## Minimal Admin Setup (`ota-base-archive-publish` Environment)
+## GitHub App setup for automatic pin PRs
 
 1. Create a dedicated GitHub App installed **only** on `OneKeyHQ/app-monorepo`
    with repository permissions:
@@ -127,25 +224,45 @@ Android records also include `"assetIndexSha256"` (64-char SHA-256 hex of
    - **Environment secret**: `OTA_BASE_PIN_PR_APP_PRIVATE_KEY` (App private key
      PEM).
 
-## Acceptance & Operator Checklist
+## Diff verification
 
-1. **Formal release confirmation (iOS, Android, Desktop)**: Optionally run
-   `release-ota-base-archive.yml` with `dry_run: true`, then merge a
-   `@OneKeyHQ/big-fe-reviewer`-approved PR adding
-   `.github/ota-base-approvals/v<appVersion>-<platform>.json` onto `x` or
-   `release/*`.
-2. **Automatic archival & pin PR**: Approve the triggered
-   `ota-base-archive-publish` environment gate. Verify the job archives to GHCR
-   with `GITHUB_TOKEN` and automatically opens/updates a single-file PR on
-   `ota-base-manifest/v<appVersion>-<platform>` -> `x` (without auto-merge).
-3. **Human CODEOWNERS review & merge on `x`**: Confirm CI checks run on the
-   generated PR, review the digest/provenance table, approve as
-   `@OneKeyHQ/big-fe-reviewer`, and merge manually.
-4. **Verify hot-update CI**: Run `release-native-bundle.yml` /
-   `release-desktop-bundle.yml` — confirm:
-   - With a valid pinned record on `x`: resolver is fetched from `x`, base is
-     pulled strictly by `@sha256:...` digest, and diff bundle is produced
-     alongside full bundle.
-   - Without a pinned record on `x` (or with an unpullable/mismatched record):
-     workflow emits `::warning::` and succeeds full-only without breaking upload
-     or signature checks.
+The mobile archive uses the locked EAS CLI with a temporary static Expo
+project derived from `apps/mobile/app.json`. CI reads the project UUID from
+`app.id` and builds `@owner/slug` from `app.ownerAccount.name` and `app.slug`.
+Older `project` and `projectId` records remain supported. The release checks
+still require the approved build identity and package digest. Android indexes only
+split-safe, allowlisted media and fonts staged under `base-bundle/.android-res`.
+Unknown or density-dependent resources travel in the diff when needed.
+
+Once CI stages a verified base, the platform must generate and verify a diff
+before uploading any bundle. Generation errors and checkouts missing either
+script fail the build. Full-only uploads remain available without a verified base.
+
+CI validates the four descriptors, checks the base
+metadata digest and reconstructs from the archived files alone. Any file
+or byte mismatch with the full ZIP stops artifact upload. The step summary
+reports byte counts, the diff-to-full ratio and file counts. Only the compressed
+diff ZIP size determines whether CI requires confirmation.
+
+When a diff ZIP is present, the QA upload job checks that the full and diff
+bundles have distinct URLs and the same server-assigned version. This version
+can differ from the CI bundle version. If pairing fails, check the uploaded
+files on the server before retrying.
+
+### Confirm a diff larger than 10 MiB
+
+A verified diff up to and including 10,485,760 bytes uploads automatically.
+Above that limit CI stops the affected platform before artifact and QA upload.
+
+1. Check the byte count and file counts in the failed job summary. Investigate
+   unexpected growth before approving the build.
+2. Select **Run workflow** on the same commit and keep the same PR number if
+   applicable. For an automatic daily build, run the corresponding native or
+   desktop bundle workflow manually on the same source revision.
+3. Paste the summary's `confirm_large_diff` value into the matching input.
+   For multiple platforms, join the values with commas and no spaces.
+
+Each value binds the platform, checked-out commit and ZIP size rounded up to
+whole MiB. A different commit or rounded size needs a new confirmation.
+**Re-run failed jobs** keeps the original inputs and cannot grant approval.
+A fresh dispatch rebuilds the bundles and reruns all integrity checks.

@@ -76,10 +76,12 @@ import {
   AmountKeypadShortcut,
   AmountRejectShake,
   useAmountKeypadFit,
+  useKeyboardOverKeypad,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
 import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { PrivacyRegionNotice } from '@onekeyhq/kit/src/components/PrivacyRegionNotice';
 import { useReviewControl } from '@onekeyhq/kit/src/components/ReviewControl';
+import { Token } from '@onekeyhq/kit/src/components/Token';
 import { LightningUnitSwitch } from '@onekeyhq/kit/src/components/UnitSwitch';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -143,6 +145,10 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import {
+  blurFocusedInput,
+  hideKeyboardKeepingFocus,
+} from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -268,6 +274,9 @@ const MOBILE_AMOUNT_BOTTOM_INFO_GAP_TOKEN = '$3';
 // what an iPhone SE has with 48pt keys, where the amount still has room
 // above and below it
 const KEYPAD_MIN_AMOUNT_ROOM = 240;
+// The system keyboard typing the message carries the slot and the amount card
+// (68pt): the message stops 20pt above the card, where it sits without it
+const KEYPAD_SCROLL_BOTTOM_OFFSET = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 100;
 // Keeps the hint row's height with nothing in it
 const EMPTY_HINT_ROW = '\u200B';
 // MOTION_EASE_IN_OUT as CSS: turning private send on (large screens) unfolds
@@ -292,6 +301,8 @@ const AMOUNT_INFO_CARD_PADDING_Y_TOKEN = '$2.5';
 // Fallback for the regular balance card height before it has been measured:
 // the token icon is its tallest child.
 const BALANCE_CARD_ICON_SIZE_TOKEN = '$10';
+// The `Token` size drawn at BALANCE_CARD_ICON_SIZE_TOKEN.
+const BALANCE_CARD_TOKEN_SIZE = 'lg';
 const PRIVATE_SEND_FOOTER_ACTIONS_GAP_TOKEN = '$2.5';
 // Lines on the large-screen amount card: on its $bgStrong surface the usual
 // $borderSubdued is about twice as strong as the card's own edge (both
@@ -2867,19 +2878,36 @@ function SendAmountInputContainer({
     sendSwapTargetToken,
   ]);
 
+  // The Max button's action. The keypad's 100% and the M key run it
+  // unchanged: in fiat it writes every digit of the fiat balance, which
+  // converts back to the whole balance.
+  const applyMax = useCallback(() => {
+    let maxInputAmount: string | undefined = isUseFiat
+      ? maxBalanceFiat
+      : maxBalance;
+    if (isPrivateSendNativeToken) {
+      maxInputAmount = privateSendMaxInputAmount;
+    }
+    if (maxInputAmount === undefined) {
+      return;
+    }
+    form.setValue('amount', maxInputAmount, {
+      shouldValidate: true,
+    });
+    setIsMaxSend(!starknetPrivacyKind);
+  }, [
+    form,
+    isPrivateSendNativeToken,
+    isUseFiat,
+    maxBalance,
+    maxBalanceFiat,
+    privateSendMaxInputAmount,
+    starknetPrivacyKind,
+  ]);
+
   const onSelectPercentageStage = useCallback(
     (stage: number) => {
       if (!canUseMax) return;
-      if (stage === 100 && isPrivateSendNativeToken) {
-        if (privateSendMaxInputAmount === undefined) {
-          return;
-        }
-        form.setValue('amount', privateSendMaxInputAmount, {
-          shouldValidate: true,
-        });
-        setIsMaxSend(true);
-        return;
-      }
       const balance = isUseFiat ? maxBalanceFiat : maxBalance;
       let decimals = tokenDetails?.info.decimals;
       if (isUseFiat) {
@@ -2899,20 +2927,17 @@ function SendAmountInputContainer({
         compactResult: true,
       });
       form.setValue('amount', result, { shouldValidate: true });
-      setIsMaxSend(stage === 100 && !starknetPrivacyKind);
+      setIsMaxSend(false);
     },
     [
       canUseMax,
-      starknetPrivacyKind,
       form,
       isIntegerAmount,
       isLightningNetwork,
-      isPrivateSendNativeToken,
       isUseFiat,
       lnUnit,
       maxBalance,
       maxBalanceFiat,
-      privateSendMaxInputAmount,
       tokenDetails?.info.decimals,
     ],
   );
@@ -3196,6 +3221,11 @@ function SendAmountInputContainer({
 
   const handleAmountInputFocus = useCallback(() => {
     setIsAmountInputFocused(true);
+    // The amount is typed on the keypad: Android would leave the message's
+    // keyboard up in its place, iOS puts it away
+    if (platformEnv.isNativeAndroid && isInAppKeypadRef.current) {
+      hideKeyboardKeepingFocus();
+    }
     // Auto-collapse quote details only on small screens where vertical space
     // is limited; large screens keep the expanded state while typing.
     if (shouldUsePrivateSendQuoteCollapse && !media.gtMd) {
@@ -4436,7 +4466,7 @@ function SendAmountInputContainer({
 
       if (e.key === 'm' || e.key === 'M') {
         e.preventDefault();
-        onSelectPercentageStage(100);
+        if (canUseMax) applyMax();
         return;
       }
 
@@ -4449,11 +4479,12 @@ function SendAmountInputContainer({
     globalThis.addEventListener('keydown', handleKeyDown);
     return () => globalThis.removeEventListener('keydown', handleKeyDown);
   }, [
+    applyMax,
+    canUseMax,
     handleConfirm,
     isAmountInputFocused,
     isNFT,
     isScreenFocused,
-    onSelectPercentageStage,
   ]);
 
   const balanceInfoContent = useMemo(() => {
@@ -4547,7 +4578,11 @@ function SendAmountInputContainer({
         }
         // Only the system input needs dismissal. The keypad keeps focus
         // across modes so external keyboards can continue editing.
-        if (platformEnv.isNativeAndroid && !isInAppKeypadRef.current) {
+        if (isInAppKeypadRef.current) {
+          // The message hides with public mode, so its keyboard goes too. The
+          // amount isn't an RN input: this leaves its focus alone.
+          blurFocusedInput();
+        } else if (platformEnv.isNativeAndroid) {
           // Apply the unfocused layout in the same render as the new mode;
           // the native blur callback can arrive after that render.
           setIsAmountInputFocused(false);
@@ -5045,6 +5080,9 @@ function SendAmountInputContainer({
   const { keypadSize, onAmountAreaLayout } = useAmountKeypadFit({
     minAmountRoom: KEYPAD_MIN_AMOUNT_ROOM,
   });
+  // The message is typed on the system keyboard, which takes the keypad's
+  // place while it's up (OK-70176)
+  const { liftStyle, keysStyle } = useKeyboardOverKeypad(keypadSize);
   // Bumped to shake the amount when it refuses a key or a paste
   const [amountRejectTick, setAmountRejectTick] = useState(0);
   // Typed digits roll in and out (the Perps amount animation); amounts set
@@ -5157,32 +5195,6 @@ function SendAmountInputContainer({
       keypadMaxDecimals,
     ],
   );
-  // The Max button's action. The keypad's 100% takes Max's place and runs
-  // it unchanged: in fiat it writes every digit of the fiat balance, which
-  // converts back to the whole balance.
-  const applyMax = useCallback(() => {
-    let maxInputAmount: string | undefined = isUseFiat
-      ? maxBalanceFiat
-      : maxBalance;
-    if (isPrivateSendNativeToken) {
-      maxInputAmount = privateSendMaxInputAmount;
-    }
-    if (maxInputAmount === undefined) {
-      return;
-    }
-    form.setValue('amount', maxInputAmount, {
-      shouldValidate: true,
-    });
-    setIsMaxSend(!starknetPrivacyKind);
-  }, [
-    form,
-    isPrivateSendNativeToken,
-    isUseFiat,
-    maxBalance,
-    maxBalanceFiat,
-    privateSendMaxInputAmount,
-    starknetPrivacyKind,
-  ]);
   const handleKeypadShortcut = useCallback(
     (stage: number) => {
       setIsAmountTyped(false);
@@ -5489,42 +5501,29 @@ function SendAmountInputContainer({
             network was picked before this page */}
         {isInAppKeypad || isBalanceRowLoading ? null : (
           <Stack mr="$3">
-            {tokenInfo?.logoURI ? (
-              <Stack>
-                <Image
-                  size={BALANCE_CARD_ICON_SIZE_TOKEN}
-                  borderRadius="$full"
-                  source={{ uri: tokenInfo.logoURI }}
-                />
-                {network?.logoURI ? (
-                  <Stack
-                    position="absolute"
-                    right="$-0.5"
-                    bottom="$-0.5"
-                    p="$px"
-                    borderRadius="$full"
-                    bg="$bgStrong"
-                  >
-                    <Image
-                      size="$4"
-                      borderRadius="$full"
-                      source={{ uri: network.logoURI }}
-                    />
-                  </Stack>
-                ) : null}
-              </Stack>
-            ) : (
+            {/* The wallet home's token icon: a missing or broken logo shows
+                the symbol's first letter, not the generic coin */}
+            <Token
+              size={BALANCE_CARD_TOKEN_SIZE}
+              tokenImageUri={tokenInfo?.logoURI}
+              symbol={tokenInfo?.symbol}
+            />
+            {network?.logoURI ? (
               <Stack
-                w={BALANCE_CARD_ICON_SIZE_TOKEN}
-                h={BALANCE_CARD_ICON_SIZE_TOKEN}
+                position="absolute"
+                right="$-0.5"
+                bottom="$-0.5"
+                p="$px"
                 borderRadius="$full"
-                bg="$gray5"
-                alignItems="center"
-                justifyContent="center"
+                bg="$bgStrong"
               >
-                <Icon name="CryptoCoinOutline" size="$6" color="$iconSubdued" />
+                <Image
+                  size="$4"
+                  borderRadius="$full"
+                  source={{ uri: network.logoURI }}
+                />
               </Stack>
-            )}
+            ) : null}
           </Stack>
         )}
 
@@ -5647,6 +5646,7 @@ function SendAmountInputContainer({
     network?.logoURI,
     sendMode,
     tokenInfo?.logoURI,
+    tokenInfo?.symbol,
     tokenSymbol,
   ]);
 
@@ -6966,7 +6966,11 @@ function SendAmountInputContainer({
           showsVerticalScrollIndicator={false}
           style={{ flex: 1 }}
           contentContainerStyle={{ flexGrow: 1 }}
-          bottomOffset={KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET}
+          bottomOffset={
+            isInAppKeypad
+              ? KEYPAD_SCROLL_BOTTOM_OFFSET
+              : KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET
+          }
         >
           <YStack
             px="$5"
@@ -7084,27 +7088,40 @@ function SendAmountInputContainer({
             </AmountKeypadShortcut>
           ))}
         >
-          <AmountKeypad
-            testID="send-amount-keypad"
-            size={keypadSize}
-            value={keypadAmountValue}
-            editor={amountEditor}
-            onChange={handleKeypadAmountChange}
-            maxDecimals={keypadMaxDecimals}
-            onReject={handleAmountReject}
-            disabled={isSubmitting}
-            accessibilityAnnouncement={
-              isUseFiat
-                ? `${currencySymbol}${keypadAmountValue || '0'}`
-                : `${keypadAmountValue || '0'} ${tokenSymbol ?? ''}`
-            }
-          />
+          <Animated.View style={keysStyle}>
+            <AmountKeypad
+              testID="send-amount-keypad"
+              size={keypadSize}
+              value={keypadAmountValue}
+              editor={amountEditor}
+              onChange={handleKeypadAmountChange}
+              maxDecimals={keypadMaxDecimals}
+              onReject={handleAmountReject}
+              disabled={isSubmitting}
+              accessibilityAnnouncement={
+                isUseFiat
+                  ? `${currencySymbol}${keypadAmountValue || '0'}`
+                  : `${keypadAmountValue || '0'} ${tokenSymbol ?? ''}`
+              }
+            />
+          </Animated.View>
         </AmountKeypadPanel>
       ) : (
         renderFooterActions
       )}
     </>
   );
+  const footerProps = isInAppKeypad
+    ? {
+        disableKeyboardAnimation: true,
+        children: (
+          <Animated.View style={liftStyle}>
+            {/* Rising, it covers the end of the body */}
+            <Stack bg="$bgApp">{footerContent}</Stack>
+          </Animated.View>
+        ),
+      }
+    : { children: footerContent };
   // Keep the direct footer until a private mode reset completes if support
   // changes while the page is open.
   const useDirectFooter =
@@ -7116,7 +7133,7 @@ function SendAmountInputContainer({
       safeAreaEnabled
       directFooter={
         platformEnv.isNativeAndroid
-          ? { enabled: useDirectFooter, children: footerContent }
+          ? { enabled: useDirectFooter, ...footerProps }
           : undefined
       }
     >
@@ -7142,7 +7159,7 @@ function SendAmountInputContainer({
 
       {renderPageBody}
 
-      {useDirectFooter ? null : <Page.Footer>{footerContent}</Page.Footer>}
+      {useDirectFooter ? null : <Page.Footer {...footerProps} />}
     </Page>
   );
 }

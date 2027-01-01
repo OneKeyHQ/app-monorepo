@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 
 import type { IToastAction } from '@onekeyhq/components';
 import { Toast, rootNavigationRef } from '@onekeyhq/components';
+import { isForceUpdateUiActive } from '@onekeyhq/kit/src/views/AppUpdate/hooks/forceUpdateSurfaces';
 import { useInAppNotificationAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/InAppNotification';
 import {
   EAppEventBusNames,
@@ -522,6 +523,7 @@ const InAppNotification = () => {
                   : ETranslations.global_earn,
               }),
               onPress: async () => {
+                if (isForceUpdateUiActive()) return;
                 const mode = isBorrowTransaction ? 'borrow' : 'earn';
                 // The extension shows no tab bar there: the home, on the
                 // Loans tab for a loan, opens in the expand tab
@@ -559,6 +561,7 @@ const InAppNotification = () => {
         source,
         fallbackReason,
       });
+      if (isForceUpdateUiActive()) return;
       const toast = Toast.notification({
         title,
         message: description,

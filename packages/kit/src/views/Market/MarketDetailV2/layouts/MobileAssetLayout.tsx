@@ -1,6 +1,4 @@
 import {
-  cloneElement,
-  isValidElement,
   useCallback,
   useContext,
   useEffect,
@@ -50,7 +48,6 @@ import {
   TRADING_VIEW_NATIVE_INDICATOR_QUICK_BAR_HEIGHT,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewV2/components/TradingViewV2ChartControls';
 import type { IMarketKLineDataFallback } from '@onekeyhq/kit/src/components/TradingView/utils/fetchMarketKLineData';
-import { useMobileTabTouchScrollBridge } from '@onekeyhq/kit/src/hooks/useMobileTabTouchScrollBridge';
 import { usePerpTabConfig } from '@onekeyhq/kit/src/hooks/usePerpTabConfig';
 import { useMarketPerpsInfoStatusAtom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import {
@@ -132,6 +129,7 @@ import {
 import type { IMarketDetailResponsiveLayoutProps } from './MarketDetailResponsiveLayout.types';
 import type { SwapPanel } from '../components/SwapPanel/SwapPanel';
 import type { SwapPanelWrap } from '../components/SwapPanel/SwapPanelWrap';
+import type { IStockChartSelectionRef } from '../hooks/StockDetailContext';
 import type { IMarketDetailShownChart } from '../utils/marketDetailChartOpenTiming';
 
 type ISwapPanelProps = ComponentProps<typeof SwapPanel>;
@@ -314,34 +312,7 @@ const LazySwapPanelWrap = LazyLoad<ISwapPanelWrapProps>(
 const MARKET_DETAIL_TRADING_VIEW_DEFAULT_SUB_INDICATOR_COUNT = 1;
 const MARKET_DETAIL_MOBILE_TRADING_VIEW_MAX_SELECTABLE_SUB_INDICATOR_COUNT = 4;
 const MARKET_DETAIL_MOBILE_TRADING_VIEW_BASE_HEIGHT_RATIO = 0.58;
-const MARKET_DETAIL_INDICATOR_QUICK_BAR_VERTICAL_SCROLL_SCALE = 1.2;
 const MARKET_DETAIL_INITIAL_SUB_INDICATOR_STABILIZATION_MS = 500;
-
-function MobileIndicatorQuickBar({
-  children,
-  disabled,
-}: {
-  children: ReactNode;
-  disabled: boolean;
-}) {
-  const handleTouchScroll = useMobileTabTouchScrollBridge();
-  const handleIndicatorQuickBarTouchScroll = useCallback(
-    (deltaY: number) => {
-      handleTouchScroll(
-        deltaY * MARKET_DETAIL_INDICATOR_QUICK_BAR_VERTICAL_SCROLL_SCALE,
-      );
-    },
-    [handleTouchScroll],
-  );
-
-  if (isValidElement<{ onTouchScroll?: (deltaY: number) => void }>(children)) {
-    return cloneElement(children, {
-      onTouchScroll: disabled ? undefined : handleIndicatorQuickBarTouchScroll,
-    });
-  }
-
-  return children;
-}
 
 function MobileMarketTradingView({
   tokenAddress,
@@ -420,6 +391,7 @@ export interface IMobileLayoutProps {
   pendingMarketAsset?: IMarketDetailResponsiveLayoutProps['pendingMarketAsset'];
   retryMarketAsset?: () => void;
   isInitialContentPending?: boolean;
+  isTokenDetailRequestPending?: boolean;
   disablePerpsBanner?: boolean;
   disableTrade?: boolean;
   isChartFullscreen: boolean;
@@ -442,6 +414,7 @@ export function MobileLayout({
   pendingMarketAsset,
   retryMarketAsset,
   isInitialContentPending,
+  isTokenDetailRequestPending,
   disablePerpsBanner = false,
   disableTrade,
   isChartFullscreen,
@@ -510,6 +483,8 @@ export function MobileLayout({
     mode: chartDisplayMode,
     isChartFullscreen,
   });
+  const tokenChartSelectionRef =
+    useRef<IStockChartSelectionRef['current']>(undefined);
   const networkId = pendingMarketAsset
     ? ''
     : selectedTokenVariant?.networkId || storeNetworkId || routeNetworkId;
@@ -999,18 +974,10 @@ export function MobileLayout({
         bg="$bgApp"
         overflow="hidden"
       >
-        {nativeIndicatorQuickBar ? (
-          <MobileIndicatorQuickBar disabled={isTradingViewScrollLocked}>
-            {nativeIndicatorQuickBar}
-          </MobileIndicatorQuickBar>
-        ) : null}
+        {nativeIndicatorQuickBar}
       </Stack>
     );
-  }, [
-    isTradingViewScrollLocked,
-    nativeIndicatorQuickBar,
-    shouldReserveNativeIndicatorQuickBar,
-  ]);
+  }, [nativeIndicatorQuickBar, shouldReserveNativeIndicatorQuickBar]);
 
   const hasConvertedPriceRow = Boolean(
     platformEnv.isNative && detailKind !== 'stock' && currencyInfo.id !== 'usd',
@@ -1110,6 +1077,7 @@ export function MobileLayout({
             <InformationPanel
               mobileDetailKind={detailKind}
               pendingMarketAsset={pendingMarketAsset}
+              isTokenDetailRequestPending={isTokenDetailRequestPending}
             />
           </DelayedFreeze>
         </YStack>
@@ -1157,8 +1125,10 @@ export function MobileLayout({
           ) : null}
           {isPriceSourceReady && isSimpleChart ? (
             <MobileSimpleChart
+              chartSelectionRef={tokenChartSelectionRef}
               marketAssetId={marketTokenId}
               onChartShown={handleChartShown}
+              tokenScopeKey={`${networkId}|${tokenAddress}|${String(isNative)}`}
             />
           ) : null}
           {!isPriceSourceReady || isSimpleChart ? null : (
@@ -1340,7 +1310,9 @@ export function MobileLayout({
     handleNativeIndicatorQuickBarChange,
     handleNativeSubIndicatorCountChange,
     intl,
+    isTokenDetailRequestPending,
     isChartFullscreen,
+    isNative,
     handleChartShown,
     isPriceSourceReady,
     isSimpleChart,
@@ -1362,6 +1334,7 @@ export function MobileLayout({
     stockPreviousClose,
     stableChartHeaderLogoUrls,
     priceMode,
+    tokenAddress,
     tradingViewNativeSource,
     tradingViewChartHeight,
     tradingViewHeight,

@@ -1,4 +1,7 @@
-const noUnsafeAndroidFabricFlattening = require('./onekey-android-fabric-rule');
+const {
+  noUnsafeAndroidFabricFlattening,
+  reviewAndroidFabricOpacity,
+} = require('./onekey-android-fabric-rule');
 
 /* cspell:words oxlintrc callees quasis */
 
@@ -786,7 +789,7 @@ const noDirectAppUpdateAtomWrite = {
           context.report({
             node: callee,
             message:
-              'Write appUpdatePersistAtom through ServiceAppUpdate or servicePendingInstallTask.',
+              'Write appUpdatePersistAtom through the BG appUpdateStorage adapter.',
           });
         }
       },
@@ -895,6 +898,7 @@ const plugin = {
     'notice-content-no-press': noticeContentNoPress,
     'no-renamed-notice-import': noRenamedNoticeImport,
     'no-unsafe-android-fabric-flattening': noUnsafeAndroidFabricFlattening,
+    'review-android-fabric-opacity': reviewAndroidFabricOpacity,
     'no-direct-runtime-require': noDirectRuntimeRequire,
     'no-raw-error': noRawError,
     'require-testid': requireTestid,

@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 
 import type {
+  CSSProperties,
   CompositionEventHandler,
   KeyboardEventHandler,
   PropsWithChildren,
@@ -160,7 +161,11 @@ jest.mock('../utils/pickSupportImage', () => ({
 }));
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => mockRoute,
-  useNavigation: () => ({ getState: () => ({ routes: mockStackRoutes }) }),
+  useNavigation: () => mockNavigation,
+  useNavigationState: <T,>(
+    select: (state: { routes: typeof mockStackRoutes }) => T,
+  ) => select({ routes: mockStackRoutes }),
+  useIsFocused: () => mockFocused,
 }));
 jest.mock('@react-navigation/elements', () => ({
   HeaderTitle: ({ children }: PropsWithChildren) => (
@@ -201,37 +206,188 @@ let mockSearchComposing = false;
 jest.mock('../../WebView/utils/webViewNavigation', () => ({
   openWebView: jest.fn(),
 }));
-jest.mock('react-native', () => ({
-  View: ({ children }: PropsWithChildren) => <div>{children}</div>,
-  StyleSheet: { hairlineWidth: 1 },
-  Keyboard: { dismiss: jest.fn() },
-  AppState: {
-    currentState: 'active',
-    addEventListener: () => ({ remove: jest.fn() }),
-  },
-  FlatList: <T,>({
-    data,
-    renderItem,
-    ListHeaderComponent,
-    ListEmptyComponent,
-    ListFooterComponent,
-  }: {
+jest.mock('react-native', () => {
+  const { useEffect, useImperativeHandle, useRef } =
+    jest.requireActual<typeof import('react')>('react');
+  type IScrollEvent = { nativeEvent: { contentOffset: { y: number } } };
+  type IListProps<T> = {
+    ref?: Ref<unknown>;
+    testID?: string;
+    style?: CSSProperties;
     data: T[];
+    onScroll?: (event: IScrollEvent) => void;
     renderItem: (item: { item: T; index: number }) => ReactNode;
     ListHeaderComponent?: ReactNode;
     ListEmptyComponent?: ReactNode;
     ListFooterComponent?: ReactNode;
-  }) => (
-    <div>
-      {ListHeaderComponent}
-      {data.length ? null : ListEmptyComponent}
-      {data.map((item, index) => (
-        <div key={index}>{renderItem({ item, index })}</div>
-      ))}
-      {ListFooterComponent}
-    </div>
-  ),
-}));
+  };
+  const FlatList = <T,>({
+    ref,
+    testID,
+    style,
+    data,
+    onScroll,
+    renderItem,
+    ListHeaderComponent,
+    ListEmptyComponent,
+    ListFooterComponent,
+  }: IListProps<T>) => {
+    const node = useRef<HTMLDivElement>(null);
+    useImperativeHandle(ref, () => ({
+      getScrollableNode: () => node.current,
+      scrollToOffset: ({ offset }: { offset: number }) => {
+        if (node.current) node.current.scrollTop = offset;
+      },
+    }));
+    return (
+      <div
+        ref={node}
+        data-testid={testID}
+        data-scroll-padding={style?.scrollPaddingTop}
+        onScroll={({ currentTarget }) =>
+          onScroll?.({
+            nativeEvent: { contentOffset: { y: currentTarget.scrollTop } },
+          })
+        }
+      >
+        {ListHeaderComponent}
+        {data.length ? null : ListEmptyComponent}
+        {data.map((item, index) => (
+          <div key={index}>{renderItem({ item, index })}</div>
+        ))}
+        {ListFooterComponent}
+      </div>
+    );
+  };
+  // Like React Native's native driver: only an animated list feeds a value, and
+  // only while a mounted view uses that value.
+  class Value {
+    views = 0;
+
+    constructor(public current: number) {}
+
+    interpolate({
+      inputRange: [from, to],
+      outputRange: [low, high],
+      extrapolate,
+    }: {
+      inputRange: number[];
+      outputRange: number[];
+      extrapolate?: string;
+    }) {
+      return {
+        source: this,
+        read: () => {
+          const part = (this.current - from) / (to - from);
+          return (
+            low +
+            (high - low) *
+              (extrapolate === 'clamp' ? Math.min(Math.max(part, 0), 1) : part)
+          );
+        },
+      };
+    }
+  }
+  type IAnimatedEvent = { follow: (event: IScrollEvent) => void };
+  return {
+    View: ({ children }: PropsWithChildren) => <div>{children}</div>,
+    StyleSheet: { hairlineWidth: 1, absoluteFill: { position: 'absolute' } },
+    Keyboard: { dismiss: jest.fn() },
+    AppState: {
+      currentState: 'active',
+      addEventListener: () => ({ remove: jest.fn() }),
+    },
+    FlatList,
+    Animated: {
+      Value,
+      event: ([{ nativeEvent }]: [
+        { nativeEvent: { contentOffset: { y: Value } } },
+      ]): IAnimatedEvent => ({
+        follow: (event) => {
+          const value = nativeEvent.contentOffset.y;
+          if (value.views) value.current = event.nativeEvent.contentOffset.y;
+        },
+      }),
+      FlatList: <T,>({
+        onScroll,
+        ...props
+      }: Omit<IListProps<T>, 'onScroll'> & { onScroll: IAnimatedEvent }) => (
+        <FlatList {...props} onScroll={onScroll.follow} />
+      ),
+      View: ({
+        testID,
+        style,
+      }: {
+        testID?: string;
+        style: {
+          top: number;
+          height: number;
+          display: string;
+          backgroundColor: string;
+          opacity: ReturnType<Value['interpolate']>;
+        };
+      }) => {
+        const { source, read } = style.opacity;
+        useEffect(() => {
+          source.views += 1;
+          return () => {
+            source.views -= 1;
+          };
+        }, [source]);
+        return (
+          <div
+            data-testid={testID}
+            data-top={style.top}
+            data-height={style.height}
+            data-display={style.display}
+            data-bg={style.backgroundColor}
+            data-opacity={read()}
+          />
+        );
+      },
+    },
+  };
+});
+// Reads the list's offset on each render instead of on the UI thread.
+jest.mock('react-native-reanimated', () => {
+  const { useRef } = jest.requireActual<typeof import('react')>('react');
+  type IList = { getScrollableNode: () => HTMLElement };
+  type IAnimatedStyle = {
+    opacity?: number;
+    transform?: { translateY: number }[];
+  };
+  return {
+    __esModule: true,
+    default: {
+      View: ({
+        testID,
+        style,
+        children,
+      }: PropsWithChildren<{ testID?: string; style: IAnimatedStyle[] }>) => {
+        const { opacity, transform }: IAnimatedStyle = Object.assign(
+          {},
+          ...style,
+        );
+        return (
+          <div
+            data-testid={testID}
+            data-opacity={opacity}
+            data-shift={transform?.[0].translateY}
+          >
+            {children}
+          </div>
+        );
+      },
+    },
+    useAnimatedRef: () => useRef(null),
+    useScrollOffset: (list: { current: IList | null }) => ({
+      get value() {
+        return list.current?.getScrollableNode().scrollTop ?? 0;
+      },
+    }),
+    useAnimatedStyle: (style: () => IAnimatedStyle) => style(),
+  };
+});
 jest.mock('@onekeyhq/components', () => {
   const View = ({
     children,
@@ -239,6 +395,10 @@ jest.mock('@onekeyhq/components', () => {
     onPress,
     numberOfLines,
     color,
+    bg,
+    position,
+    top,
+    height,
     ref,
     tabIndex,
     onKeyDown,
@@ -247,6 +407,10 @@ jest.mock('@onekeyhq/components', () => {
     onPress?: () => void;
     numberOfLines?: number;
     color?: string;
+    bg?: string;
+    position?: string;
+    top?: number;
+    height?: number;
     ref?: Ref<HTMLButtonElement>;
     tabIndex?: number;
     onKeyDown?: KeyboardEventHandler<HTMLButtonElement>;
@@ -267,6 +431,10 @@ jest.mock('@onekeyhq/components', () => {
         data-testid={testID}
         data-number-of-lines={numberOfLines}
         data-color={color}
+        data-bg={bg}
+        data-position={position}
+        data-top={top}
+        data-height={height}
       >
         {children}
       </div>
@@ -278,6 +446,7 @@ jest.mock('@onekeyhq/components', () => {
     testID,
     accessibilityLabel,
     title,
+    style,
   }: PropsWithChildren<{
     onPress?: () => void;
     disabled?: boolean;
@@ -285,10 +454,13 @@ jest.mock('@onekeyhq/components', () => {
     accessibilityLabel?: string;
     // On an icon button this is the tooltip.
     title?: string;
+    style?: CSSProperties;
   }>) => (
     <button
       type="button"
       data-testid={testID}
+      data-scroll-margin-top={style?.scrollMarginTop}
+      data-scroll-margin-bottom={style?.scrollMarginBottom}
       aria-label={accessibilityLabel}
       title={title}
       disabled={disabled}
@@ -298,7 +470,7 @@ jest.mock('@onekeyhq/components', () => {
     </button>
   );
   return {
-    useSafeAreaInsets: () => ({ bottom: 0 }),
+    useSafeAreaInsets: () => ({ top: 24, bottom: 0 }),
     useTheme: () => ({
       bg: { val: '#ffffff' },
       bgApp: { val: '#ffffff' },
@@ -1412,6 +1584,191 @@ it('closes support from the same button on both tabs', async () => {
   expect(mockNavigation.popStack).toHaveBeenCalledTimes(1);
 });
 
+describe('the top of the support home', () => {
+  const LOGO_URL = 'https://static.intercomassets.com/logo.png';
+  const DRAWING_URL = 'https://static.intercomassets.com/drawing.png';
+  const pictures = (area: HTMLElement) =>
+    within(area)
+      .queryAllByRole('img')
+      .map((image) => image.getAttribute('src'));
+  // Opens the support home and checks that the logo and the close button are
+  // in the bar, not with the greeting, which scrolls away.
+  async function openHome() {
+    mockRoute.name = 'IntercomHome';
+    const original = mockRequest.getMockImplementation();
+    mockRequest.mockImplementation(async (path, parameters) =>
+      path === 'new_conversation_content'
+        ? {
+            new_conversation: { cta: { text: 'Start a conversation' } },
+            messenger_configuration: {
+              home: {
+                header: {
+                  content: {
+                    logo_url: LOGO_URL,
+                    greeting: { content: 'Hello' },
+                  },
+                  background: { image_url: DRAWING_URL },
+                },
+              },
+            },
+            request_id: 'open-1',
+          }
+        : original?.(path, parameters),
+    );
+    const view = render(<SupportScreen />);
+    await screen.findByText('Hello');
+    const list = screen.getByTestId('support-conversation-list');
+    const greeting = screen.getByTestId('support-home-header');
+    expect(within(greeting).queryByTestId('support-close')).toBeNull();
+    expect(pictures(greeting)).toEqual([DRAWING_URL]);
+    const bar = screen.getByTestId('support-home-bar');
+    expect(within(bar).getByTestId('support-close')).toBeTruthy();
+    expect(pictures(bar)).toContain(LOGO_URL);
+    return {
+      list,
+      bar,
+      scrollTo: (offset: number) => {
+        list.scrollTop = offset;
+        fireEvent.scroll(list);
+        view.rerender(<SupportScreen />);
+      },
+    };
+  }
+  const opacity = (testID: string) =>
+    Number(screen.getByTestId(testID).dataset.opacity);
+
+  describe('on web', () => {
+    it('sticks to the top of the page', async () => {
+      const { bar, list } = await openHome();
+      expect(list.contains(bar)).toBe(true);
+      expect(bar.dataset).toMatchObject({ position: 'sticky', top: '0' });
+      // A card that takes the keyboard focus stops below the bar.
+      expect(Number(list.dataset.scrollPadding)).toBeGreaterThan(
+        Number(bar.dataset.height),
+      );
+    });
+
+    it('does not scroll the page when its close button takes the focus', async () => {
+      const { bar, list } = await openHome();
+      // A browser scrolls a focused element out of the scroll padding. The bar
+      // is always in it, so its button is counted as far below as that is high.
+      const padding = Number(list.dataset.scrollPadding);
+      const { dataset } = within(bar).getByTestId('support-close');
+      expect(Number(dataset.scrollMarginTop)).toBe(-padding);
+      expect(Number(dataset.scrollMarginBottom)).toBe(padding);
+    });
+
+    it('always covers what scrolls under it and fades only the drawing', async () => {
+      const { scrollTo } = await openHome();
+      const background = screen.getByTestId('support-home-bar-background');
+      const drawing = screen.getByTestId('support-home-bar-illustration');
+      expect(pictures(background)).toEqual([DRAWING_URL]);
+      // [scrolled by, how much of the drawing the bar still shows]
+      for (const [offset, shown] of [
+        [0, 1],
+        [3, 0.75],
+        [40, 0],
+        [900, 0],
+        [0, 1],
+      ]) {
+        scrollTo(offset);
+        expect(background.dataset.bg).toBe('$bgApp');
+        expect(background.dataset.opacity).toBeUndefined();
+        expect(opacity('support-home-bar-illustration')).toBe(shown);
+        // It moves with the rest of the drawing, which the page scrolls.
+        expect(Number(drawing.dataset.shift) + offset).toBe(0);
+      }
+    });
+
+    it('shows the drawing again when Home is opened from the message list', async () => {
+      const { scrollTo } = await openHome();
+      scrollTo(300);
+      expect(opacity('support-home-bar-illustration')).toBe(0);
+      fireEvent.click(screen.getByTestId('support-message-history'));
+      await screen.findByTestId('support-messages-title');
+      expect(screen.queryByTestId('support-home-bar')).toBeNull();
+      scrollTo(500);
+      fireEvent.click(screen.getByTestId('support-home'));
+      expect(opacity('support-home-bar-illustration')).toBe(1);
+    });
+  });
+
+  describe.each([
+    { platform: 'iOS', top: '0' },
+    // The Android page starts under the status bar.
+    { platform: 'Android', top: '24' },
+  ])('on $platform', ({ platform, top }) => {
+    let restore: (() => void)[] = [];
+    beforeEach(() => {
+      restore = [setPlatform('isNative')];
+      if (platform === 'Android') restore.push(setPlatform('isNativeAndroid'));
+    });
+    afterEach(() => {
+      restore.forEach((reset) => reset());
+    });
+
+    it('lies over the scrolling page', async () => {
+      const { bar, list } = await openHome();
+      const background = screen.getByTestId('support-home-bar-background');
+      expect(list.contains(bar)).toBe(false);
+      expect(list.contains(background)).toBe(false);
+      expect(bar.dataset).toMatchObject({ position: 'absolute', top });
+      expect(background.dataset).toMatchObject({
+        top,
+        height: bar.dataset.height,
+        display: 'flex',
+      });
+      expect(list.dataset.scrollPadding).toBeUndefined();
+      const close = within(bar).getByTestId('support-close');
+      expect(close.dataset.scrollMarginTop).toBeUndefined();
+    });
+
+    it('has a background only once the page is scrolled down', async () => {
+      const { scrollTo } = await openHome();
+      // [scrolled by, how much of the page's color the bar has]
+      for (const [offset, filled] of [
+        [0, 0],
+        [3, 0.25],
+        [40, 1],
+        [900, 1],
+        [0, 0],
+        // Pulling the page down shows the refresh spinner behind the bar.
+        [-60, 0],
+      ]) {
+        scrollTo(offset);
+        expect(opacity('support-home-bar-background')).toBe(filled);
+      }
+    });
+
+    it('still follows the page after the message list was open', async () => {
+      const { scrollTo } = await openHome();
+      const background = () =>
+        screen.getByTestId('support-home-bar-background').dataset;
+      scrollTo(300);
+      fireEvent.click(screen.getByTestId('support-message-history'));
+      await screen.findByTestId('support-messages-title');
+      expect(background().display).toBe('none');
+      // The list tells of its jump to the top only after the switch.
+      scrollTo(0);
+      fireEvent.click(screen.getByTestId('support-home'));
+      expect(background()).toMatchObject({ display: 'flex', opacity: '0' });
+      scrollTo(300);
+      expect(background().opacity).toBe('1');
+    });
+  });
+
+  it('closes support while the home is still loading', async () => {
+    mockRoute.name = 'IntercomHome';
+    const last = holdRequest('home');
+    render(<SupportScreen />);
+    expect(screen.getByTestId('support-home-header-skeleton')).toBeTruthy();
+    const bar = within(screen.getByTestId('support-home-bar'));
+    fireEvent.click(bar.getByTestId('support-close'));
+    expect(mockNavigation.popStack).toHaveBeenCalledTimes(1);
+    await act(async () => last.resolve());
+  });
+});
+
 it('leaves refreshing the message list to the pull gesture in the apps', async () => {
   const restore = setPlatform('isNative');
   try {
@@ -2470,7 +2827,7 @@ it.each(['IntercomConversation', 'IntercomHelp'] as const)(
   },
 );
 
-function setPlatform(flag: 'isNative' | 'isWebMobile') {
+function setPlatform(flag: 'isNative' | 'isNativeAndroid' | 'isWebMobile') {
   platformEnv[flag] = true;
   return () => {
     platformEnv[flag] = false;

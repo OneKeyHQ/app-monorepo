@@ -14,6 +14,7 @@ import userEvent from '@testing-library/user-event';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import mockMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   ESwapTwapFormError,
   getSwapTwapProtectionTier,
@@ -26,6 +27,10 @@ import {
   COMPACT_RATE_MIN_FONT_SIZE,
   resolveCompactRateFontSize,
 } from '../../components/LimitRateInput';
+import {
+  SwapAmountKeypadContext,
+  createSwapAmountKeypadStore,
+} from '../../pages/components/SwapAmountKeypadContext';
 import { useTwapProtectionInput } from '../hooks/useTwapProtectionInput';
 import { createTwapVisit } from '../utils/twapAnalytics';
 
@@ -35,6 +40,11 @@ import {
   TwapRateProviderRow,
   TwapScheduleControls,
 } from './TwapFormControls';
+
+jest.mock('react-native', () => ({
+  ...jest.requireActual<typeof import('react-native')>('react-native'),
+  Keyboard: { addListener: () => ({ remove: jest.fn() }) },
+}));
 
 jest.mock('@onekeyhq/components', () => {
   const { forwardRef, useState: useMockState } =
@@ -244,6 +254,8 @@ jest.mock('@onekeyhq/components', () => {
     DashText: MockDashText,
     getFontSize: (token?: string) => (token === '$headingLg' ? 18 : 20),
     Select: MockSelect,
+    AnimatePresence: MockBox,
+    Badge: MockBox,
     SizableText: MockText,
     Stack: MockBox,
     XStack: MockBox,
@@ -251,6 +263,10 @@ jest.mock('@onekeyhq/components', () => {
     resetToRoute: jest.fn(),
   };
 });
+
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useSettingsPersistAtom: () => [{ currencyInfo: { symbol: '$' } }],
+}));
 
 jest.mock('react-intl', () => {
   const { createIntl } =
@@ -268,6 +284,9 @@ jest.mock('react-intl', () => {
       ) => {
         if (id === 'swap_twap_price_protection__title') return mockMessages[id];
         if (
+          id === ETranslations.swap_fee_save_zero_onekey__msg ||
+          id === ETranslations.swap_fee_save ||
+          id === ETranslations.provider_ios_popover_onekey_fee ||
           id === ETranslations.global_switch ||
           id === ETranslations.provider_min_amount_required ||
           id === ETranslations.swap_twap_min_sell_per_part__desc ||
@@ -1361,6 +1380,94 @@ describe('TwapPriceProtectionCard', () => {
     expect(onOpenRateChart).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('swap_twap_price_protection__desc')).toBeNull();
   });
+
+  it('hides native Android inputs beneath the display and loading overlays with a non-zero 0-alpha color and restores text color while focused (OK-70180)', () => {
+    const toAndroidColorInt = (rawColor: string | null) => {
+      if (rawColor === 'transparent' || rawColor === 'rgba(0, 0, 0, 0)') {
+        return 0;
+      }
+      const match =
+        /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\)$/.exec(
+          rawColor ?? '',
+        );
+      if (!match) return null;
+      const [, r, g, b, a] = match;
+      return (
+        ((Math.round(Number(a) * 255) & 0xff) << 24) |
+        ((Number(r) & 0xff) << 16) |
+        ((Number(g) & 0xff) << 8) |
+        (Number(b) & 0xff)
+      );
+    };
+
+    const prevIsNative = platformEnv.isNative;
+    const prevIsAndroid = platformEnv.isNativeAndroid;
+    const prevIsIOS = platformEnv.isNativeIOS;
+    try {
+      platformEnv.isNative = true;
+      platformEnv.isNativeAndroid = true;
+      platformEnv.isNativeIOS = false;
+      const store = createSwapAmountKeypadStore();
+      const view = render(<ControlledProtection />, {
+        wrapper: ({ children }) => (
+          <SwapAmountKeypadContext.Provider value={store}>
+            {children}
+          </SwapAmountKeypadContext.Provider>
+        ),
+      });
+
+      // Idle blurred state on Android: both rate and percent inputs carry a
+      // non-zero Android int32 color (distinct from UndefinedColor === 0) with 0 alpha,
+      // and suppress placeholder '--' while the overlay owns display (preventing a
+      // 1-frame '--' flash during BaseInput's initial empty-value Android mount).
+      for (const field of [rate(), percent()]) {
+        const colorAttr = field.getAttribute('data-color');
+        const androidInt = toAndroidColorInt(colorAttr);
+        expect(androidInt).not.toBeNull();
+        expect(androidInt).not.toBe(0);
+        expect(((androidInt ?? 0) >>> 24) & 0xff).toBe(0);
+        expect(field.placeholder).toBe('');
+      }
+
+      // Focusing restores normal editable text color; blurring hides it again.
+      act(() => rate().focus());
+      expect(rate().getAttribute('data-color')).toBeNull();
+      change(rate(), '1444.5375');
+      // While rate is focused and typing, percent is busy (loading) and stays hidden on Android.
+      expect(screen.getByTestId('swap-twap-percent-loading')).toBeTruthy();
+      expect(toAndroidColorInt(percent().getAttribute('data-color'))).not.toBe(
+        0,
+      );
+
+      act(() => {
+        expect(store.lower()).toBe(true);
+      });
+      expect(store.lower()).toBe(false);
+      expect(toAndroidColorInt(rate().getAttribute('data-color'))).not.toBe(0);
+      expect(rate().placeholder).toBe('');
+
+      // iOS keeps 'transparent' when blurred and null when focused.
+      platformEnv.isNativeAndroid = false;
+      platformEnv.isNativeIOS = true;
+      fireEvent.focus(rate());
+      expect(rate().getAttribute('data-color')).toBeNull();
+      fireEvent.blur(rate());
+      expect(rate().getAttribute('data-color')).toBe('transparent');
+
+      // Blurred empty state (awaiting quote with no rate yet) keeps '--' placeholder
+      // visible without applying the hidden text color.
+      platformEnv.isNativeAndroid = true;
+      platformEnv.isNativeIOS = false;
+      view.rerender(<ControlledProtection fromAmount="2" />);
+      expect(percent().value).toBe('');
+      expect(percent().placeholder).toBe('--');
+      expect(percent().getAttribute('data-color')).toBeNull();
+    } finally {
+      platformEnv.isNative = prevIsNative;
+      platformEnv.isNativeAndroid = prevIsAndroid;
+      platformEnv.isNativeIOS = prevIsIOS;
+    }
+  });
 });
 
 describe('TwapRateProviderRow', () => {
@@ -1421,6 +1528,96 @@ describe('TwapActionSection', () => {
     isNative: true,
   } as ISwapToken;
   const recipient = { showAddress: '0xd8da...a96045', isExtAccount: true };
+
+  it('shows only the current TWAP quote savings below the action', () => {
+    const quote = {
+      provider: 'TwapCow',
+      fromTokenInfo: usdc,
+      toTokenInfo: eth,
+      fromAmount: '10.00',
+      toAmount: '0.003',
+      quoteResultCtx: {
+        cowSwapFeeAmount: '66646',
+        cowTwap: {
+          numberOfParts: 2,
+          timeBetweenParts: 3600,
+          partSellAmount: '5000000',
+          totalSellAmount: '10000000',
+          minPartLimit: '1',
+          appDataHash: '',
+          fullAppData: '',
+        },
+      },
+      raw: { fee: { percentageFee: 0, costSavings: '1.23' } },
+    };
+    const props = {
+      fromToken: usdc,
+      toToken: eth,
+      fromAmount: '10',
+      quote,
+      quoteLoading: false,
+      quoteFeeStatus: 'ready' as const,
+      formError: ESwapTwapFormError.NONE,
+      onReviewPress: jest.fn(),
+    };
+    const view = render(<TwapActionSection {...props} />);
+    const text = '0 OneKey fee · Estimated savings on this trade: $1.23';
+    expect(screen.getByText(text)).toBeTruthy();
+    for (const change of [
+      { fromAmount: '' },
+      { fromAmount: '11' },
+      { toToken: usdc },
+      { quoteExpired: true },
+      { quoteLoading: true },
+      { quoteFeeStatus: 'refreshing' as const },
+      { quoteFeeStatus: undefined },
+      { formError: ESwapTwapFormError.PROTECTION_INVALID },
+      { formError: ESwapTwapFormError.PARTS_INVALID },
+      { formError: ESwapTwapFormError.INTERVAL_INVALID },
+      { quoteError: 'Network error' },
+      { quote: { ...quote, toAmount: '0' } },
+      { quote: { ...quote, toAmount: 'Infinity' } },
+      { quote: { ...quote, fromAmount: '0xa' } },
+      { quote: { ...quote, provider: 'SwapCow' } },
+      {
+        quote: {
+          ...quote,
+          raw: { fee: { percentageFee: 0.85, costSavings: '0' } },
+        },
+      },
+      { quote: { ...quote, errorMessage: 'failed' } },
+      { quote: { ...quote, quoteResultCtx: undefined } },
+      { quote: { ...quote, raw: {} } },
+      { quote: { ...quote, raw: { fee: { costSavings: '1.23' } } } },
+    ]) {
+      view.rerender(<TwapActionSection {...props} {...change} />);
+      expect(screen.queryByText(/Estimated savings|OneKey fee/)).toBeNull();
+    }
+    view.rerender(
+      <TwapActionSection
+        {...props}
+        toToken={{ ...eth, isNative: undefined }}
+      />,
+    );
+    expect(screen.getByText(text)).toBeTruthy();
+    for (const costSavings of ['0', undefined]) {
+      const noSavings = { fee: { percentageFee: 0, costSavings } };
+      view.rerender(
+        <TwapActionSection {...props} quote={{ ...quote, raw: noSavings }} />,
+      );
+      expect(screen.getByText('OneKey fee 0%')).toBeTruthy();
+      expect(screen.queryByText(/Estimated savings/)).toBeNull();
+    }
+    for (const raw of [
+      { fee: { percentageFee: 0.2, costSavings: '1.23' } },
+      { ...quote.raw, oneKeyFeeExtraInfo: { oneKeyFeeAmount: '1' } },
+    ]) {
+      view.rerender(<TwapActionSection {...props} quote={{ ...quote, raw }} />);
+      expect(
+        screen.getByText('Estimated savings on this trade: $1.23'),
+      ).toBeTruthy();
+    }
+  });
 
   it('waits for both tokens before counting an unsupported pair', () => {
     jest.useFakeTimers();

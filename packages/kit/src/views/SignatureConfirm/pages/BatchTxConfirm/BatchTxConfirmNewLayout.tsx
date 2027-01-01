@@ -12,6 +12,7 @@ import {
   usePageNavigation,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EBatchTxSignItemStatus } from '@onekeyhq/shared/types/batchTxSign';
 import type { IBatchTxSignItemSummary } from '@onekeyhq/shared/types/batchTxSign';
@@ -149,11 +150,18 @@ function BatchTransactionRows({
       {items.map((item) => {
         const isSigned = item.status === EBatchTxSignItemStatus.Signed;
         const isFailed = item.status === EBatchTxSignItemStatus.Failed;
-        // Waiting its turn, the whole row steps back; a signed one keeps its mark at full strength.
+        // Dim the whole waiting row, but keep the signed mark at full strength.
         const isWaiting =
           isHwSigning && !isSigned && item.index !== currentIndex;
+        // Android 16, RN 0.88.0 (2026-12-30). Advancing the queue on exit
+        // moved the row labels to a new parent. Signing moved the amount and recipient
+        // separately. Retest both transitions without the guards on RN upgrades.
         return (
-          <YStack key={item.index} opacity={isWaiting ? 0.4 : 1}>
+          <YStack
+            key={item.index}
+            collapsable={platformEnv.isNativeAndroid ? false : undefined}
+            opacity={isWaiting ? 0.4 : 1}
+          >
             <SignatureConfirmRow
               label={
                 <XStack gap="$1.5" alignItems="center" flexShrink={0}>
@@ -175,7 +183,11 @@ function BatchTransactionRows({
               }
               onPress={canOpen ? () => onRowPress(item) : undefined}
             >
-              <YStack alignItems="flex-end" opacity={isSigned ? 0.4 : 1}>
+              <YStack
+                collapsable={platformEnv.isNativeAndroid ? false : undefined}
+                alignItems="flex-end"
+                opacity={isSigned ? 0.4 : 1}
+              >
                 <SignatureConfirmValueText textAlign="right">
                   {formatOutgoingAmount(item.amountValue)}
                 </SignatureConfirmValueText>

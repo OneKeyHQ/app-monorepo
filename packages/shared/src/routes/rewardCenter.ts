@@ -8,6 +8,8 @@ export type IRewardCenterCloseResult = {
   isResourceRedeemed: boolean;
 };
 
+export type ISubsidyBenefit = 'tron' | 'multichain';
+
 export type IModalRewardCenterParamList = {
   // The route name and the /reward-center path predate the subsidy center and
   // are kept for the TRON energy entries (wallet "More", transaction

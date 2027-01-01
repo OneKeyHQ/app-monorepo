@@ -1,9 +1,19 @@
 /* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/unbound-method */
 
 import axios from 'axios';
+import { ethers } from 'ethers';
 
+import { hashMessage } from '@onekeyhq/core/src/chains/evm/message';
+import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
 import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  OneKeyErrorPrimeLoginExceedDeviceLimit,
+  OneKeyErrorPrimeLoginInvalidToken,
+  OneKeyErrorPrimeUserBanned,
+  OneKeyLocalError,
+  OneKeyServerApiError,
+} from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { buildLegacyWalletCreatedAtFallback } from '@onekeyhq/shared/src/referralCode/creationRecordUtils';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 import {
@@ -12,6 +22,7 @@ import {
   EExportTimeRange,
 } from '@onekeyhq/shared/src/referralCode/type';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
+import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import type { IPrimeUserInfo } from '@onekeyhq/shared/types/prime/primeTypes';
 
 import { SimpleDbEntityReferralCode } from '../dbs/simple/entity/SimpleDbEntityReferralCode';
@@ -77,6 +88,11 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     prime: {
       subscription: {},
+    },
+    referral: {
+      page: {
+        referralBindMessageMismatch: jest.fn(),
+      },
     },
     app: {
       error: {
@@ -1771,6 +1787,140 @@ describe('ServiceReferralCode.getBoundEvmReferralCodeWalletInfo', () => {
   });
 });
 
+describe('ServiceReferralCode.getBoundReferralCodeUnsignedMessage', () => {
+  async function fetchMessage(message: unknown) {
+    const { service } = createService();
+    const post = jest.fn(async () => ({ data: { data: { message } } }));
+    jest.spyOn(service, 'getClient').mockResolvedValue({ post } as any);
+    return service.getBoundReferralCodeUnsignedMessage({
+      address: '0x7e5f4552091a69125d5dfcb7b8c2659029395bdf',
+      networkId: 'evm--1',
+      inviteCode: 'VIP999',
+    });
+  }
+
+  it('returns the message of the service', async () => {
+    await expect(fetchMessage('0a4f6e65')).resolves.toBe('0a4f6e65');
+  });
+
+  it.each([
+    ['a list', ['0a4f6e65']],
+    ['an object', { text: '0a4f6e65' }],
+    ['a number', 5],
+    ['a boolean', true],
+    ['null', null],
+    ['nothing', undefined],
+  ])('rejects %s instead of a message', async (_name, message) => {
+    await expect(fetchMessage(message)).rejects.toThrow(
+      'Invalid referral bind message',
+    );
+  });
+});
+
+describe('ServiceReferralCode.autoSignBoundReferralCodeMessageByHDWallet', () => {
+  const accountId = "hd-1--m/44'/60'/0'/0/0";
+  const code = 'R7EKUT';
+  const text = `
+Onekey wants you to sign in with your account:
+0x7e5f4552091a69125d5dfcb7b8c2659029395bdf
+
+Bind current wallet to invite code: ${code}
+
+Nonce: 49d2e008900e33585c255346de1ee9e4
+Issued At: 2026-12-23T02:28:52.731Z
+`;
+  const logMismatch = jest.mocked(
+    defaultLogger.referral.page.referralBindMessageMismatch,
+  );
+
+  beforeEach(() => {
+    logMismatch.mockClear();
+  });
+
+  async function autoSign({
+    message = text as string | string[],
+    type = EMessageTypesEth.PERSONAL_SIGN,
+    networkId = 'evm--1',
+    cachedPassword = 'cached',
+  } = {}) {
+    const { service, backgroundApi } = createService();
+    const getAccount = jest.fn(async () => ({
+      address: '0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf',
+    }));
+    const signMessage = jest.fn(async () => '0xsigned');
+    backgroundApi.serviceAccount.getAccount = getAccount;
+    backgroundApi.servicePassword = {
+      getCachedPassword: async () => cachedPassword,
+    };
+    backgroundApi.serviceSend = { signMessage };
+    const unsignedMessage = {
+      type,
+      message:
+        typeof message === 'string'
+          ? `0x${Buffer.from(message).toString('hex')}`
+          : message,
+    } as IUnsignedMessage;
+    const result = await service.autoSignBoundReferralCodeMessageByHDWallet({
+      unsignedMessage,
+      networkId,
+      accountId,
+      referralCode: code,
+    });
+    return { result, unsignedMessage, getAccount, signMessage };
+  }
+
+  it('signs the text that binds the account to the code', async () => {
+    const { result, unsignedMessage, getAccount, signMessage } =
+      await autoSign();
+
+    expect(result).toBe('0xsigned');
+    expect(getAccount).toHaveBeenCalledWith({ accountId, networkId: 'evm--1' });
+    expect(signMessage).toHaveBeenCalledWith({
+      unsignedMessage,
+      networkId: 'evm--1',
+      accountId,
+    });
+    // What the signer hashes is the text that was checked.
+    expect(
+      hashMessage({
+        messageType: EMessageTypesEth.PERSONAL_SIGN,
+        message: unsignedMessage.message,
+      }),
+    ).toBe(ethers.utils.hashMessage(text));
+    expect(logMismatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an extra line', { message: `${text}Hello` }, 'format'],
+    [
+      'another address',
+      { message: text.replace('0x7e5f', '0x7e5e') },
+      'address',
+    ],
+    ['another code', { message: text.replace(code, 'VIP999') }, 'code'],
+    ['a list with the text in it', { message: [text] }, 'format'],
+    ['another type', { type: EMessageTypesEth.ETH_SIGN }, 'format'],
+    ['another network', { networkId: 'evm--137' }, 'format'],
+  ])(
+    'leaves %s to the confirmation page and logs only the reason',
+    async (_name, params, reason) => {
+      const { result, signMessage } = await autoSign(params);
+
+      expect(result).toBeNull();
+      expect(signMessage).not.toHaveBeenCalled();
+      expect(logMismatch.mock.calls).toEqual([[{ reason }]]);
+    },
+  );
+
+  it('leaves every message to the confirmation page without a cached password', async () => {
+    const { result, signMessage } = await autoSign({ cachedPassword: '' });
+
+    expect(result).toBeNull();
+    expect(signMessage).not.toHaveBeenCalled();
+    expect(logMismatch).not.toHaveBeenCalled();
+  });
+});
+
 describe('ServiceReferralCode Perps recall progress', () => {
   function mockRecallClient(get: ReturnType<typeof axios.create>['get']) {
     const client = axios.create();
@@ -2077,6 +2227,215 @@ describe('ServiceReferralCode Perps recall progress', () => {
     resolveOld?.({ status: 200, data: { code: 0, data: progress } });
     await oldRequest;
     expect(snapshot.instanceId).toBe('another-instance');
+    expect(snapshot.progress).toBeNull();
+  });
+
+  it('bypasses the 1-minute cache when force refresh is requested and accepts v2 invited state', async () => {
+    const { service } = createService();
+    const invited: IPerpsRecallProgress = {
+      ...progress,
+      status: 'invited',
+      campaignType: 'new_user_b',
+      joinStatus: 'invited',
+      rowStatus: 'invited',
+      joinDeadlineAt: '2030-01-20T00:00:00.000Z',
+    };
+    const joined: IPerpsRecallProgress = {
+      ...progress,
+      status: 'running',
+      campaignType: 'new_user_b',
+      joinStatus: 'joined',
+      rowStatus: 'running',
+      onekeyIdDisplay: 'ali***@example.com',
+    };
+    const get = jest
+      .fn()
+      .mockResolvedValueOnce({ status: 200, data: { code: 0, data: invited } })
+      .mockResolvedValueOnce({ status: 200, data: { code: 0, data: joined } });
+    mockRecallClient(get);
+
+    await expect(service.fetchPerpsRecallProgress()).resolves.toEqual(invited);
+    await expect(service.fetchPerpsRecallProgress()).resolves.toEqual(invited);
+    expect(get).toHaveBeenCalledTimes(1);
+
+    await expect(
+      service.fetchPerpsRecallProgress({ force: true }),
+    ).resolves.toEqual(joined);
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(snapshot.progress).toEqual(joined);
+  });
+});
+
+describe('ServiceReferralCode.confirmPerpsRecall', () => {
+  const joinedProgress: IPerpsRecallProgress = {
+    title: 'Trade more to earn 150 USDC',
+    closable: true,
+    reopenAfterMinutes: 30,
+    blogUrl: 'https://onekey.so/blog/recall',
+    activityId: 'recall-v2',
+    activityStatus: 'running',
+    status: 'running',
+    volume: '0',
+    totalReward: '150',
+    earnedReward: '0',
+    topTarget: '4000',
+    current: { index: 0, target: '4000', remaining: '4000', reward: '150' },
+    deadline: '2030-01-29T00:00:00.000Z',
+    payoutStatus: 'pending',
+    paidAmount: null,
+    paidAt: null,
+    campaignType: 'recall_a',
+    joinStatus: 'joined',
+    rowStatus: 'running',
+    onekeyIdDisplay: 'ali***@example.com',
+  };
+
+  let snapshot: Awaited<ReturnType<typeof perpsRecallProgressAtom.get>>;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    snapshot = {
+      instanceId: 'test-instance',
+      endpoint: 'https://test.onekey.so',
+      locale: 'en',
+      progress: null,
+    };
+    jest
+      .mocked(settingsPersistAtom.get)
+      .mockResolvedValue({ instanceId: 'test-instance' } as any);
+    jest
+      .mocked(perpsRecallProgressAtom.get)
+      .mockImplementation(async () => snapshot);
+    jest
+      .mocked(perpsRecallProgressAtom.set)
+      .mockImplementation(async (value) => {
+        snapshot = typeof value === 'function' ? value(snapshot) : value;
+      });
+  });
+
+  it('posts confirm with OneKey ID auth and force-refreshes progress on success', async () => {
+    const { service } = createService();
+    const confirmData = {
+      ok: true,
+      outcome: 'joined',
+      activityId: 'recall-v2',
+      rosterId: 'roster-1',
+      joinStatus: 'joined',
+      confirmedAt: '2030-01-16T00:00:00.000Z',
+    };
+    const post = jest
+      .fn()
+      .mockResolvedValue({ status: 200, data: { code: 0, data: confirmData } });
+    const get = jest.fn().mockResolvedValue({
+      status: 200,
+      data: { code: 0, data: joinedProgress },
+    });
+    jest.spyOn(service, 'getOneKeyIdClient').mockResolvedValue({ post } as any);
+    jest.mocked(appApiClient.getBasicClient).mockResolvedValue({ get } as any);
+
+    await expect(
+      service.confirmPerpsRecall({ activityId: 'recall-v2' }),
+    ).resolves.toEqual(confirmData);
+    expect(post).toHaveBeenCalledWith('/rebate/v1/recall/confirm', {
+      activityId: 'recall-v2',
+    });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(snapshot.progress).toEqual(joinedProgress);
+  });
+
+  it('force-refreshes progress when rejection indicates state or eligibility change', async () => {
+    const { service } = createService();
+    const rejectData = {
+      ok: false,
+      outcome: 'rejected',
+      reason: 'join_window_expired',
+      activityId: 'recall-v2',
+    };
+    const post = jest
+      .fn()
+      .mockResolvedValue({ status: 200, data: { code: 0, data: rejectData } });
+    const get = jest.fn().mockResolvedValue({ status: 204, data: '' });
+    jest.spyOn(service, 'getOneKeyIdClient').mockResolvedValue({ post } as any);
+    jest.mocked(appApiClient.getBasicClient).mockResolvedValue({ get } as any);
+
+    await expect(
+      service.confirmPerpsRecall({ activityId: 'recall-v2' }),
+    ).resolves.toEqual(rejectData);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(snapshot.progress).toBeNull();
+  });
+
+  it('returns transient_error on network/non-Prime API/malformed failures and rethrows Prime session errors', async () => {
+    const { service } = createService();
+    const post = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockRejectedValueOnce(
+        new OneKeyServerApiError({ message: 'business error', code: 100_507 }),
+      )
+      .mockResolvedValueOnce({
+        status: 200,
+        data: { code: 0, data: { bad: 1 } },
+      })
+      .mockRejectedValueOnce(new OneKeyErrorPrimeLoginInvalidToken())
+      .mockRejectedValueOnce(new OneKeyErrorPrimeLoginExceedDeviceLimit())
+      .mockRejectedValueOnce(new OneKeyErrorPrimeUserBanned());
+    jest.spyOn(service, 'getOneKeyIdClient').mockResolvedValue({ post } as any);
+
+    await expect(service.confirmPerpsRecall()).resolves.toEqual({
+      ok: false,
+      outcome: 'rejected',
+      reason: 'transient_error',
+    });
+    await expect(service.confirmPerpsRecall()).resolves.toEqual({
+      ok: false,
+      outcome: 'rejected',
+      reason: 'transient_error',
+    });
+    await expect(service.confirmPerpsRecall()).resolves.toEqual({
+      ok: false,
+      outcome: 'rejected',
+      reason: 'transient_error',
+    });
+    await expect(service.confirmPerpsRecall()).rejects.toThrow(
+      OneKeyErrorPrimeLoginInvalidToken,
+    );
+    await expect(service.confirmPerpsRecall()).rejects.toThrow(
+      OneKeyErrorPrimeLoginExceedDeviceLimit,
+    );
+    await expect(service.confirmPerpsRecall()).rejects.toThrow(
+      OneKeyErrorPrimeUserBanned,
+    );
+  });
+
+  test('force-refreshes cached progress when confirm rejects with activity_not_found', async () => {
+    snapshot = {
+      ...snapshot,
+      progress: {
+        ...joinedProgress,
+        status: 'invited',
+        joinStatus: 'invited',
+        rowStatus: 'invited',
+      },
+    };
+    const { service } = createService();
+    const rejectData = {
+      ok: false,
+      outcome: 'rejected',
+      reason: 'activity_not_found',
+      activityId: 'recall-v2',
+    };
+    const post = jest
+      .fn()
+      .mockResolvedValue({ status: 200, data: { code: 0, data: rejectData } });
+    const get = jest.fn().mockResolvedValue({ status: 204, data: '' });
+    jest.spyOn(service, 'getOneKeyIdClient').mockResolvedValue({ post } as any);
+    jest.mocked(appApiClient.getBasicClient).mockResolvedValue({ get } as any);
+
+    await expect(
+      service.confirmPerpsRecall({ activityId: 'recall-v2' }),
+    ).resolves.toEqual(rejectData);
+    expect(get).toHaveBeenCalledTimes(1);
     expect(snapshot.progress).toBeNull();
   });
 });

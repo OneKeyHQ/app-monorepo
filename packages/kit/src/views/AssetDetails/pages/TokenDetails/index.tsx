@@ -90,6 +90,7 @@ import { AssetDetailsTestIDs } from '../../testIDs';
 
 import {
   TokenDetailsContext,
+  buildTokenDetailsKey,
   useTokenDetailsContext,
 } from './TokenDetailsContext';
 import TokenDetailsFooter from './TokenDetailsFooter';
@@ -188,7 +189,7 @@ function TokenDetailsView() {
 
   const { copyText } = useClipboard();
 
-  const { updateTokenMetadata, batchUpdateTokenDetails } =
+  const { updateTokenMetadata, batchUpdateTokenDetails, tokenAccountMap } =
     useTokenDetailsContext();
 
   const {
@@ -803,7 +804,13 @@ function TokenDetailsView() {
                 <TokenDetailsViews
                   inTabList
                   isTabView
-                  accountId={token.accountId ?? ''}
+                  // An address created since the page opened is only in the
+                  // page's own map.
+                  accountId={
+                    token.accountId ||
+                    tokenAccountMap[`${token.networkId}_${token.address}`] ||
+                    ''
+                  }
                   networkId={token.networkId ?? ''}
                   walletId={walletId}
                   tokenInfo={token}
@@ -933,6 +940,7 @@ function TokenDetailsView() {
     result?.networkAccounts,
     intl,
     aggregateTabs,
+    tokenAccountMap,
     jumpToMemberTab,
   ]);
 
@@ -1159,6 +1167,7 @@ function TokenDetailsView() {
             return {
               accountId: token.accountId ?? accountId,
               networkId: token.networkId ?? networkId,
+              tokenAddress: token.address,
               isInit: true,
               data: {
                 info: token,
@@ -1234,17 +1243,22 @@ export default function TokenDetailsModal() {
     ({
       accountId,
       networkId,
+      tokenAddress,
       isInit,
       data,
     }: {
       accountId: string;
       networkId: string;
+      tokenAddress: string;
       isInit: boolean;
       data: IFetchTokenDetailItem;
     }) => {
       setTokenDetails((prev) => ({
         ...prev,
-        [`${accountId}_${networkId}`]: { init: isInit, data },
+        [buildTokenDetailsKey({ accountId, networkId, tokenAddress })]: {
+          init: isInit,
+          data,
+        },
       }));
     },
     [],
@@ -1255,6 +1269,7 @@ export default function TokenDetailsModal() {
       details: {
         accountId: string;
         networkId: string;
+        tokenAddress: string;
         isInit: boolean;
         data: IFetchTokenDetailItem;
       }[],
@@ -1262,7 +1277,7 @@ export default function TokenDetailsModal() {
       const dataToUpdate = details.reduce(
         (acc, detail) => ({
           ...acc,
-          [`${detail.accountId}_${detail.networkId}`]: {
+          [buildTokenDetailsKey(detail)]: {
             init: detail.isInit,
             data: detail.data,
           },
@@ -1278,6 +1293,57 @@ export default function TokenDetailsModal() {
     [],
   );
 
+  const [balanceRefreshSeq, setBalanceRefreshSeq] = useState<
+    ITokenDetailsContextValue['balanceRefreshSeq']
+  >({});
+
+  const requestBalanceRefresh = useCallback(
+    ({ accountId, networkId }: { accountId: string; networkId: string }) => {
+      const key = accountUtils.buildAccountValueKey({ accountId, networkId });
+      setBalanceRefreshSeq((prev) => ({
+        ...prev,
+        [key]: (prev[key] ?? 0) + 1,
+      }));
+    },
+    [],
+  );
+
+  const readOrderRef = useRef({
+    started: 0,
+    stored: {} as Record<string, number>,
+  });
+  const readTokenDetails = useCallback<
+    ITokenDetailsContextValue['readTokenDetails']
+  >(
+    async ({ accountId, networkId, tokenAddress }) => {
+      const reads = readOrderRef.current;
+      const key = buildTokenDetailsKey({ accountId, networkId, tokenAddress });
+      reads.started += 1;
+      const order = reads.started;
+      const details = await backgroundApiProxy.serviceToken.fetchTokensDetails({
+        accountId,
+        networkId,
+        contractList: [tokenAddress],
+      });
+      const data = details?.[0];
+      if (order < (reads.stored[key] ?? 0)) {
+        return { isStale: true };
+      }
+      if (data) {
+        reads.stored[key] = order;
+        updateTokenDetails({
+          accountId,
+          networkId,
+          tokenAddress,
+          isInit: true,
+          data,
+        });
+      }
+      return { data };
+    },
+    [updateTokenDetails],
+  );
+
   // Context value
   const contextValue = useMemo(
     () => ({
@@ -1290,6 +1356,9 @@ export default function TokenDetailsModal() {
       batchUpdateTokenDetails,
       tokenAccountMap,
       setTokenAccountMap,
+      balanceRefreshSeq,
+      requestBalanceRefresh,
+      readTokenDetails,
     }),
     [
       tokenMetadata,
@@ -1301,6 +1370,9 @@ export default function TokenDetailsModal() {
       batchUpdateTokenDetails,
       tokenAccountMap,
       setTokenAccountMap,
+      balanceRefreshSeq,
+      requestBalanceRefresh,
+      readTokenDetails,
     ],
   );
   return (
