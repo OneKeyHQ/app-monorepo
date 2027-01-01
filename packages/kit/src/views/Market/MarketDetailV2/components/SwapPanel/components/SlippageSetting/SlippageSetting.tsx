@@ -11,6 +11,7 @@ import {
   XStack,
 } from '@onekeyhq/components';
 import SlippageSettingDialog from '@onekeyhq/kit/src/components/SlippageSettingDialog';
+import { updateSwapSlippageSettings } from '@onekeyhq/kit/src/views/Swap/utils/swapSlippageSettings';
 import { useSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { swapSlippageWillAheadMinValue } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
@@ -55,14 +56,11 @@ export function SlippageSetting({
   const slippageOnSave = useCallback(
     (item: ISwapSlippageSegmentItem, closeFn?: IDialogInstance['close']) => {
       console.log('Slippage saved:', item);
-      setSettings((prev) => ({
-        ...prev,
-        swapSlippagePercentageMode: item.key,
-        swapSlippagePercentageCustomValue:
-          item.key === ESwapSlippageSegmentKey.CUSTOM
-            ? item.value
-            : prev.swapSlippagePercentageCustomValue,
-      }));
+      updateSwapSlippageSettings({
+        setSettings,
+        mode: item.key,
+        customValue: item.value,
+      });
       onSlippageChange?.(item);
       if (closeFn) {
         void closeFn({ flag: 'save' });

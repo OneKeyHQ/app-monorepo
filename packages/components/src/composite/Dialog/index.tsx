@@ -23,7 +23,7 @@ import { FocusScope } from '@tamagui/focus-scope';
 import { setStringAsync } from 'expo-clipboard';
 import { isNil } from 'lodash';
 import { useIntl } from 'react-intl';
-import { Dimensions, Keyboard as NativeKeyboard } from 'react-native';
+import { Dimensions, Keyboard as NativeKeyboard, Platform } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -337,6 +337,7 @@ function DialogFrame({
   useInitialSafeAreaBottomInsetFallback = false,
   boundedSheetLayout = false,
   fixedHeaderFooterHeight,
+  anchorSheetContentToBottom,
 }: IDialogProps) {
   const intl = useIntl();
   // A dialog declared inside another overlay opens above it.
@@ -570,6 +571,11 @@ function DialogFrame({
     >
       {isBoundedDialogLayout ? (
         <BoundedDialogScrollLayout
+          keepAndroidResizeMode={
+            anchorSheetContentToBottom &&
+            platformEnv.isNativeAndroid &&
+            Number(Platform.Version) < 30
+          }
           keyboardPaddingBottom={
             isNativeCentered ? keyboardOffset : keyboardPaddingBottom
           }
@@ -662,6 +668,7 @@ function DialogFrame({
       isSheet={useSheetPresentation}
       iosSheetWithInlineKeyboard={iosSheetWithInlineKeyboard}
       sheetBodyHeight={measuresSheetBody ? sheetBodyHeight : 0}
+      anchorSheetContentToBottom={anchorSheetContentToBottom}
       bg={contentContainerBg}
       dismissOnOverlayPress={dismissOnOverlayPress}
       dismissOnBackPress={!disableSystemClose}

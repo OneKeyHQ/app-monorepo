@@ -30,6 +30,7 @@ const mockSafeAreaInsets = {
 const mockWindowDimensions = {
   current: { height: 844, width: 390, scale: 1, fontScale: 1 },
 };
+const mockAndroidApi = { current: 29 };
 const mockKeyboardAddListener = jest.fn(
   (
     _eventName: KeyboardEventName,
@@ -307,6 +308,11 @@ jest.mock('react-native', () => ({
       listener: (event: KeyboardEvent) => void,
     ) => mockKeyboardAddListener(eventName, listener),
   },
+  Platform: {
+    get Version() {
+      return mockAndroidApi.current;
+    },
+  },
   useWindowDimensions: () => mockWindowDimensions.current,
 }));
 
@@ -345,6 +351,7 @@ beforeEach(() => {
     scale: 1,
     fontScale: 1,
   };
+  mockAndroidApi.current = 29;
   jest.mocked(KeyboardController.setInputMode).mockClear();
   jest.mocked(KeyboardController.setDefaultMode).mockClear();
   mockKeyboardAddListener.mockClear();
@@ -780,6 +787,23 @@ describe('Dialog bounded sheet layout opt-in', () => {
         .getAttribute('data-max-height'),
     ).toBe('309');
   });
+
+  it.each([26, 29, 30])(
+    'keeps resize mode for anchored sheets only before Android 11 (API %i)',
+    (api) => {
+      platformEnv.isNativeAndroid = true;
+      platformEnv.isNativeIOS = false;
+      mockAndroidApi.current = api;
+      const { unmount } = render(
+        <DialogContainer {...boundedDialogProps} anchorSheetContentToBottom />,
+      );
+      unmount();
+      const calls = api === 30 ? 1 : 0;
+      expect(KeyboardController.setInputMode).toHaveBeenCalledTimes(calls);
+      expect(KeyboardController.setDefaultMode).toHaveBeenCalledTimes(calls);
+      expect(mockKeyboardAddListener).not.toHaveBeenCalled();
+    },
+  );
 
   it('suspends Android window pan for bounded dialogs and restores it on unmount', () => {
     platformEnv.isNativeAndroid = true;

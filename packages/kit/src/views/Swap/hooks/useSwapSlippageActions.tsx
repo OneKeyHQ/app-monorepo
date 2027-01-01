@@ -11,16 +11,14 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type { ISwapSlippageSegmentItem } from '@onekeyhq/shared/types/swap/types';
-import {
-  ESwapDirectionType,
-  ESwapSlippageSegmentKey,
-} from '@onekeyhq/shared/types/swap/types';
+import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 
 import SlippageSettingDialog from '../../../components/SlippageSettingDialog';
 import {
   useSwapMevConfigAtom,
   useSwapSlippageDialogOpeningAtom,
 } from '../../../states/jotai/contexts/swap';
+import { updateSwapSlippageSettings } from '../utils/swapSlippageSettings';
 
 import { useSwapAddressInfo } from './useSwapAccount';
 import { useSwapSlippagePercentageModeInfo } from './useSwapState';
@@ -51,14 +49,11 @@ export function useSwapSlippageActions({
   const dialogRef = useRef<ReturnType<typeof Dialog.show> | null>(null);
   const slippageOnSave = useCallback(
     (item: ISwapSlippageSegmentItem, close: IDialogInstance['close']) => {
-      setSettings((v) => ({ ...v, swapSlippagePercentageMode: item.key }));
-      if (item.key === ESwapSlippageSegmentKey.CUSTOM) {
-        setSettings((v) => ({
-          ...v,
-          swapSlippagePercentageMode: item.key,
-          swapSlippagePercentageCustomValue: item.value,
-        }));
-      }
+      updateSwapSlippageSettings({
+        setSettings,
+        mode: item.key,
+        customValue: item.value,
+      });
       void close({ flag: 'save' });
     },
     [setSettings],

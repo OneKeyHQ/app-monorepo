@@ -1,9 +1,13 @@
 /** @jest-environment jsdom */
+import { useMemo } from 'react';
 import type { ReactNode } from 'react';
 
 import { act, render } from '@testing-library/react';
+import { Animated } from 'react-native';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import { useKeyboardTranslation } from '../../hooks/useKeyboardAnimation.native';
 
 import { OverlayDialogPresentation } from './OverlayDialogPresentation';
 
@@ -21,6 +25,9 @@ let mockPlatformOS = 'android';
 const mockSafeAreaInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 const mockContentFrame = { x: 0, y: 0, width: 1000, height: 800 };
 jest.mock('react-native', () => ({
+  Animated:
+    jest.requireActual<typeof import('react-native')>('react-native-web')
+      .Animated,
   View: ({ children }: { children?: ReactNode }) => children,
   Platform: {
     select: (spec: Record<string, unknown>) =>
@@ -28,6 +35,18 @@ jest.mock('react-native', () => ({
   },
   useWindowDimensions: () => ({ width: 1000, height: 800 }),
 }));
+const mockImeHeight = new Animated.Value(0);
+const mockImeProgress = new Animated.Value(0);
+jest.mock('react-native-keyboard-controller', () => ({
+  useKeyboardContext: () => ({
+    animated: { height: mockImeHeight, progress: mockImeProgress },
+  }),
+}));
+jest.mock('../../hooks/useKeyboardAnimation', () =>
+  jest.requireActual<typeof import('../../hooks/useKeyboardAnimation.native')>(
+    '../../hooks/useKeyboardAnimation.native',
+  ),
+);
 jest.mock('../../hooks/useLayout', () => ({
   useSafeAreaFrame: () => mockContentFrame,
   useSafeAreaInsets: () => mockSafeAreaInsets,
@@ -353,15 +372,17 @@ it('leaves an iOS global sheet to the width the overlay reports', () => {
   expect(mockSurfaceProps.width).toBeUndefined();
 });
 
-it('anchors an inline keyboard to the global iOS window with one bottom inset', () => {
-  nativeEnv.isNativeAndroid = false;
-  mockPlatformOS = 'ios';
-  mockSafeAreaInsets.bottom = 34;
+it.each(['ios', 'android'])('anchors the %s keyboard sheet', (os) => {
+  const android = os === 'android';
+  nativeEnv.isNativeAndroid = android;
+  mockPlatformOS = os;
+  mockSafeAreaInsets.bottom = android ? 48 : 34;
   const props = {
     ...dialogProps,
     isSheet: true,
     disableDrag: true,
-    iosSheetWithInlineKeyboard: true,
+    iosSheetWithInlineKeyboard: !android,
+    anchorSheetContentToBottom: android,
   };
   const view = render(<OverlayDialogPresentation {...props} />);
   expect(mockProps.scope).toBe('global');
@@ -378,7 +399,13 @@ it('anchors an inline keyboard to the global iOS window with one bottom inset', 
       collapsable: false,
     },
   });
-  expect(mockSurfaceProps.pb).toBe(34);
+  expect(mockSurfaceProps.pb).toBe(mockSafeAreaInsets.bottom);
+  if (android) {
+    expect(mockProps.animation?.enter).toMatchObject({ distance: 800 });
+    // Negative margins put the keyboard edge outside the native touch target.
+    expect(mockSurfaceProps).not.toHaveProperty('mb');
+    expect(mockSurfaceProps).toMatchObject({ maxHeight: 736 + 48 });
+  }
   const body = view.getByTestId('dialog-body');
   mockSafeAreaInsets.bottom = 0;
   view.rerender(<OverlayDialogPresentation {...props} sheetBodyHeight={816} />);
@@ -397,6 +424,7 @@ it.each(['ios', 'android', 'web'])(
       isSheet: true,
       disableDrag: true,
       iosSheetWithInlineKeyboard: os !== 'ios',
+      anchorSheetContentToBottom: os !== 'android',
     };
     const view = render(<OverlayDialogPresentation {...props} />);
     expect(mockProps.presentation).toBe('sheet');
@@ -404,13 +432,48 @@ it.each(['ios', 'android', 'web'])(
       <OverlayDialogPresentation
         {...props}
         iosSheetWithInlineKeyboard
+        anchorSheetContentToBottom
         page={pageScope}
       />,
     );
     expect(mockProps.presentation).toBe('sheet');
     expect(mockProps.scope).toBe('page');
+    view.rerender(
+      <OverlayDialogPresentation
+        {...props}
+        anchorSheetContentToBottom
+        disableDrag={false}
+      />,
+    );
+    expect(mockProps.presentation).toBe('sheet');
   },
 );
+
+it('keeps moving when the closing IME is shorter than the navigation bar', () => {
+  const Sheet = () => {
+    const translateY = useKeyboardTranslation(48);
+    const style = useMemo(
+      () => ({ transform: [{ translateY }] }),
+      [translateY],
+    );
+    return <Animated.View testID="sheet-position" style={style} />;
+  };
+  const view = render(<Sheet />);
+  for (const [progress, offset] of [
+    [1, -256],
+    [0.5, -128],
+    [0.125, -32],
+    [0, 0],
+  ]) {
+    act(() => {
+      mockImeHeight.setValue(-304 * progress);
+      mockImeProgress.setValue(progress);
+    });
+    expect(view.getByTestId('sheet-position').style.transform).toBe(
+      `translateY(${offset}px)`,
+    );
+  }
+});
 
 it('fits an Android global sheet to the app content beside a side navigation bar', () => {
   mockContentFrame.width = 952;

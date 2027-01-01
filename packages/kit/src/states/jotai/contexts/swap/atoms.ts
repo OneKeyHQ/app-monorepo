@@ -27,7 +27,10 @@ import {
   type ISwapProPositionsRuntimeData,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapProPositionsCacheUtils';
 import { isStockQuoteInputAmountMatched } from '@onekeyhq/kit/src/views/Swap/utils/swapStockTradeControl';
-import { useSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  type ISettingsAtom,
+  useSettingsAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { dangerAllNetworkRepresent } from '@onekeyhq/shared/src/config/presetNetworks';
@@ -326,7 +329,9 @@ export function useSwapToAnotherAccountSwitch() {
   return [enabled, setEnabled, resetRecipient] as const;
 }
 
-export function useSwapRecipientAddressSetting() {
+export function useSwapRecipientAddressSetting(
+  updateSettings?: (update: (prev: ISettingsAtom) => ISettingsAtom) => void,
+) {
   const [recipient, setRecipient] = useSwapToAnotherAccountAddressAtom();
   const [settings, setSettings] = useSettingsAtom();
   const isScoped = recipient.enabled !== undefined;
@@ -342,12 +347,12 @@ export function useSwapRecipientAddressSetting() {
           enabled: value || swapIncognitoMode ? prev.enabled : false,
         }));
       } else {
-        setSettings((prev) =>
+        (updateSettings ?? setSettings)((prev) =>
           buildSwapRecipientAddressSettingsUpdate(prev, value),
         );
       }
     },
-    [isScoped, setRecipient, setSettings, swapIncognitoMode],
+    [isScoped, setRecipient, setSettings, swapIncognitoMode, updateSettings],
   );
   return [visible, setVisible] as const;
 }

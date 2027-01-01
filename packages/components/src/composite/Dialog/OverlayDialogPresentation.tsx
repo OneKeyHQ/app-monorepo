@@ -5,12 +5,13 @@ import {
   DEFAULT_OVERLAY_ANIMATIONS,
   overlayStore,
 } from '@onekeyfe/react-native-native-overlay';
-import { Platform, View, useWindowDimensions } from 'react-native';
+import { Animated, Platform, View, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { useKeyboardTranslation } from '../../hooks/useKeyboardAnimation';
 import { useSafeAreaFrame, useSafeAreaInsets } from '../../hooks/useLayout';
 import { OVERLAY_SHEET_MAX_WIDTH } from '../../hooks/useOverlayWidthClass';
 import { useTheme } from '../../hooks/useStyle';
@@ -30,6 +31,7 @@ import type {
   IOverlayRequestDismissReason,
   IOverlaySheetOptions,
 } from '@onekeyfe/react-native-native-overlay';
+import type { LayoutChangeEvent } from 'react-native';
 
 const MAX_CONTENT_WIDTH = 400;
 const WINDOW_FRAME_STYLE = {
@@ -68,6 +70,7 @@ export interface IOverlayDialogPresentationProps extends PropsWithChildren {
   iosSheetWithInlineKeyboard?: boolean;
   /** Measured height of the sheet's dialog body (native sheets; 0 otherwise). */
   sheetBodyHeight?: number;
+  anchorSheetContentToBottom?: boolean;
   /** Theme token or literal color painted behind the sheet's content. */
   bg?: string;
   dismissOnOverlayPress: boolean;
@@ -86,6 +89,50 @@ export interface IOverlayDialogPresentationProps extends PropsWithChildren {
   testID?: string;
 }
 
+// Drive the lift on the native thread. The overlay must see a full-window
+// frame so it doesn't add its own clearance above the keyboard.
+function AndroidSheetFrame({
+  children,
+  color,
+}: PropsWithChildren<{ color: string }>) {
+  const { top, bottom } = useSafeAreaInsets();
+  const translation = useKeyboardTranslation(bottom);
+  const room = useMemo(() => new Animated.Value(0), []);
+  const style = useMemo(() => {
+    // Keep the top edge inside the safe area on short screens.
+    const y = Animated.add(room, translation).interpolate({
+      inputRange: [0, 1],
+      outputRange: [0, 1],
+      extrapolateLeft: 'clamp',
+    });
+    return { transform: [{ translateY: Animated.subtract(y, room) }] };
+  }, [room, translation]);
+  const onLayout = useCallback(
+    ({ nativeEvent }: LayoutChangeEvent) => {
+      room.setValue(Math.max(0, nativeEvent.layout.y - top));
+    },
+    [room, top],
+  );
+  const backgroundStyle = useMemo(
+    () =>
+      ({
+        position: 'absolute',
+        top: '100%',
+        width: '100%',
+        height: '100%',
+        backgroundColor: color,
+      }) as const,
+    [color],
+  );
+  return (
+    <Animated.View style={style} onLayout={onLayout}>
+      {children}
+      {/* Only the background extends under the IME during dismissal. */}
+      <View pointerEvents="none" style={backgroundStyle} />
+    </Animated.View>
+  );
+}
+
 /**
  * Renders a Dialog in the native overlay: a bottom sheet or a centered card
  * at `level`, instead of a Tamagui Sheet / Dialog portal.
@@ -95,6 +142,7 @@ export function OverlayDialogPresentation({
   level,
   isSheet,
   sheetBodyHeight = 0,
+  anchorSheetContentToBottom = false,
   iosSheetWithInlineKeyboard = false,
   bg,
   dismissOnOverlayPress,
@@ -160,22 +208,26 @@ export function OverlayDialogPresentation({
   );
   const { width: contentWidth } = useSafeAreaFrame();
   const { bottom: safeAreaBottom } = useSafeAreaInsets();
-  // UIKit can expand a system sheet when its text input focuses even
-  // though the keypad is already part of the measured React content.
+  // UIKit can expand a sheet with an inline keypad. On Android a fitted
+  // sheet resizes one layout behind the React content, separating the title
+  // from its surface. In both cases let React own the whole surface.
   const pinToWindow =
     isSheet &&
     !page &&
     disableDrag &&
-    iosSheetWithInlineKeyboard &&
-    platformEnv.isNativeIOS;
+    ((platformEnv.isNativeIOS && iosSheetWithInlineKeyboard) ||
+      (platformEnv.isNativeAndroid && anchorSheetContentToBottom));
+  const androidWindowSheet = pinToWindow && platformEnv.isNativeAndroid;
   const sheetPresentation = pinToWindow ? 'fullscreen' : 'sheet';
-  const sheetAnimation = useMemo(
-    () =>
-      pinToWindow
-        ? { enter: DEFAULT_OVERLAY_ANIMATIONS.sheet.enter }
-        : undefined,
-    [pinToWindow],
-  );
+  const sheetAnimation = useMemo(() => {
+    if (!pinToWindow) return undefined;
+    const { enter } = DEFAULT_OVERLAY_ANIMATIONS.sheet;
+    // The Android host can start before its child has a frame. Give it an
+    // off-screen origin even on the first layout with the keyboard open.
+    return {
+      enter: androidWindowSheet ? { ...enter, distance: windowHeight } : enter,
+    };
+  }, [androidWindowSheet, pinToWindow, windowHeight]);
   // iOS lays sheet content out at the width UIKit gives the sheet (the
   // overlay reports it). Android draws the sheet in the app's content view,
   // which stops at a side navigation bar, so cap the content there; the
@@ -293,9 +345,13 @@ export function OverlayDialogPresentation({
   const surface = isSheet ? (
     <ThemeableStack
       width={sheetWidth}
-      maxHeight={pinToWindow ? sheetMaxHeight : undefined}
+      maxHeight={
+        pinToWindow
+          ? sheetMaxHeight + (androidWindowSheet ? safeAreaBottom : 0)
+          : undefined
+      }
       bg={bg ?? '$bg'}
-      pb={sheetBottomInset}
+      pb={androidWindowSheet ? safeAreaBottom : sheetBottomInset}
       borderTopLeftRadius="$6"
       borderTopRightRadius="$6"
       borderCurve="continuous"
@@ -315,14 +371,18 @@ export function OverlayDialogPresentation({
   ) : null;
 
   const sheetContent = pinToWindow ? (
-    // Keep this full-window view in the native tree. The overlay uses
+    // Keep this wrapper in the native tree. The overlay uses
     // the frame of its direct child to determine keyboard avoidance.
     <View
       collapsable={false}
       pointerEvents="box-none"
       style={WINDOW_FRAME_STYLE}
     >
-      {surface}
+      {androidWindowSheet ? (
+        <AndroidSheetFrame color={surfaceColor}>{surface}</AndroidSheetFrame>
+      ) : (
+        surface
+      )}
     </View>
   ) : (
     surface
