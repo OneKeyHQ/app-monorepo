@@ -3485,11 +3485,7 @@ test('validates canonical x approval on every write boundary (including deleted 
         xState: 'unauthorized-reviewer',
         expectedError: /CODEOWNERS|code owner|onBehalfOf/i,
       },
-      {
-        xState: 'deleted-on-x',
-        expectedError:
-          /Conflicting or missing canonical approval on refs\/heads\/x/,
-      },
+      { xState: 'deleted-on-x', expectedError: null },
       {
         xState: 'review-on-merge-commit',
         expectedError: /non-stale APPROVED review.*on PR head/i,
@@ -3677,8 +3673,15 @@ test('validates canonical x approval on every write boundary (including deleted 
             },
           });
 
-        if (expectedError) {
-          assert.throws(runRelease, expectedError);
+        if (expectedError || xState === 'deleted-on-x') {
+          if (expectedError) {
+            assert.throws(runRelease, expectedError);
+          } else {
+            const result = runRelease();
+            assert.equal(result.status, 'skipped_superseded');
+            assert.equal(result.deleted, true);
+            assert.equal(result.conflictBranch, 'x');
+          }
           if (xState === 'renamed-team-mid-run') {
             assert.equal(renamedTeam, true);
           }

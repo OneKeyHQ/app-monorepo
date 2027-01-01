@@ -292,7 +292,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ inputs.platform != '' && fromJSON(format('["{0}"]', inputs.platform)) || fromJSON('["ios","android"]') }}
+        platform: ${{ fromJSON(inputs.platform == 'ios' && '["ios"]' || inputs.platform == 'android' && '["android"]' || inputs.platform == '' && '["ios","android"]' || '[]') }}
         node-version: [24.x]
 
     steps:
@@ -344,20 +344,11 @@ jobs:
           rm -rf "${RUNNER_TEMP}/private-fonts-artifact"
           echo "ONEKEY_PRIVATE_FONTS_DIR=$dir" >> "$GITHUB_ENV"
 
-      - name: Pin WORKFLOW_BUNDLE_VERSION from prepare job
-        # shared-env/action.yml reads WORKFLOW_BUNDLE_VERSION first (line ~117)
-        # before falling back to its own `date - epoch` computation. Seeding
-        # it here makes shared-env emit the unified value into BOTH the
-        # process env (BUILD_BUNDLE_VERSION) AND the on-disk `.env` file
-        # (BUNDLE_VERSION=…). Without this, .env would still receive a
-        # per-arm timestamp and the JS bundle's runtime `bundleVersion` would
-        # disagree with the artifact / Sentry release metadata.
-        run: |
-          echo "WORKFLOW_BUNDLE_VERSION=${{ needs.prepare-bundle-version.outputs.build_bundle_version }}" >> $GITHUB_ENV
-
       - name: Run Shared Env Setup
         uses: ./.github/actions/shared-env
         with:
+          build_number: ${{ inputs.build_number }}
+          build_bundle_version: ${{ needs.prepare-bundle-version.outputs.build_bundle_version }}
           checkout_ref: ${{ inputs.checkout_ref || '' }}
           env_file_name: '.env'
           sentry_project: 'react-native'
@@ -373,24 +364,11 @@ jobs:
 
       - name: 'Setup ENV'
         run: |
-          eval "$(node -e 'const v=require("./apps/desktop/package.json").version; console.log("pkg_version="+v)')"
-          echo '$pkg_version='$pkg_version
-          echo "PKG_VERSION=$pkg_version" >> $GITHUB_ENV
+          pkg_version=$(node -p "require('./apps/desktop/package.json').version")
+          [[ "$pkg_version" =~ ^[0-9A-Za-z.+_-]+$ ]] || { echo "::error::Invalid package version"; exit 1; }
+          printf 'PKG_VERSION=%s\n' "$pkg_version" >> "$GITHUB_ENV"
           artifacts_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          echo "ARTIFACTS_URL=$artifacts_url" >> $GITHUB_ENV
-          # Pull from the precursor `prepare-bundle-version` job so iOS and
-          # Android matrix arms share one value. The `Override params from
-          # caller` step below still wins for workflow_call invocations.
-          echo "BUILD_BUNDLE_VERSION=${{ needs.prepare-bundle-version.outputs.build_bundle_version }}" >> $GITHUB_ENV
-
-      - name: Override params from caller
-        if: ${{ inputs.build_number }}
-        run: |
-          echo "BUILD_NUMBER=${{ inputs.build_number }}" >> $GITHUB_ENV
-          echo "BUILD_BUNDLE_VERSION=${{ inputs.build_bundle_version }}" >> $GITHUB_ENV
-          # Also update .env file since shared-env already wrote the old values
-          sed -i "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=${{ inputs.build_bundle_version }}/" .env
-          sed -i "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=${{ inputs.build_number }}/" .env
+          echo "ARTIFACTS_URL=$artifacts_url" >> "$GITHUB_ENV"
 
       - name: Resolve branch and commit
         env:
@@ -406,8 +384,8 @@ jobs:
             BRANCH="$WR_BRANCH"
             COMMIT="$WR_COMMIT"
           else
-            BRANCH="${{ github.ref_name }}"
-            COMMIT="${{ github.sha }}"
+            BRANCH="$GITHUB_REF_NAME"
+            COMMIT="$GITHUB_SHA"
           fi
           # Validate commit SHA format to prevent env injection
           if [[ ! "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]]; then
@@ -435,8 +413,8 @@ jobs:
           # env var that cannot be reliably overridden via $GITHUB_ENV. Instead, set
           # WORKFLOW_GITHUB_SHA which takes priority in platformEnv.githubSHA.
           sed -i "s/^GITHUB_SHA=.*/GITHUB_SHA=$COMMIT/" .env
-          echo "GITHUB_SHA=$COMMIT" >> $GITHUB_ENV
-          echo "WORKFLOW_GITHUB_SHA=$COMMIT" >> $GITHUB_ENV
+          echo "GITHUB_SHA=$COMMIT" >> "$GITHUB_ENV"
+          echo "WORKFLOW_GITHUB_SHA=$COMMIT" >> "$GITHUB_ENV"
           echo "WORKFLOW_GITHUB_SHA=$COMMIT" >> .env
 
       - name: Setup Node
@@ -759,7 +737,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ inputs.platform != '' && fromJSON(format('["{0}"]', inputs.platform)) || fromJSON('["ios","android"]') }}
+        platform: ${{ fromJSON(inputs.platform == 'ios' && '["ios"]' || inputs.platform == 'android' && '["android"]' || inputs.platform == '' && '["ios","android"]' || '[]') }}
     steps:
       - name: Download QA upload metadata
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
