@@ -51,7 +51,11 @@ import {
   useFetchWalletsWithBoundStatus,
   useWalletBoundReferralCode,
 } from '../../hooks/useWalletBoundReferralCode';
-import { isBindWindowExpiredError } from '../../hooks/useWalletBoundReferralCode/referralBindStatusUtils';
+import {
+  isBindWindowExpiredError,
+  isSelectableToBind,
+} from '../../hooks/useWalletBoundReferralCode/referralBindStatusUtils';
+import { useAddReferralEvmAddress } from '../../hooks/useWalletBoundReferralCode/useAddReferralEvmAddress';
 import { ReferFriendsTestIDs } from '../../testIDs';
 import { formatInviteeDiscountFromConfig } from '../../utils';
 import { collapseNicknameMask } from '../../utils/inviterNickname';
@@ -116,9 +120,13 @@ function DetailRow({
 // rate paused meanwhile is still withdrawn rather than kept on a timeout.
 const RATE_RECHECK_TIMEOUT_MS = 30_000;
 
-// Set while a bind is in flight; the dialog refuses to close meanwhile, so
-// an accept cannot be half-declined by a swipe or the close button.
-export type IAcceptInviteCloseGuard = { isBinding: boolean };
+export type IAcceptInviteCloseGuard = {
+  // Set while a bind is in flight; the dialog refuses to close meanwhile, so
+  // an accept cannot be half-declined by a swipe or the close button.
+  isBinding: boolean;
+  // Set as soon as the dialog starts to close, before it unmounts.
+  isClosing?: boolean;
+};
 
 // A dead code: no wallet or rate to read, so none of the bind hooks mount.
 export function InvalidInviteDialogContent({
@@ -159,7 +167,9 @@ export function AcceptInviteDialogContent({
   isPerpsInvite,
   lookup,
   initialPostConfig,
+  initialWalletId,
   closeGuard,
+  onReopen,
 }: {
   referralCode: string;
   // The link opened Perps: a bound invite also stores the code for Perps.
@@ -167,7 +177,11 @@ export function AcceptInviteDialogContent({
   // Read before the dialog opens, so the header is final on first paint.
   lookup: IInviteCodeLookupResult;
   initialPostConfig: IInvitePostConfig | undefined;
+  // The wallet to start on, when it can be selected.
+  initialWalletId?: string;
   closeGuard: IAcceptInviteCloseGuard;
+  // Opens the same invite again on this wallet, after the dialog stepped aside.
+  onReopen: (walletId: string) => void;
 }) {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -212,7 +226,7 @@ export function AcceptInviteDialogContent({
   const { walletsWithStatus, isWalletReadFailed, refreshWalletsWithStatus } =
     useFetchWalletsWithBoundStatus();
 
-  const [pickedWalletId, setPickedWalletId] = useState<string | undefined>();
+  const [pickedWalletId, setPickedWalletId] = useState(initialWalletId);
   // Tied to the wallet it was about: a refresh can move the selection or
   // leave nothing to bind, and the message must not outlive that.
   const [bindError, setBindError] = useState<
@@ -245,8 +259,10 @@ export function AcceptInviteDialogContent({
   // selected wallet and a ready dialog always has an account to sign with.
   const walletInfo =
     viewState.kind === 'ready' ? viewState.walletInfo : undefined;
-  const selectedWalletId = walletInfo?.walletId;
-  const selectedWallet = walletInfo?.wallet;
+  const walletToAddAddress =
+    viewState.kind === 'needsAddress' ? viewState.wallet : undefined;
+  const selectedWallet = walletInfo?.wallet ?? walletToAddAddress;
+  const selectedWalletId = selectedWallet?.id;
   const { navigationToMessageConfirmAsync } = useSignatureConfirm({
     accountId: walletInfo?.accountId ?? '',
     networkId: walletInfo?.networkId ?? '',
@@ -259,7 +275,7 @@ export function AcceptInviteDialogContent({
         value: item.wallet.id,
         leading: <WalletAvatar wallet={item.wallet} size="$6" />,
         description: getWalletStatusLabel(item.status),
-        disabled: item.status !== 'bindable',
+        disabled: !isSelectableToBind(item.status),
       })),
     [getWalletStatusLabel, walletsWithStatus],
   );
@@ -352,6 +368,34 @@ export function AcceptInviteDialogContent({
       refreshWalletsWithStatus,
       walletInfo,
     ],
+  );
+
+  const { addEvmAddress, isAdding: isAddingAddress } =
+    useAddReferralEvmAddress();
+  const handleAddAddress: IOnDialogConfirm = useCallback(
+    async ({ preventClose }) => {
+      if (walletToAddAddress) {
+        // Creating the address can open a page (a Keystone scan), which this
+        // global dialog would cover: it steps aside first, like for a
+        // signature, and the invite comes back on the same wallet whether the
+        // address was added or not.
+        let isDialogClosed = false;
+        await addEvmAddress({
+          wallet: walletToAddAddress,
+          // Closing the dialog declines: nothing is added or opened again.
+          isActive: () => !closeGuard.isClosing,
+          beforeCreate: async () => {
+            isDialogClosed = true;
+            await dialogInstance.close();
+          },
+        });
+        if (isDialogClosed) {
+          onReopen(walletToAddAddress.id);
+        }
+      }
+      preventClose();
+    },
+    [addEvmAddress, closeGuard, dialogInstance, onReopen, walletToAddAddress],
   );
 
   const handleCreateWallet: IOnDialogConfirm = useCallback(
@@ -477,6 +521,7 @@ export function AcceptInviteDialogContent({
         />
       );
       break;
+    case 'needsAddress':
     case 'ready':
     default: {
       const canPickWallet = walletItems.length > 1;
@@ -518,7 +563,7 @@ export function AcceptInviteDialogContent({
           title={intl.formatMessage({ id: ETranslations.global_select_wallet })}
           items={walletItems}
           value={selectedWalletId}
-          disabled={isBinding}
+          disabled={isBinding || isAddingAddress}
           onChange={(walletId) => {
             if (typeof walletId === 'string') {
               setPickedWalletId(walletId);
@@ -530,6 +575,20 @@ export function AcceptInviteDialogContent({
       ) : (
         trigger
       );
+      if (walletToAddAddress) {
+        notice = intl.formatMessage({ id: ETranslations.wallet_no_address });
+        footer = (
+          <Dialog.Footer
+            showCancelButton={false}
+            onConfirm={handleAddAddress}
+            onConfirmText={intl.formatMessage({
+              id: ETranslations.referral_add_eth_address__action,
+            })}
+            confirmButtonProps={{ loading: isAddingAddress }}
+          />
+        );
+        break;
+      }
       footer = (
         <Dialog.Footer
           showCancelButton={false}

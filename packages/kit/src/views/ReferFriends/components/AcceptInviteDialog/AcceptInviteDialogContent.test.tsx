@@ -14,6 +14,8 @@ import {
 } from './acceptedPerpsInvite';
 import { AcceptInviteDialogContent } from './AcceptInviteDialogContent';
 
+import type { IAcceptInviteCloseGuard } from './AcceptInviteDialogContent';
+
 type IConfirmBindParams = {
   referralCode: string;
   walletInfo: { walletId: string };
@@ -21,6 +23,7 @@ type IConfirmBindParams = {
   onSuccess?: () => void;
 };
 type IFooterProps = {
+  onConfirmText?: string;
   onConfirm?: (params: {
     preventClose: () => void;
     close: () => Promise<void>;
@@ -39,6 +42,20 @@ const mockPushModal = jest.fn<void, unknown[]>();
 let mockFooterProps: IFooterProps | undefined;
 // `false`: no wallet at all, so the dialog offers "Create Wallet".
 let mockHasBindableWallet = true;
+// A third-party wallet without an EVM address, as the only wallet.
+let mockNoAddressWallet: { id: string; name: string } | undefined;
+const mockCloseDialog = jest.fn(async () => undefined);
+const mockAddEvmAddress = jest.fn<
+  Promise<boolean>,
+  [
+    {
+      wallet: { id: string };
+      isActive?: () => boolean;
+      beforeCreate?: () => Promise<void>;
+    },
+  ]
+>();
+const mockReopen = jest.fn<void, [string]>();
 // The address the mocked wallet lookup binds the invite with.
 const BOUND_ADDRESS = '0x0000000000000000000000000000000000000001';
 
@@ -72,7 +89,7 @@ jest.mock('@onekeyhq/components', () => {
     Toast: { error: jest.fn(), success: jest.fn() },
     XStack: Container,
     YStack: Container,
-    useDialogInstance: () => ({ close: jest.fn(async () => undefined) }),
+    useDialogInstance: () => ({ close: mockCloseDialog }),
   };
 });
 
@@ -127,30 +144,49 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   },
 }));
 
+jest.mock(
+  '../../hooks/useWalletBoundReferralCode/useAddReferralEvmAddress',
+  () => ({
+    useAddReferralEvmAddress: () => ({
+      addEvmAddress: mockAddEvmAddress,
+      isAdding: false,
+    }),
+  }),
+);
+
 jest.mock('../../hooks/useWalletBoundReferralCode', () => {
   const wallet = { id: 'hd-1', name: 'Wallet 1' };
+  const getWallets = () => {
+    if (mockNoAddressWallet) {
+      return [
+        { wallet: mockNoAddressWallet, isBound: false, status: 'noAddress' },
+      ];
+    }
+    if (!mockHasBindableWallet) {
+      return [];
+    }
+    return [
+      {
+        wallet,
+        walletInfo: {
+          wallet,
+          walletId: 'hd-1',
+          accountId: "hd-1--m/44'/60'/0'/0/0",
+          address: '0x0000000000000000000000000000000000000001',
+          networkId: 'evm--1',
+          isBtcOnlyWallet: false,
+        },
+        isBound: false,
+        status: 'bindable',
+      },
+    ];
+  };
   return {
     useWalletBoundReferralCode: () => ({
       confirmBindReferralCode: mockConfirmBindReferralCode,
     }),
     useFetchWalletsWithBoundStatus: () => ({
-      walletsWithStatus: mockHasBindableWallet
-        ? [
-            {
-              wallet,
-              walletInfo: {
-                wallet,
-                walletId: 'hd-1',
-                accountId: "hd-1--m/44'/60'/0'/0/0",
-                address: '0x0000000000000000000000000000000000000001',
-                networkId: 'evm--1',
-                isBtcOnlyWallet: false,
-              },
-              isBound: false,
-              status: 'bindable',
-            },
-          ]
-        : [],
+      walletsWithStatus: getWallets(),
       isWalletReadFailed: false,
       refreshWalletsWithStatus: jest.fn(),
     }),
@@ -161,14 +197,21 @@ jest.mock('./InviterAvatar', () => ({
   InviterAvatar: () => null,
 }));
 
-async function acceptInvite({ isPerpsInvite }: { isPerpsInvite: boolean }) {
+async function acceptInvite({
+  isPerpsInvite,
+  closeGuard = { isBinding: false },
+}: {
+  isPerpsInvite: boolean;
+  closeGuard?: IAcceptInviteCloseGuard;
+}) {
   render(
     <AcceptInviteDialogContent
       referralCode="R7EKUT"
       isPerpsInvite={isPerpsInvite}
       lookup={{ validity: 'valid', profile: null }}
       initialPostConfig={undefined}
-      closeGuard={{ isBinding: false }}
+      closeGuard={closeGuard}
+      onReopen={mockReopen}
     />,
   );
   const preventClose = jest.fn();
@@ -267,6 +310,7 @@ async function createWallet({ isPerpsInvite }: { isPerpsInvite: boolean }) {
       lookup={{ validity: 'valid', profile: null }}
       initialPostConfig={undefined}
       closeGuard={{ isBinding: false }}
+      onReopen={mockReopen}
     />,
   );
   const close = jest.fn(async () => undefined);
@@ -308,5 +352,63 @@ describe('AcceptInviteDialogContent create wallet', () => {
     expect(mockPushModal).toHaveBeenCalledTimes(1);
     expect(claimPerpsInviteForWalletSetup('setup-1')).toBeUndefined();
     expect(mockSetAcceptedPerpsInviteCode).not.toHaveBeenCalled();
+  });
+});
+
+describe('AcceptInviteDialogContent without an EVM address', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockFooterProps = undefined;
+    mockNoAddressWallet = { id: 'hw-ledger', name: 'Ledger' };
+  });
+
+  afterEach(() => {
+    mockNoAddressWallet = undefined;
+  });
+
+  it.each([true, false])(
+    'steps aside to add the address, then opens the invite again on that wallet (added: %s)',
+    async (isAdded) => {
+      mockAddEvmAddress.mockImplementationOnce(async ({ beforeCreate }) => {
+        await beforeCreate?.();
+        expect(mockCloseDialog).toHaveBeenCalledTimes(1);
+        expect(mockReopen).not.toHaveBeenCalled();
+        return isAdded;
+      });
+
+      await acceptInvite({ isPerpsInvite: true });
+
+      expect(mockFooterProps?.onConfirmText).toBe(
+        'referral_add_eth_address__action',
+      );
+      expect(mockAddEvmAddress).toHaveBeenCalledWith(
+        expect.objectContaining({ wallet: mockNoAddressWallet }),
+      );
+      expect(mockReopen).toHaveBeenCalledWith('hw-ledger');
+      expect(mockConfirmBindReferralCode).not.toHaveBeenCalled();
+    },
+  );
+
+  it('stops once the user starts closing the dialog', async () => {
+    const closeGuard: IAcceptInviteCloseGuard = { isBinding: false };
+    mockAddEvmAddress.mockResolvedValueOnce(false);
+
+    await acceptInvite({ isPerpsInvite: false, closeGuard });
+
+    const { isActive } = mockAddEvmAddress.mock.calls[0][0];
+    expect(isActive?.()).toBe(true);
+    // Still mounted while the dialog slides out.
+    closeGuard.isClosing = true;
+    expect(isActive?.()).toBe(false);
+  });
+
+  it('stays open when the Ethereum app install is declined', async () => {
+    mockAddEvmAddress.mockResolvedValueOnce(false);
+
+    const { preventClose } = await acceptInvite({ isPerpsInvite: false });
+
+    expect(preventClose).toHaveBeenCalled();
+    expect(mockCloseDialog).not.toHaveBeenCalled();
+    expect(mockReopen).not.toHaveBeenCalled();
   });
 });

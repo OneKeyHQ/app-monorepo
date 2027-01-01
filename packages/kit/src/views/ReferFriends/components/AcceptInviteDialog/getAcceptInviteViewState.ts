@@ -1,10 +1,10 @@
+import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import type { IInviteCodeValidity } from '@onekeyhq/shared/src/referralCode/type';
 
+import { findWalletToBind } from '../../hooks/useWalletBoundReferralCode/referralBindStatusUtils';
+
 import type { IReferralCodeWalletInfo } from '../../hooks/useWalletBoundReferralCode/types';
-import type {
-  IWalletWithCheckedBindStatus,
-  IWalletWithReferralBindStatus,
-} from '../../hooks/useWalletBoundReferralCode/useFetchWalletsWithBoundStatus';
+import type { IWalletWithReferralBindStatus } from '../../hooks/useWalletBoundReferralCode/useFetchWalletsWithBoundStatus';
 
 export type IAcceptInviteViewState =
   | { kind: 'loading' }
@@ -19,6 +19,8 @@ export type IAcceptInviteViewState =
   // No wallet can bind as far as we know, but the wallet list or a wallet's
   // account could not be read, so one that can bind may be missing.
   | { kind: 'walletsUnavailable' }
+  // Third-party hardware that can bind once its first EVM address is added.
+  | { kind: 'needsAddress'; wallet: IDBWallet }
   // Carries the account read with the list, so binding never waits on (or
   // fails in) a second read.
   | { kind: 'ready'; walletId: string; walletInfo: IReferralCodeWalletInfo };
@@ -49,10 +51,9 @@ export function getAcceptInviteViewState({
       ? { kind: 'walletsUnavailable' }
       : { kind: 'loading' };
   }
-  const bindable = walletsWithStatus.filter(
-    (item): item is IWalletWithCheckedBindStatus => item.status === 'bindable',
-  );
-  if (bindable.length === 0) {
+  // A retry comes before adding an address too: without the statuses, that
+  // would not get the wallet any further.
+  if (!walletsWithStatus.some((item) => item.status === 'bindable')) {
     if (walletsWithStatus.some((item) => item.status === 'unknown')) {
       return { kind: 'statusUnavailable' };
     }
@@ -61,6 +62,14 @@ export function getAcceptInviteViewState({
     if (isWalletReadFailed) {
       return { kind: 'walletsUnavailable' };
     }
+  }
+  // The wallet the user picked, else the active one, else the first that
+  // can bind. A pick that stops being bindable after a refresh falls through.
+  const selected = findWalletToBind(walletsWithStatus, [
+    pickedWalletId,
+    activeWalletId,
+  ]);
+  if (!selected) {
     if (walletsWithStatus.length === 0) {
       return { kind: 'noWallet' };
     }
@@ -69,12 +78,9 @@ export function getAcceptInviteViewState({
     }
     return { kind: 'notApplicable' };
   }
-  // The wallet the user picked, else the active one, else the first that
-  // can bind. A pick that stops being bindable after a refresh falls through.
-  const selected =
-    bindable.find((item) => item.wallet.id === pickedWalletId) ??
-    bindable.find((item) => item.wallet.id === activeWalletId) ??
-    bindable[0];
+  if (selected.status === 'noAddress') {
+    return { kind: 'needsAddress', wallet: selected.wallet };
+  }
   return {
     kind: 'ready',
     walletId: selected.wallet.id,

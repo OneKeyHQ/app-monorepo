@@ -1,4 +1,5 @@
 import { Dialog } from '@onekeyhq/components';
+import type { IDialogInstance } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
@@ -25,12 +26,16 @@ export type { IAcceptInvitePrefetch } from './acceptInvitePrefetch';
 export function showAcceptInviteDialog({
   referralCode,
   isPerpsInvite,
-  prefetched: { lookup, postConfig },
+  prefetched,
+  walletId,
 }: {
   referralCode: string;
   isPerpsInvite: boolean;
   prefetched: IAcceptInvitePrefetch;
-}) {
+  // The wallet to start on instead of the active one.
+  walletId?: string;
+}): IDialogInstance {
+  const { lookup, postConfig } = prefetched;
   if (lookup.validity === 'invalid') {
     return Dialog.show({
       testID: 'accept-referral-invite-dialog',
@@ -41,6 +46,9 @@ export function showAcceptInviteDialog({
   return Dialog.show({
     testID: 'accept-referral-invite-dialog',
     onBeforeClose: () => !closeGuard.isBinding,
+    onCloseStart: () => {
+      closeGuard.isClosing = true;
+    },
     renderContent: (
       <AccountSelectorProviderMirror
         config={{
@@ -54,7 +62,16 @@ export function showAcceptInviteDialog({
           isPerpsInvite={isPerpsInvite}
           lookup={lookup}
           initialPostConfig={postConfig}
+          initialWalletId={walletId}
           closeGuard={closeGuard}
+          onReopen={(reopenWalletId) => {
+            showAcceptInviteDialog({
+              referralCode,
+              isPerpsInvite,
+              prefetched,
+              walletId: reopenWalletId,
+            });
+          }}
         />
       </AccountSelectorProviderMirror>
     ),

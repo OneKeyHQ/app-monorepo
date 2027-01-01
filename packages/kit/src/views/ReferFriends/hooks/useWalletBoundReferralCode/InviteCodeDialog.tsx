@@ -36,17 +36,20 @@ import type { IReferralBindSource } from '@onekeyhq/shared/src/logger/scopes/ref
 
 import { ReferFriendsTestIDs } from '../../testIDs';
 
+import { AddEvmAddressFooter } from './AddEvmAddressFooter';
 import {
   AllWalletsBoundEmpty,
   AllWalletsUnavailableEmpty,
 } from './AllWalletsBoundEmpty';
-import { NoEvmAddressHint } from './NoEvmAddressHint';
 import { NoWalletEmpty } from './NoWalletEmpty';
-import { isBindWindowExpiredError } from './referralBindStatusUtils';
+import {
+  findWalletToBind,
+  isBindWindowExpiredError,
+  isSelectableToBind,
+} from './referralBindStatusUtils';
 import { useFetchWalletsWithBoundStatus } from './useFetchWalletsWithBoundStatus';
 
 import type { IReferralCodeWalletInfo } from './types';
-import type { IWalletReferralBindListStatus } from './useFetchWalletsWithBoundStatus';
 
 // Upper bound on holding the invite hint back for the configured rebate. A
 // cached config answers at once; a fresh install has to fetch, and past this
@@ -56,13 +59,6 @@ const INVITEE_DISCOUNT_WAIT_MS = 1500;
 // Upper bound on waiting for a startup install-referrer capture still in
 // flight when the dialog opens.
 const INSTALL_REFERRAL_CAPTURE_WAIT_MS = 10_000;
-
-// Bound, past the bind window or of unknown status: listed but cannot be
-// selected. A wallet without an EVM address stays selectable: the line under
-// the selector offers to add it, and Apply stays off until it can bind.
-function isSelectableToBind(status: IWalletReferralBindListStatus) {
-  return status === 'bindable' || status === 'noAddress';
-}
 
 export function InviteCodeDialog({
   wallet,
@@ -230,21 +226,12 @@ export function InviteCodeDialog({
     wallet?.id,
   );
   // Entries with no wallet in hand (the referral page's own prompts) start on
-  // the preferred wallet if it can bind or only needs an address, otherwise
-  // the first that can bind, then the first that only needs an address.
+  // the preferred wallet when it can be selected.
   const selectedWalletId = useMemo(() => {
     if (pickedWalletId || !walletsWithStatus) {
       return pickedWalletId;
     }
-    return (
-      walletsWithStatus.find(
-        (item) =>
-          item.wallet.id === preferredWalletId &&
-          isSelectableToBind(item.status),
-      ) ??
-      walletsWithStatus.find((item) => item.status === 'bindable') ??
-      walletsWithStatus.find((item) => item.status === 'noAddress')
-    )?.wallet.id;
+    return findWalletToBind(walletsWithStatus, [preferredWalletId])?.wallet.id;
   }, [pickedWalletId, preferredWalletId, walletsWithStatus]);
 
   // Get the selected wallet object
@@ -277,7 +264,7 @@ export function InviteCodeDialog({
         });
       } else if (item.status === 'noAddress') {
         description = intl.formatMessage({
-          id: ETranslations.referral_perks_no_evm__title,
+          id: ETranslations.wallet_no_address,
         });
       }
       return {
@@ -558,23 +545,11 @@ export function InviteCodeDialog({
               </SizableText>
             );
           }
-          if (isSelectedWalletNoAddress && selectedWallet) {
+          if (isSelectedWalletNoAddress) {
             return (
-              <NoEvmAddressHint
-                // One per wallet: picking another stops a flow that has not
-                // created the address yet.
-                key={selectedWallet.id}
-                wallet={selectedWallet}
-                // Not gated on focus: a QR wallet's scan page may still be
-                // closing when the address lands.
-                onCreated={() => {
-                  // Stays on this wallet whatever its new status turns out
-                  // to be, instead of moving to another that can bind. One
-                  // picked while the address was being added is kept.
-                  setSelectedWalletId((picked) => picked ?? selectedWallet.id);
-                  return refreshWalletsWithStatus({ alwaysSetState: true });
-                }}
-              />
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {intl.formatMessage({ id: ETranslations.wallet_no_address })}
+              </SizableText>
             );
           }
           if (isSelectedWalletStatusUnknown) {
@@ -644,18 +619,36 @@ export function InviteCodeDialog({
           })}
         </SizableText>
       </YStack>
-      <Dialog.Footer
-        showCancelButton={false}
-        onConfirm={handleConfirm}
-        onConfirmText={intl.formatMessage({
-          id: ETranslations.referral_apply_referral_code_apply,
-        })}
-        confirmButtonProps={{
-          // Only a selected row that can bind right now, the same row Apply
-          // signs with.
-          disabled: !walletInfo,
-        }}
-      />
+      {isSelectedWalletNoAddress && selectedWallet ? (
+        <AddEvmAddressFooter
+          // One per wallet: picking another stops a flow that has not created
+          // the address yet.
+          key={selectedWallet.id}
+          wallet={selectedWallet}
+          // Not gated on focus: a QR wallet's scan page may still be closing
+          // when the address lands.
+          onCreated={() => {
+            // Stays on this wallet whatever its new status turns out to be,
+            // instead of moving to another that can bind. One picked while the
+            // address was being added is kept.
+            setSelectedWalletId((picked) => picked ?? selectedWallet.id);
+            return refreshWalletsWithStatus({ alwaysSetState: true });
+          }}
+        />
+      ) : (
+        <Dialog.Footer
+          showCancelButton={false}
+          onConfirm={handleConfirm}
+          onConfirmText={intl.formatMessage({
+            id: ETranslations.referral_apply_referral_code_apply,
+          })}
+          confirmButtonProps={{
+            // Only a selected row that can bind right now, the same row Apply
+            // signs with.
+            disabled: !walletInfo,
+          }}
+        />
+      )}
     </YStack>
   );
 }

@@ -43,6 +43,10 @@ function ready(id: string) {
   return { kind: 'ready', walletId: id, walletInfo: walletInfo(id) };
 }
 
+function needsAddress(id: string) {
+  return { kind: 'needsAddress', wallet: { id, name: id } };
+}
+
 const base = {
   validity: 'valid' as const,
   isWalletReadFailed: false,
@@ -84,21 +88,46 @@ describe('getAcceptInviteViewState', () => {
     ).toEqual(ready('a'));
   });
 
-  // A Ledger with only Bitcoin has no EVM address: not a failed read.
-  it('treats a wallet without an EVM address as not eligible', () => {
-    expect(
-      getAcceptInviteViewState({
-        ...base,
-        walletsWithStatus: [noAddressWallet('ledger')],
-      }),
-    ).toEqual({ kind: 'notApplicable' });
-    expect(
-      getAcceptInviteViewState({
-        ...base,
-        walletsWithStatus: [noAddressWallet('ledger'), wallet('a', 'bindable')],
-      }),
-    ).toEqual(ready('a'));
-  });
+  // A Ledger with only Bitcoin can bind once its EVM address is added.
+  it.each([
+    {
+      name: 'it is the only wallet',
+      wallets: [noAddressWallet('ledger')],
+      expected: needsAddress('ledger'),
+    },
+    {
+      name: 'no other wallet can bind',
+      wallets: [wallet('a', 'expired'), noAddressWallet('ledger')],
+      expected: needsAddress('ledger'),
+    },
+    {
+      name: 'it is the active wallet',
+      wallets: [wallet('a', 'bindable'), noAddressWallet('ledger')],
+      activeWalletId: 'ledger',
+      expected: needsAddress('ledger'),
+    },
+    {
+      name: 'another wallet can bind already',
+      wallets: [noAddressWallet('ledger'), wallet('a', 'bindable')],
+      expected: ready('a'),
+    },
+    {
+      name: 'another status failed to load',
+      wallets: [noAddressWallet('ledger'), wallet('a', 'unknown')],
+      expected: { kind: 'statusUnavailable' },
+    },
+  ])(
+    'handles a wallet without an EVM address when $name',
+    ({ wallets, activeWalletId, expected }) => {
+      expect(
+        getAcceptInviteViewState({
+          ...base,
+          walletsWithStatus: wallets,
+          activeWalletId,
+        }),
+      ).toEqual(expected);
+    },
+  );
 
   it('asks for a wallet when there is none', () => {
     expect(

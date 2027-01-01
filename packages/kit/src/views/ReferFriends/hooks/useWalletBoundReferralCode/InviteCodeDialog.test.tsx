@@ -51,7 +51,7 @@ const mockInviteCodeDialogBag = globalThis as typeof globalThis & {
         alwaysSetState?: boolean;
       }) => Promise<void>;
     };
-    noEvmAddressHintProps?: {
+    addEvmAddressFooterProps?: {
       wallet: IDBWallet;
       onCreated: () => Promise<unknown>;
     };
@@ -166,13 +166,13 @@ jest.mock('./useFetchWalletsWithBoundStatus', () => ({
   useFetchWalletsWithBoundStatus: () => getMockBag().fetchReturn,
 }));
 
-jest.mock('./NoEvmAddressHint', () => ({
-  NoEvmAddressHint: (props: {
+jest.mock('./AddEvmAddressFooter', () => ({
+  AddEvmAddressFooter: (props: {
     wallet: IDBWallet;
     onCreated: () => Promise<unknown>;
   }) => {
-    getMockBag().noEvmAddressHintProps = props;
-    return <div data-testid="no-evm-address-hint" />;
+    getMockBag().addEvmAddressFooterProps = props;
+    return <div data-testid="add-evm-address-footer" />;
   },
 }));
 
@@ -302,19 +302,20 @@ describe('InviteCodeDialog', () => {
     expect(getMockBag().selectProps?.items).toEqual([
       expect.objectContaining({
         value: 'hw-ledger',
-        description: 'referral_perks_no_evm__title',
-        // Selectable, so its "add the address" line can be reached.
+        description: 'wallet.no_address',
+        // Selectable, so its "add the address" button can be reached.
         disabled: false,
       }),
     ]);
-    expect(screen.getByTestId('no-evm-address-hint')).toBeTruthy();
-    expect(getMockBag().noEvmAddressHintProps?.wallet).toBe(ledger);
+    expect(screen.getByTestId('add-evm-address-footer')).toBeTruthy();
+    expect(getMockBag().addEvmAddressFooterProps?.wallet).toBe(ledger);
+    // The primary button is the next step: no disabled Apply next to it.
+    expect(screen.queryByTestId('confirm-button')).toBeNull();
     // Each field keeps its label: "Bind to" and "Code".
     expect(screen.getByText('referral.apply_referral_code_code')).toBeTruthy();
-    expect(getMockBag().footerProps?.confirmButtonProps?.disabled).toBe(true);
 
     // Adding the address re-reads the list, so the wallet can bind.
-    void getMockBag().noEvmAddressHintProps?.onCreated();
+    void getMockBag().addEvmAddressFooterProps?.onCreated();
     expect(refreshWalletsWithStatus).toHaveBeenCalledWith({
       alwaysSetState: true,
     });
@@ -436,8 +437,8 @@ describe('InviteCodeDialog', () => {
     );
 
     expect(getMockBag().selectProps?.value).toBe('hw-ledger');
-    expect(getMockBag().noEvmAddressHintProps?.wallet).toBe(ledger);
-    expect(getMockBag().footerProps?.confirmButtonProps?.disabled).toBe(true);
+    expect(getMockBag().addEvmAddressFooterProps?.wallet).toBe(ledger);
+    expect(screen.queryByTestId('confirm-button')).toBeNull();
   });
 
   // The wallet the dialog opened with is no longer in the list (e.g. a Bot
@@ -543,7 +544,7 @@ describe('InviteCodeDialog', () => {
     );
 
     await act(async () => {
-      await getMockBag().noEvmAddressHintProps?.onCreated();
+      await getMockBag().addEvmAddressFooterProps?.onCreated();
     });
     getMockBag().fetchReturn = {
       isLoading: false,
@@ -589,7 +590,7 @@ describe('InviteCodeDialog', () => {
     render(
       <InviteCodeDialog wallet={ledger} confirmBindReferralCode={jest.fn()} />,
     );
-    const onCreated = getMockBag().noEvmAddressHintProps?.onCreated;
+    const onCreated = getMockBag().addEvmAddressFooterProps?.onCreated;
     act(() => {
       getMockBag().selectProps?.onChange?.('hd-1');
     });
