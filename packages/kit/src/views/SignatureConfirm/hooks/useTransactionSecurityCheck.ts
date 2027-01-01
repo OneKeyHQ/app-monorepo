@@ -55,6 +55,7 @@ async function fetchTransactionSecurityCheck({
 }): Promise<ITransactionSecurityCheckResult | undefined> {
   try {
     if (encodedTxs?.length) {
+      // oxlint-disable-next-line typescript/return-await -- existing site, to be reviewed separately
       return runTransactionSecurityChecks(
         encodedTxs.map((encodedTx) => () => {
           if (!canAttemptTransactionSecurityEncodedTx(encodedTx.encodedTx)) {

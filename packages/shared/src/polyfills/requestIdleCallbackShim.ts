@@ -1,7 +1,7 @@
 // Safari < 18.4 does not support requestIdleCallback / cancelIdleCallback.
 // Provide a setTimeout-based fallback so call-sites work everywhere.
 
-// eslint-disable-next-line unicorn/prefer-global-this
+// eslint-disable-next-line unicorn/prefer-global-this, no-restricted-globals
 const _global = typeof globalThis !== 'undefined' ? globalThis : (self as any);
 
 if (typeof _global.requestIdleCallback !== 'function') {

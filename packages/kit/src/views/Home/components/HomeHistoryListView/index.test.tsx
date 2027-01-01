@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 
-import React, { StrictMode } from 'react';
+import * as React from 'react';
+import { StrictMode } from 'react';
 import type { ComponentType, PropsWithChildren } from 'react';
 
 import { HomeHistoryListView } from '.';

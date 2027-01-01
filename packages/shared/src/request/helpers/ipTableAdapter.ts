@@ -1438,6 +1438,7 @@ export function createIpTableAdapter(
         const path = buildRelativeSniPath(config.baseURL, url, config.params);
         targetUrl = `${baseUrlObj.origin}${path}`;
       } else {
+        // oxlint-disable-next-line typescript/return-await -- existing site, to be reviewed separately
         return callOriginalAdapter({
           config,
           isFallback: false,
@@ -1699,6 +1700,7 @@ export function createIpTableAdapter(
           );
         }
         // Let domain rejection reach the caller instead of the SNI catch below.
+        // oxlint-disable-next-line typescript/return-await -- the missing await is intentional
         return callOriginalAdapter({
           config,
           isFallback: true,

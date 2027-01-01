@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import React from 'react';
+import * as React from 'react';
 
 import {
   BaseNavigationContainer,

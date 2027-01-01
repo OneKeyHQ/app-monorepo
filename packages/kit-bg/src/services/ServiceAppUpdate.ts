@@ -1803,6 +1803,7 @@ class ServiceAppUpdate extends ServiceBase {
                         verifyErr,
                         'verifyPackage',
                       );
+                      // oxlint-disable-next-line typescript/return-await -- existing site, to be reviewed separately
                       return Machine.flow(
                         'CheckArtifact',
                         { code: verifyError.code },

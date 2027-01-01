@@ -63,6 +63,32 @@ const noRawError = {
   },
 };
 
+const noDefaultReactImport = {
+  meta: {
+    type: 'problem',
+    docs: {
+      description:
+        "Disallow the default React import, use named imports or 'import * as React'",
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      ImportDeclaration(node) {
+        if (
+          node.source.value === 'react' &&
+          node.specifiers[0]?.type === 'ImportDefaultSpecifier'
+        ) {
+          context.report({
+            node,
+            message: 'Default React import not allowed.',
+          });
+        }
+      },
+    };
+  },
+};
+
 const requireTestid = {
   meta: {
     type: 'suggestion',
@@ -901,6 +927,7 @@ const plugin = {
     'review-android-fabric-opacity': reviewAndroidFabricOpacity,
     'no-direct-runtime-require': noDirectRuntimeRequire,
     'no-raw-error': noRawError,
+    'no-default-react-import': noDefaultReactImport,
     'require-testid': requireTestid,
     'no-app-locale-main-thread': noAppLocaleMainThread,
     'no-non-worklet-call-in-worklet': noNonWorkletCallInWorklet,

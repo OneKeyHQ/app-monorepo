@@ -1269,6 +1269,7 @@ export function useBorrowApproval({
           const resetConfirmation = resetFirst
             ? createConfirmation(true)
             : undefined;
+          // oxlint-disable-next-line typescript/return-await -- existing site, to be reviewed separately
           return startApprovalTask({
             request,
             accountId: approveTarget.accountId,

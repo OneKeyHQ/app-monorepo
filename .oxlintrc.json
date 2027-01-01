@@ -498,18 +498,108 @@
     "react/iframe-missing-sandbox": "off",
     // Extending native prototypes is sometimes needed
     "no-extend-native": "off",
-    // Constant conditions may be intentional for development
-    "no-constant-condition": "off",
     // namespace import issues - too many false positives
     "import/namespace": "off",
     // Allow using Object.assign instead of spread syntax
     "prefer-object-spread": "off",
 
     // ============================================
+    // Bug-catching rules carried over from the removed ESLint config
+    // ============================================
+    "array-callback-return": ["error", { "allowImplicit": true }],
+    "default-case-last": "error",
+    "no-constant-condition": "error",
+    "no-prototype-builtins": "error",
+    // Browser globals that are easy to use by mistake for a missing local.
+    "no-restricted-globals": [
+      "error",
+      {
+        "name": "isFinite",
+        "message": "Use Number.isFinite instead"
+      },
+      {
+        "name": "isNaN",
+        "message": "Use Number.isNaN instead"
+      },
+      "addEventListener",
+      "blur",
+      "close",
+      "closed",
+      "confirm",
+      "defaultStatus",
+      "defaultstatus",
+      "event",
+      "external",
+      "find",
+      "focus",
+      "frameElement",
+      "frames",
+      "history",
+      "innerHeight",
+      "innerWidth",
+      "length",
+      "location",
+      "locationbar",
+      "menubar",
+      "moveBy",
+      "moveTo",
+      "name",
+      "onblur",
+      "onerror",
+      "onfocus",
+      "onload",
+      "onresize",
+      "onunload",
+      "open",
+      "opener",
+      "opera",
+      "outerHeight",
+      "outerWidth",
+      "pageXOffset",
+      "pageYOffset",
+      "parent",
+      "print",
+      "removeEventListener",
+      "resizeBy",
+      "resizeTo",
+      "screen",
+      "screenLeft",
+      "screenTop",
+      "screenX",
+      "screenY",
+      "scroll",
+      "scrollbars",
+      "scrollBy",
+      "scrollTo",
+      "scrollX",
+      "scrollY",
+      "self",
+      "status",
+      "statusbar",
+      "stop",
+      "toolbar",
+      "top"
+    ],
+    "no-unreachable-loop": "error",
+    "import/no-webpack-loader-syntax": "error",
+    "react/jsx-no-target-blank": ["error", { "enforceDynamicLinks": "always" }],
+    "react/no-danger": "error",
+    "typescript/restrict-plus-operands": "error",
+    // A promise returned without await skips the surrounding catch and finally.
+    "typescript/return-await": ["error", "error-handling-correctness-only"],
+    "jest/no-alias-methods": "error",
+    "jest/no-deprecated-functions": "error",
+    "jest/no-done-callback": "error",
+    "jest/no-jasmine-globals": "error",
+    "jest/no-mocks-import": "error",
+    "jest/no-test-prefixes": "error",
+
+    // ============================================
     // Custom OneKey rules (JS plugin)
     // ============================================
     // Enforce OneKeyLocalError/OneKeyError instead of raw Error
     "onekey/no-raw-error": "error",
+    "onekey/no-default-react-import": "error",
     // ============================================
     // Require testID prop on interactive components for QA automation
     "onekey/require-testid": "warn",
@@ -536,6 +626,11 @@
     {
       "files": ["packages/**/*", "apps/**/*"],
       "rules": { "onekey/no-direct-runtime-require": "error" }
+    },
+    {
+      // A relative path into another package would skip no-restricted-imports.
+      "files": ["packages/**/*.ts", "packages/**/*.tsx"],
+      "rules": { "import-js/no-relative-packages": "error" }
     },
     {
       // Standalone CLI SDK adapter loads the CommonJS entry point.
@@ -1048,9 +1143,7 @@
       }
     },
     {
-      "files": [
-        "packages/kit-bg/src/services/appUpdateStorage.ts"
-      ],
+      "files": ["packages/kit-bg/src/services/appUpdateStorage.ts"],
       "rules": {
         "onekey/no-direct-app-update-atom-write": "off"
       }
@@ -1066,7 +1159,8 @@
       "rules": {
         "onekey/no-new-simple-db-entity": "off",
         "onekey/no-new-persisted-jotai-atom": "off",
-        "onekey/no-direct-app-update-atom-write": "off"
+        "onekey/no-direct-app-update-atom-write": "off",
+        "import-js/no-relative-packages": "off"
       }
     },
     {
@@ -1075,6 +1169,9 @@
       "rules": {
         // Earlier Oxlint versions only ran this rule on TypeScript files.
         "no-use-before-define": "off",
+        "no-constant-condition": "off",
+        "no-restricted-globals": "off",
+        "onekey/no-default-react-import": "off",
         "typescript/no-floating-promises": "off",
         "typescript/consistent-type-imports": "off",
         "typescript/no-duplicate-enum-values": "off",
@@ -1095,6 +1192,11 @@
     }
   ],
   "settings": {
+    "import/resolver": {
+      "node": {
+        "extensions": [".mjs", ".js", ".jsx", ".json", ".ts", ".tsx", ".d.ts"]
+      }
+    },
     "react": {
       "formComponents": [],
       "linkComponents": [],

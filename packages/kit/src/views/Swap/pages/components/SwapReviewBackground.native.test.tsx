@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 // cspell:ignore skia
 
-import React from 'react';
+import * as React from 'react';
 
 import fs from 'node:fs';
 import path from 'node:path';

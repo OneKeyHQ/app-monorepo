@@ -829,6 +829,7 @@ export function useSpeedSwapActions(props: {
         const effectiveDeriveType =
           selectedReceivingDeriveType ?? defaultDeriveType ?? 'default';
 
+        // oxlint-disable-next-line typescript/return-await -- existing site, to be reviewed separately
         return backgroundApiProxy.serviceAccount.getNetworkAccount({
           accountId: account?.indexedAccount?.id
             ? undefined

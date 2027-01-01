@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import React from 'react';
+import * as React from 'react';
 
 import { act, render, renderHook } from '@testing-library/react';
 import { createStore } from 'jotai';
