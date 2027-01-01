@@ -68,7 +68,10 @@ import {
   formatBalance,
   numberFormat,
 } from '@onekeyhq/shared/src/utils/numberUtils';
-import { isUnsearchableInput } from '@onekeyhq/shared/src/utils/searchInputUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import {
   getSwapHistoryNetworkIdsToEnrich,
@@ -991,7 +994,9 @@ export default class ServiceSwap extends ServiceBase {
 
   @backgroundMethod()
   async fetchSwapTokens(params: IFetchTokensParams): Promise<ISwapToken[]> {
-    if (isUnsearchableInput(params.keywords)) {
+    if (
+      !canUseSearchText(params.keywords, ESearchTextUse.Token, params.networkId)
+    ) {
       return [];
     }
     const requestId = params.keywords ? params.searchRequestId : undefined;

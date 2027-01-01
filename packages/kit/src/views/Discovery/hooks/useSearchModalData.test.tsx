@@ -494,7 +494,7 @@ describe('useSearchModalData', () => {
     );
   });
 
-  it.each([WORD_LIST_TEXT, HEX_32])(
+  it.each([WORD_LIST_TEXT, `privateKey:${HEX_32}`])(
     'offers no web search for %s',
     async (text) => {
       const { result } = renderHook(() => useSearchModalData(text));
@@ -506,6 +506,16 @@ describe('useSearchModalData', () => {
       expect(result.current.searchList).toEqual([]);
     },
   );
+
+  it('offers a web search for a hash', async () => {
+    const { result } = renderHook(() => useSearchModalData(HEX_32));
+
+    await waitFor(() => {
+      expect(result.current.searchList).toEqual([
+        expect.objectContaining({ type: 'search-action' }),
+      ]);
+    });
+  });
 
   it('returns an empty search list for empty query', async () => {
     reviewControlMock.mockReturnValue(true);

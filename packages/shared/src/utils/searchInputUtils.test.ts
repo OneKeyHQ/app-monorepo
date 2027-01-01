@@ -1,7 +1,9 @@
 import { mnemonicToSeedSync, validateMnemonic } from 'bip39';
 import wordList from 'bip39/src/wordlists/english.json';
 
-import { isUnsearchableInput } from './searchInputUtils';
+import { getNetworkIdsMap } from '../config/networkIds';
+
+import { ESearchTextUse, canUseSearchText } from './searchInputUtils';
 
 /*
 yarn jest packages/shared/src/utils/searchInputUtils.test.ts
@@ -26,7 +28,16 @@ const SHARE_20 =
 const HEX_32 = `${'0'.repeat(63)}1`;
 const BASE58_64_BYTES = '4'.repeat(87);
 
-describe('isUnsearchableInput', () => {
+const USES = Object.values(ESearchTextUse);
+
+// Text either has every use or, as a list or an encoded value, none.
+function isUnsearchableInput(text: string | undefined): boolean {
+  const uses = USES.filter((use) => canUseSearchText(text, use));
+  expect([0, USES.length]).toContain(uses.length);
+  return uses.length === 0;
+}
+
+describe('canUseSearchText', () => {
   it('uses valid reference phrases', () => {
     expect(validateMnemonic(PHRASE_12)).toBe(true);
     expect(validateMnemonic(PHRASE_12_MIXED)).toBe(true);
@@ -78,6 +89,50 @@ describe('isUnsearchableInput', () => {
     }
   });
 
+  it('is true for 11 or 12 words with any two or three of them misspelled', () => {
+    for (const count of [11, 12]) {
+      for (let a = 0; a < count; a += 1) {
+        for (let b = a + 1; b < count; b += 1) {
+          for (let c = b; c < count; c += 1) {
+            const typed = words.slice(0, count);
+            for (const index of new Set([a, b, c])) {
+              typed[index] = `${typed[index]}xxxxxx`;
+            }
+            expect([typed, isUnsearchableInput(typed.join(' '))]).toEqual([
+              typed,
+              true,
+            ]);
+          }
+        }
+      }
+    }
+  });
+
+  const misspelled =
+    'legal winner thank year wave sausagge worth usefull legal winner thank yellow';
+  const spanish = `${'ábaco '.repeat(11)}abierto`;
+  const chinese = `${'的 '.repeat(11)}在`;
+  it.each([
+    ['one misspelled word', PHRASE_12_MIXED.replace('sausage', 'sausagge')],
+    ['two misspelled words', misspelled],
+    ['two misspelled words of 11', misspelled.replace(' yellow', '')],
+    ['another last word', PHRASE_12_MIXED.replace('yellow', 'zoo')],
+    ['lost line breaks', words.map((w, i) => `${i + 1}. ${w}`).join('')],
+    ['lost separators', words.join('')],
+    ['Chinese', chinese],
+    ['11 Chinese characters', chinese.replace(' 在', '')],
+    ['Chinese with full-width commas', chinese.split(' ').join('，')],
+    ['Spanish', spanish],
+    ['11 Spanish words', spanish.replace(' abierto', '')],
+    ['decomposed Spanish', spanish.normalize('NFD')],
+    ['French', `${'abaisser '.repeat(11)}abeille`],
+    ['Korean', `${'가격 '.repeat(11)}가능`],
+    ['decomposed Korean', `${'가격 '.repeat(11)}가능`.normalize('NFD')],
+    ['Japanese', `${'あいこくしん　'.repeat(11)}あおぞら`],
+  ])('is true for a list with %s', (_, text) => {
+    expect(isUnsearchableInput(text)).toBe(true);
+  });
+
   it('is true for every word of the list', () => {
     for (let index = 0; index + 12 <= wordList.length; index += 12) {
       expect(
@@ -91,13 +146,9 @@ describe('isUnsearchableInput', () => {
   });
 
   const values: [string, string][] = [
-    ['hex of 32 bytes', HEX_32],
-    ['hex of 32 bytes with 0x', `0x${HEX_32}`],
-    ['upper-case hex of 32 bytes', `0X${'AB'.repeat(32)}`],
     ['hex of 64 bytes', 'ab'.repeat(64)],
     ['compressed WIF', 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn'],
     ['WIF', '5HpHagT65TZzG1PH3CSu63k8DbpvD8s5ip4nEB3kEsreAnchuDf'],
-    ['base58 of 64 bytes', BASE58_64_BYTES],
     ['ed25519 with base58 of 64 bytes', `ed25519:${BASE58_64_BYTES}`],
     ...['xprv', 'yprv', 'zprv', 'tprv', 'uprv', 'vprv', 'Ltpv', 'dgpv'].map(
       (prefix): [string, string] => [
@@ -110,6 +161,10 @@ describe('isUnsearchableInput', () => {
     ['ed25519-priv', `ed25519-priv-0x${HEX_32}`],
     ['base32 with S', `S${'A'.repeat(55)}`],
     ['hex of 33 bytes with 00', `00${HEX_32}`],
+    [
+      'hex of a JSON object',
+      Buffer.from(JSON.stringify({ key: HEX_32 })).toString('hex'),
+    ],
   ];
 
   it.each(values)('is true for %s', (_, value) => {
@@ -126,6 +181,67 @@ describe('isUnsearchableInput', () => {
       expect([text, isUnsearchableInput(text)]).toEqual([text, true]);
     }
   });
+
+  // A hash, an address or a signature in one of these forms.
+  const networkIds = getNetworkIdsMap();
+  const { Local, Address, Token } = ESearchTextUse;
+  const plain: [string, string, ESearchTextUse[]][] = [
+    ['hex of 32 bytes', HEX_32, [Local, Address]],
+    ['hex of 32 bytes with 0x', `0x${HEX_32}`, [Local, Address, Token]],
+    ['upper-case hex', `0X${'AB'.repeat(32)}`, [Local, Address, Token]],
+    [
+      'hex without leading zeros',
+      `0x${'ab'.repeat(31)}`,
+      [Local, Address, Token],
+    ],
+    ['base58 of 64 bytes', BASE58_64_BYTES, [Local]],
+  ];
+
+  it.each(plain)('limits the uses of %s on its own', (_, value, expected) => {
+    for (const text of [value, ` ${value}\n`]) {
+      expect(USES.filter((use) => canUseSearchText(text, use))).toEqual(
+        expected,
+      );
+    }
+  });
+
+  it.each(plain)('is unsearchable for %s with other text', (_, value) => {
+    for (const text of [
+      `privateKey:${value}`,
+      `private key ${value}`,
+      `Private Key: ${value}`,
+      `"${value}"`,
+      `KEY=${value}`,
+      `{"key":"${value}"}`,
+      `\u200b${value}\u200b`,
+      `密钥：${value}。`,
+      `${value} ${value}`,
+    ]) {
+      expect([text, isUnsearchableInput(text)]).toEqual([text, true]);
+    }
+  });
+
+  it.each([
+    [networkIds.onekeyall, true, true],
+    [networkIds.apt, true, false],
+    ['starknet--mainnet', true, false],
+    ['nervos--mainnet', true, false],
+    ['near--0', false, true],
+    ['ada--0', false, true],
+    [networkIds.eth, false, false],
+    [networkIds.btc, false, false],
+    [networkIds.sol, false, false],
+    ['sui--mainnet', false, false],
+  ])(
+    'looks up a token by hex of 32 bytes on %s: with 0x %s, without %s',
+    (networkId, prefixed, bare) => {
+      expect(canUseSearchText(`0x${HEX_32}`, Token, networkId)).toBe(prefixed);
+      expect(canUseSearchText(HEX_32, Token, networkId)).toBe(bare);
+      expect(canUseSearchText(BASE58_64_BYTES, Token, networkId)).toBe(false);
+      expect(canUseSearchText('usdc', Token, networkId)).toBe(true);
+      expect(canUseSearchText(PHRASE_12, Token, networkId)).toBe(false);
+    },
+  );
 
   it.each([
     ['hex in groups', HEX_32.match(/.{8}/g)?.join(' ') ?? ''],
@@ -155,6 +271,7 @@ describe('isUnsearchableInput', () => {
     '1inch',
     // Addresses
     '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    `0x7b22${'0'.repeat(36)}`,
     '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa',
     'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
     'bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr',
@@ -174,6 +291,10 @@ describe('isUnsearchableInput', () => {
     // Transaction hash in a link
     `https://etherscan.io/tx/0x${'ab'.repeat(32)}`,
     `https://solscan.io/tx/${BASE58_64_BYTES}`,
+    `http://127.0.0.1:4000/tx/0x${'ab'.repeat(32)}`,
+    `10.0.0.5/tx/${BASE58_64_BYTES}`,
+    `http://[::1]:4000/tx/0x${'ab'.repeat(32)}`,
+    `localhost:4000/tx/0x${'ab'.repeat(32)}`,
     // Links and hosts
     'uniswap.org',
     'https://app.uniswap.org/swap?chain=mainnet',
@@ -183,6 +304,7 @@ describe('isUnsearchableInput', () => {
     // Several words, in the list or not
     'how to stake eth',
     'how to buy bitcoin with credit card',
+    'how to buy bitcoin with card',
     'connect hardware wallet to phone',
     'forgot my pin code',
     'what is the gas fee on arbitrum',
@@ -194,6 +316,13 @@ describe('isUnsearchableInput', () => {
     '比特币',
     '如何质押以太坊',
     '助记词 备份',
+    '如何备份助记词',
+    '怎么把比特币转到交易所呢',
+    '为什么我的钱包余额不显示',
+    '硬件钱包丢了以后怎么恢复',
+    'USDT 转 TRC20 的 手续费 是 多少',
+    'cómo puedo recuperar el acceso a mi cuenta de la cartera',
+    '비트코인 지갑 만드는 방법',
     'ビットコイン 価格',
     'как купить биткоин',
     '🚀 moon',

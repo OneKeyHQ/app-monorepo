@@ -77,7 +77,10 @@ import type {
 } from '@onekeyhq/shared/src/routes/universalSearch';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { isMarketSearchStockListing } from '@onekeyhq/shared/src/utils/marketSearchStock';
-import { isUnsearchableInput } from '@onekeyhq/shared/src/utils/searchInputUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
@@ -564,6 +567,7 @@ export function UniversalSearch({
 
   const searchInputRef = useRef<string>('');
   const getSearchInput = useCallback(() => searchInputRef.current, []);
+  const isInputRejectedRef = useRef(false);
 
   const effectivePrimaryTypes = useMemo(
     () =>
@@ -869,8 +873,12 @@ export function UniversalSearch({
 
   const handleTextChange = useDebouncedCallback(async (val: string) => {
     const input = val?.trim?.() || '';
-    // Every request, event and saved search of this page starts below.
-    if (isUnsearchableInput(input)) {
+    // Every request, event and saved search of this page starts below. The
+    // search bar can pass other spaces here than to handleChangeText.
+    if (
+      isInputRejectedRef.current ||
+      !canUseSearchText(input, ESearchTextUse.Local)
+    ) {
       return;
     }
     searchRunRef.current += 1;
@@ -1021,7 +1029,8 @@ export function UniversalSearch({
 
   const handleChangeText = useCallback((val: string) => {
     setSearchValue(val); // Update search value state immediately
-    if (isUnsearchableInput(val)) {
+    isInputRejectedRef.current = !canUseSearchText(val, ESearchTextUse.Local);
+    if (isInputRejectedRef.current) {
       // Drops the results of the text before it and shows "No results".
       searchInputRef.current = '';
       setSections([]);

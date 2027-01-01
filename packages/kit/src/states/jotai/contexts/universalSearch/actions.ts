@@ -3,6 +3,10 @@ import { useRef } from 'react';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ContextJotaiActionsBase } from '@onekeyhq/kit/src/states/jotai/utils/ContextJotaiActionsBase';
 import { memoFn } from '@onekeyhq/shared/src/utils/cacheUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 import type {
   IIUniversalRecentSearchItem,
   IUniversalSearchAtomData,
@@ -21,6 +25,14 @@ class ContextJotaiActionsRecentSearch extends ContextJotaiActionsBase {
 
   addIntoRecentSearchList = contextAtomMethod(
     (get, set, payload: IIUniversalRecentSearchItem) => {
+      // The shown text can be shortened; the one to fill in is not.
+      if (
+        [payload.text, String(payload.extra?.autoFillText ?? '')].some(
+          (text) => !canUseSearchText(text, ESearchTextUse.Name),
+        )
+      ) {
+        return;
+      }
       const prev = get(universalSearchAtom());
       // Normalize text for deduplication: trim and convert to lowercase
       const normalizedPayloadText = payload.text.trim().toLowerCase();

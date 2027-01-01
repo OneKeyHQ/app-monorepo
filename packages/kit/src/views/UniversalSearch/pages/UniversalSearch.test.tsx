@@ -134,7 +134,8 @@ jest.mock('@onekeyhq/components', () => {
         value={value}
         onChange={(event) => {
           onChangeText(event.target.value);
-          onSearchTextChange(event.target.value);
+          // Like the native search bar, which drops the spaces of an IME.
+          onSearchTextChange(event.target.value.replaceAll('\u2006', ''));
         }}
       />
     ),
@@ -705,8 +706,17 @@ describe('search text', () => {
     PHRASE.toUpperCase().split(' ').join(', '),
     PHRASE.split(' ').slice(0, 11).join(' '),
     PHRASE.replace('sausage', 'sausge'),
+    PHRASE.replace('sausage', 'sausagge').replace('useful', 'usefull'),
+    PHRASE.split(' ')
+      .map((word, index) => `${index + 1}. ${word}`)
+      .join(' '),
+    `${'的 '.repeat(11)}在`,
+    Array.from({ length: 5 }, () => 'apple').join('\u2006'),
+    `${'ábaco '.repeat(11)}abierto`,
+    `privateKey:${HEX_32}`,
+    `private key ${HEX_32}`,
+    `privateKey:${'4'.repeat(87)}`,
     `${'abandon '.repeat(23)}art`,
-    HEX_32,
     'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn',
     `xprv${'9s21ZrQH'.repeat(13)}`,
   ];
@@ -789,6 +799,45 @@ describe('search text', () => {
     ]);
   });
 
+  it('does not show a response that arrives after such text', async () => {
+    const responses: (() => void)[] = [];
+    const later = <T,>(value: T) =>
+      new Promise<T>((resolve) => {
+        responses.push(() => resolve(value));
+      });
+    mockSearch.mockImplementation(() =>
+      later({
+        [EUniversalSearchType.Perp]: {
+          items: [
+            {
+              type: EUniversalSearchType.Perp,
+              payload: { assetType: 'perps', name: 'UNI perp' },
+            } as IUniversalSearchPerp,
+          ],
+        },
+      }),
+    );
+    mockHelpCenterSearch.mockImplementation(() =>
+      later({ items: [helpCenterArticle] }),
+    );
+    render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
+    type('uniswap');
+    await settle();
+    expect(responses.length).toBeGreaterThan(1);
+    const sentBefore = mockSearch.mock.calls.length;
+
+    type(PHRASE);
+    responses.splice(0).forEach((respond) => respond());
+    await settle();
+
+    expect(responses).toEqual([]);
+    expect(mockSearch).toHaveBeenCalledTimes(sentBefore);
+    expect(screen.queryByText('UNI perp')).toBeNull();
+    expect(screen.queryByText('Backup article')).toBeNull();
+    expect(screen.getByText(ETranslations.global_no_results)).toBeTruthy();
+    expect(mockUniversalSearchQuery).not.toHaveBeenCalled();
+  });
+
   it.each([
     'usdc',
     'Lido Staked Ether',
@@ -797,7 +846,12 @@ describe('search text', () => {
     `https://etherscan.io/tx/${HEX_32}`,
     'app.uniswap.org',
     'how to buy bitcoin with credit card',
-    '如何质押以太坊',
+    '如何备份助记词',
+    '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+    `${HEX_32}::usdc::USDC`,
+    // The service and the stock list limit where these go.
+    HEX_32,
+    '4'.repeat(87),
   ])('searches %j and logs the query without it', async (text) => {
     render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
     type(text);

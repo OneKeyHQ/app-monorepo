@@ -199,6 +199,39 @@ export const sanitizeSensitiveNavigationBreadcrumb = <
   };
 };
 
+const REQUEST_BREADCRUMB_CATEGORIES = new Set(['fetch', 'xhr', 'http']);
+// 32 bytes in hex and 64 bytes in base58.
+const LONG_VALUES =
+  /\b(?:0x[0-9a-f]{41,64}|[0-9a-f]{64}|[1-9A-HJ-NP-Za-km-z]{85,88})\b/gi;
+
+// A request is named without its query, and a page without a long value in its
+// path.
+export const sanitizeBreadcrumbUrls = <
+  T extends { category?: string; data?: Record<string, unknown> },
+>(
+  breadcrumb: T,
+): T => {
+  if (!breadcrumb.data) {
+    return breadcrumb;
+  }
+  const {
+    'http.query': _query,
+    'http.fragment': _fragment,
+    ...data
+  } = breadcrumb.data;
+  const isRequest = REQUEST_BREADCRUMB_CATEGORIES.has(
+    breadcrumb.category ?? '',
+  );
+  for (const key of ['url', 'from', 'to']) {
+    const value = data[key];
+    if (typeof value === 'string') {
+      const url = isRequest ? value.split(/[?#]/)[0] : value;
+      data[key] = url.replace(LONG_VALUES, '****');
+    }
+  }
+  return { ...breadcrumb, data };
+};
+
 export type ISentrySanitizationErrorHandler = (
   errorMessage: string,
   stacktrace?: ISentrySanitizableStacktrace,
@@ -396,14 +429,16 @@ export const sanitizeSentryEvent = <T extends ISentrySanitizableEvent>(
   }
   // Filter out duplicate error messages and Lightning invoice decode URLs
   if (Array.isArray(event.breadcrumbs)) {
-    event.breadcrumbs = event.breadcrumbs.filter(
-      (e) =>
-        e.category !== 'sentry.event' &&
-        e.level !== 'error' &&
-        !/\/invoices\/decode\//i.test(
-          `${String(e.data?.url ?? '')} ${e.message ?? ''}`,
-        ),
-    );
+    event.breadcrumbs = event.breadcrumbs
+      .filter(
+        (e) =>
+          e.category !== 'sentry.event' &&
+          e.level !== 'error' &&
+          !/\/invoices\/decode\//i.test(
+            `${String(e.data?.url ?? '')} ${e.message ?? ''}`,
+          ),
+      )
+      .map(sanitizeBreadcrumbUrls);
   }
   return event;
 };

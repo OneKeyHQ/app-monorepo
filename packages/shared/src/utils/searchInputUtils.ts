@@ -1,41 +1,64 @@
 import wordList from 'bip39/src/wordlists/english.json';
 
+import {
+  IMPL_ADA,
+  IMPL_ALLNETWORKS,
+  IMPL_APTOS,
+  IMPL_CKB,
+  IMPL_NEAR,
+  IMPL_STARKNET,
+  SEPERATOR,
+} from '../engine/engineConsts';
+
 // cspell:ignore tpv dgpv nsec privkey
 
-// This many list words in a row are not a search. Ordinary text rarely has
-// five (about 0.5% of the sentences in the app's own English copy, nearly all
-// of them longer than a search), and a list of 11 words or more still has five
-// in a row with any one of them misspelled.
+// More list words in a row than this are not a search. Ordinary text rarely has
+// five (about 0.5% of the sentences in the app's own English copy).
 const MAX_LIST_WORDS_IN_A_ROW = 4;
 // The path of a link can be a title, so a link may have more.
 const MAX_LIST_WORDS_IN_A_ROW_IN_LINK = 10;
-// Text of this many short words and nothing else is not a search either,
-// whether or not the words are on the list.
-const MIN_SHORT_WORDS = 12;
-const SHORT_WORD = /^[a-z]{3,8}$/;
+// Nor are 11 words in a row of which any 8 are on the list, which allows for
+// three misspelled ones.
+const LIST_WORDS_WINDOW = 11;
+const MIN_LIST_WORDS_IN_WINDOW = 8;
+// Nor is text of only short words, this many or more: the lists of other
+// languages are not bundled here.
+const MIN_SHORT_WORDS = 11;
+// Runs of letters: Latin, Hangul, Hiragana and Han.
+const WORDS =
+  /[a-z\u00df-\u024f]+|[\uac00-\ud7a3]+|[\u3041-\u3096]+|[\u3400-\u9fff]+/g;
+const SHORT_WORD =
+  /^(?:[a-z\u00df-\u024f]{3,8}|[\uac00-\ud7a3\u3041-\u3096]{2,8})$/;
+// Chinese text has no spaces, so single characters apart are a list as well.
+const SINGLE_HAN = /^[\u3400-\u9fff]$/;
+// A list whose separators are lost.
+const JOINED_WORDS = /^(?=.*[g-z])[a-z]{36,}$/;
 
 // Values with a prefix of their own, matched without regard to case.
 const PREFIXED_VALUE =
   /^(?:[xyztuv]prv|[lm]tpv|dgpv|nsec1|[a-z]*privkey1)[0-9a-z]{20,}$/i;
+// 32 bytes in hex, also with the leading zeros after 0x left out.
+const HEX_32_BYTES = /^(?:0x[0-9a-f]{41,64}|[0-9a-f]{64})$/i;
+const BASE58_64_BYTES = /^[1-9A-HJ-NP-Za-km-z]{85,88}$/;
 // Values known by their length and alphabet only. Addresses in these alphabets
-// have other lengths, except 32-byte hex: nothing tells the uses of that form
-// apart, so it is not searched unless PUBLIC_FORMS or a link names its use.
+// have other lengths, except 32-byte hex.
 const PLAIN_VALUES = [
-  // 32 bytes, also with the leading zeros after 0x left out.
-  /^(?:0x[0-9a-f]{41,64}|[0-9a-f]{64})$/i,
-  // 32 bytes after a type byte, 64 bytes or more, and hex of a JSON object.
-  /^(?:(?:00|ed)[0-9a-f]{64}|(?:0x)?(?:[0-9a-f]{128,}|7b22[0-9a-f]{26,}))$/i,
-  // Base58 of 32 bytes with a version and a checksum, and of 64 bytes.
-  /^(?:[1-9A-HJ-NP-Za-km-z]{51,52}|[1-9A-HJ-NP-Za-km-z]{85,88})$/,
+  HEX_32_BYTES,
+  BASE58_64_BYTES,
+  // 32 bytes after a type byte, 64 bytes or more, and hex of a JSON object that
+  // is longer than a hash.
+  /^(?:(?:00|ed)[0-9a-f]{64}|(?:0x)?(?:[0-9a-f]{128,}|7b22[0-9a-f]{62,}))$/i,
+  // Base58 of 32 bytes with a version and a checksum.
+  /^[1-9A-HJ-NP-Za-km-z]{51,52}$/,
   // Base32 with a version and a checksum.
   /^S[A-Z2-7]{55}$/,
 ];
 // A Move type (0x…::module::NAME), an IBC denom and a TON raw address.
 const PUBLIC_FORMS =
   /0x[0-9a-f]+::\w+|\bibc\/[0-9a-f]{64}\b|(?:^|\s)(?:0|-1):[0-9a-f]{64}\b/gi;
-// One link or host name, with or without a scheme.
+// One link or host, a name or an IP address, with or without a scheme.
 const LINK =
-  /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[\w-]+\.)+[a-z][a-z0-9-]+(?::\d+)?(?:[/?#]\S*)?$/i;
+  /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:(?:[\w-]+\.)+[a-z][a-z0-9-]+|(?:\d{1,3}\.){3}\d{1,3}|\[[0-9a-f:.]+\]|localhost)(?::\d+)?(?:[/?#]\S*)?$/i;
 // A wrapped value has whole lines of at least this length.
 const MIN_WRAPPED_LINE_LENGTH = 16;
 const INVISIBLE_CHARACTERS =
@@ -43,16 +66,32 @@ const INVISIBLE_CHARACTERS =
 
 let listWords: Set<string> | undefined;
 
-function hasTooManyListWords(words: string[], max: number): boolean {
+function isWordList(words: string[], isLink: boolean): boolean {
   listWords ??= new Set(wordList);
+  const max = isLink
+    ? MAX_LIST_WORDS_IN_A_ROW_IN_LINK
+    : MAX_LIST_WORDS_IN_A_ROW;
+  const isListed: boolean[] = [];
   let inARow = 0;
+  let inWindow = 0;
   for (const word of words) {
-    inARow = listWords.has(word) ? inARow + 1 : 0;
-    if (inARow > max) {
+    const listed = listWords.has(word) || SINGLE_HAN.test(word);
+    isListed.push(listed);
+    inARow = listed ? inARow + 1 : 0;
+    inWindow += listed ? 1 : 0;
+    if (isListed[isListed.length - 1 - LIST_WORDS_WINDOW]) {
+      inWindow -= 1;
+    }
+    if (inARow > max || (!isLink && inWindow >= MIN_LIST_WORDS_IN_WINDOW)) {
       return true;
     }
   }
-  return false;
+  return (
+    !isLink &&
+    (words.some((word) => JOINED_WORDS.test(word)) ||
+      (words.length >= MIN_SHORT_WORDS &&
+        words.every((word) => SHORT_WORD.test(word))))
+  );
 }
 
 function isUnsearchableText(text: string): boolean {
@@ -61,17 +100,9 @@ function isUnsearchableText(text: string): boolean {
   const words =
     text
       .toLowerCase()
-      .replace(/\d+(?:st|nd|rd|th)\b/g, ' ')
-      .match(/[a-z]+/g) ?? [];
-  if (
-    hasTooManyListWords(
-      words,
-      isLink ? MAX_LIST_WORDS_IN_A_ROW_IN_LINK : MAX_LIST_WORDS_IN_A_ROW,
-    ) ||
-    (!isLink &&
-      words.length >= MIN_SHORT_WORDS &&
-      words.every((word) => SHORT_WORD.test(word)))
-  ) {
+      .replace(/\b0x|\d+(?:st|nd|rd|th)\b/g, ' ')
+      .match(WORDS) ?? [];
+  if (isWordList(words, isLink)) {
     return true;
   }
 
@@ -99,19 +130,71 @@ function isUnsearchableText(text: string): boolean {
   );
 }
 
+// Networks where a token contract can be 32 bytes in hex, and the form it has
+// there: an Aptos fungible asset, a Starknet token and the type args of a
+// Nervos token; a NEAR implicit account and a Cardano asset unit.
+const HEX_32_CONTRACT_FORMS: Record<string, RegExp | undefined> = {
+  [IMPL_APTOS]: /^0x/i,
+  [IMPL_STARKNET]: /^0x/i,
+  [IMPL_CKB]: /^0x/i,
+  [IMPL_NEAR]: /^[0-9a-f]{64}$/i,
+  [IMPL_ADA]: /^[0-9a-f]{64}$/i,
+};
+
+function canBeTokenContract(hex: string, networkId?: string): boolean {
+  if (!networkId) {
+    return /^0x/i.test(hex);
+  }
+  const [impl] = networkId.split(SEPERATOR);
+  return (
+    impl === IMPL_ALLNETWORKS || Boolean(HEX_32_CONTRACT_FORMS[impl]?.test(hex))
+  );
+}
+
+/** What typed text is used for. */
+export enum ESearchTextUse {
+  /** Matched or shown in the app; no request, log or storage has the text. */
+  Local = 'local',
+  /** Looked up as words, logged or saved. */
+  Name = 'name',
+  /** Looked up as an address. */
+  Address = 'address',
+  /** Looked up as a token name or contract. */
+  Token = 'token',
+}
+
 /**
- * Whether text typed into a search box is something other than a search: a run
- * of word-list words, or a long encoded value. Such text is not searched,
- * logged or saved. It is for typed text only, not for an address or a contract
- * that code supplies.
+ * Whether text typed into a search box may have this use. A run of word-list
+ * words or a long encoded value is no search and has none. 32 bytes in hex and
+ * 64 bytes in base58 have several meanings, so on their own they go only where
+ * an address or a contract of that form is resolved. This is for typed text,
+ * not for an address or a contract that code supplies.
  */
-export function isUnsearchableInput(input: string | undefined): boolean {
+export function canUseSearchText(
+  input: string | undefined,
+  use: ESearchTextUse,
+  // The network of a token search; left out where the search has none.
+  networkId?: string,
+): boolean {
   const text = input?.normalize('NFKC').trim();
   if (!text) {
-    return false;
+    return true;
+  }
+  const isHex = HEX_32_BYTES.test(text);
+  if (isHex || BASE58_64_BYTES.test(text)) {
+    switch (use) {
+      case ESearchTextUse.Local:
+        return true;
+      case ESearchTextUse.Address:
+        return isHex;
+      case ESearchTextUse.Token:
+        return isHex && canBeTokenContract(text, networkId);
+      default:
+        return false;
+    }
   }
   // An invisible character can stand inside a word or between two.
-  return ['', ' '].some((replacement) =>
+  return !['', ' '].some((replacement) =>
     isUnsearchableText(text.replace(INVISIBLE_CHARACTERS, replacement).trim()),
   );
 }

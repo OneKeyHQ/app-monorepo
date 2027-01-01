@@ -94,14 +94,14 @@ it('keeps the authenticated RPC URL on the wire and out of network diagnostics',
   expect(output).not.toContain('private-path');
 });
 
-it('preserves existing diagnostics for ordinary requests', async () => {
+it('names ordinary requests without their query and keeps the error', async () => {
   const url = 'https://ordinary.example/path?locale=en';
   const error = new TypeError('ordinary network error');
   send.mockRejectedValueOnce(error);
   await expect(interceptedFetch(url)).rejects.toBe(error);
   expect(logError).toHaveBeenCalledWith(
     expect.objectContaining({
-      path: url,
+      path: 'https://ordinary.example/path',
       errorMessage: 'ordinary network error',
     }),
   );

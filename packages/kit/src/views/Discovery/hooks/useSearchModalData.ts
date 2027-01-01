@@ -6,7 +6,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { SEARCH_ITEM_ID } from '@onekeyhq/shared/src/consts/discovery';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { isUnsearchableInput } from '@onekeyhq/shared/src/utils/searchInputUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 import type { IDApp } from '@onekeyhq/shared/types/discovery';
 
 import { useReviewControl } from '../../../components/ReviewControl';
@@ -143,7 +146,7 @@ export function useSearchModalData(searchValue: string) {
   );
 
   const searchList = useMemo(() => {
-    if (isUnsearchableInput(searchValue)) {
+    if (!canUseSearchText(searchValue, ESearchTextUse.Local)) {
       return [];
     }
     return buildDiscoverySearchListFromFactors({

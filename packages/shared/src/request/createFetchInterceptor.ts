@@ -129,7 +129,8 @@ export function createFetchInterceptor(
     }
 
     const logLabel = options[FETCH_LOG_LABEL_OPTION];
-    const logPath = logLabel ?? url;
+    // Like the axios log line, without the query.
+    const logPath = logLabel ?? url.split(/[?#]/)[0];
     if (isEnableLogNetwork(url)) {
       defaultLogger.app.network.start(
         'fetch',

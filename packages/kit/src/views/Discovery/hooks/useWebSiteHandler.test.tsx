@@ -48,6 +48,8 @@ jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
 // Public test vectors: a BIP39 reference phrase and private key 1.
 const WORD_LIST_TEXT = `${'abandon '.repeat(11)}about`;
 const HEX_32 = `0x${'0'.repeat(63)}1`;
+// 64 bytes, like a transaction signature.
+const BASE58_64_BYTES = '4'.repeat(87);
 
 const open = (params: Parameters<ReturnType<typeof useWebSiteHandler>>[0]) =>
   renderHook(() => useWebSiteHandler()).result.current(params);
@@ -77,15 +79,38 @@ describe('useWebSiteHandler', () => {
     jest.clearAllMocks();
   });
 
-  it.each([WORD_LIST_TEXT, HEX_32])(
-    'opens and logs nothing for the typed text %s',
+  it.each([
+    WORD_LIST_TEXT,
+    `privateKey:${HEX_32}`,
+    `private key ${BASE58_64_BYTES}`,
+  ])('opens and logs nothing for the typed text %s', (text) => {
+    openTyped(text);
+    openTyped(text, text, true);
+    openTyped(uriUtils.buildGoogleSearchUrl(text), text);
+    expect(mockHandleOpenWebSite).not.toHaveBeenCalled();
+    expect(mockOpenUrlExternal).not.toHaveBeenCalled();
+    expect(mockEnterDapp).not.toHaveBeenCalled();
+  });
+
+  it.each([HEX_32, HEX_32.slice(2), ` ${BASE58_64_BYTES} `])(
+    'opens a web search for %s in the system browser and logs its host',
     (text) => {
+      const searchUrl = uriUtils.buildGoogleSearchUrl(text);
       openTyped(text);
-      openTyped(text, text, true);
-      openTyped(uriUtils.buildGoogleSearchUrl(text), text);
+      openTyped(searchUrl, text);
+      openTyped(searchUrl, 'Google');
+      // No tab, so nothing in the tab list or the history.
       expect(mockHandleOpenWebSite).not.toHaveBeenCalled();
-      expect(mockOpenUrlExternal).not.toHaveBeenCalled();
-      expect(mockEnterDapp).not.toHaveBeenCalled();
+      expect(mockOpenUrlExternal.mock.calls).toEqual(
+        Array.from({ length: 3 }, () => [
+          uriUtils.buildGoogleSearchUrl(text.trim()),
+          { useSystemBrowser: true },
+        ]),
+      );
+      expect(mockEnterDapp).toHaveBeenCalledTimes(3);
+      expect(JSON.stringify(mockEnterDapp.mock.calls)).not.toContain(
+        text.trim(),
+      );
     },
   );
 

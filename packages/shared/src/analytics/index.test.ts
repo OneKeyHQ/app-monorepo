@@ -345,6 +345,14 @@ describe('Analytics redemption URL privacy', () => {
       'https://app.onekey.so/wallet?ref=email#section',
       'https://app.onekey.so/wallet?ref=email#section',
     ],
+    [
+      `https://app.onekey.so/url-account/aptos/0x${'ab'.repeat(32)}?ref=email`,
+      'https://app.onekey.so/url-account/aptos/?ref=email',
+    ],
+    [
+      `https://app.onekey.so/main/page?address=0x${'ab'.repeat(32)}&networkId=aptos`,
+      'https://app.onekey.so/main/page?address=&networkId=aptos',
+    ],
   ])('serializes the analytics URL for %s', async (href, expected) => {
     const location = new URL(href);
     Object.defineProperty(globalThis, 'location', {

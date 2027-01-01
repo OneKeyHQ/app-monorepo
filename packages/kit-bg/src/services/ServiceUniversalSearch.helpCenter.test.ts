@@ -118,10 +118,10 @@ describe('ServiceUniversalSearch help center search', () => {
     const get = jest.fn().mockResolvedValue({ data: { code: 0, data: {} } });
     const service = createService(get);
 
-    await service.universalSearchOfHelpCenter({ input: 'a'.repeat(150) });
+    await service.universalSearchOfHelpCenter({ input: 'a-'.repeat(75) });
 
     expect(get).toHaveBeenCalledWith('/utility/v1/help-center/search', {
-      params: { keyword: 'a'.repeat(100), limit: 20 },
+      params: { keyword: 'a-'.repeat(50), limit: 20 },
     });
   });
 

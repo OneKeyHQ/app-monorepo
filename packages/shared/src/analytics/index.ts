@@ -234,7 +234,10 @@ export class Analytics {
         (pathname === PRIME_REDEEM_LANDING_PATH ||
           pathname === `${PRIME_REDEEM_LANDING_PATH}/`);
       // Emailed redemption links contain a code that must not reach analytics.
-      event.currentUrl = isWebRedemption ? `${origin}${pathname}` : href;
+      event.currentUrl = isWebRedemption
+        ? `${origin}${pathname}`
+        : // The page of an address is named without the address.
+          href.replace(/(\/url-account\/[^/?#]+\/|[?&]address=)[^?&#]+/g, '$1');
     }
     const axios = await this.lazyAxios();
     await axios.post(TRACK_EVENT_PATH, {

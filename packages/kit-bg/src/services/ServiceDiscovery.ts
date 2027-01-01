@@ -28,7 +28,10 @@ import {
   PROMISE_CONCURRENCY_LIMIT,
   promiseAllSettledEnhanced,
 } from '@onekeyhq/shared/src/utils/promiseUtils';
-import { isUnsearchableInput } from '@onekeyhq/shared/src/utils/searchInputUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 import sortUtils from '@onekeyhq/shared/src/utils/sortUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
@@ -113,7 +116,7 @@ class ServiceDiscovery extends ServiceBase {
 
   @backgroundMethod()
   async searchDApp(keyword: string) {
-    if (!keyword || isUnsearchableInput(keyword)) {
+    if (!keyword || !canUseSearchText(keyword, ESearchTextUse.Name)) {
       return [];
     }
     const client = await this.getClient(EServiceEndpointEnum.Utility);

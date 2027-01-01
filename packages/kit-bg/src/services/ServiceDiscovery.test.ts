@@ -215,6 +215,8 @@ describe('ServiceDiscovery', () => {
 // Public test vectors: a BIP39 reference phrase and private key 1.
 const WORD_LIST_TEXT = `${'abandon '.repeat(11)}about`;
 const HEX_32 = `0x${'0'.repeat(63)}1`;
+// 64 bytes, like a transaction signature.
+const BASE58_64_BYTES = '4'.repeat(87);
 
 describe('ServiceDiscovery dApp search', () => {
   function search(keyword: string) {
@@ -225,7 +227,7 @@ describe('ServiceDiscovery dApp search', () => {
     return { get, result: service.searchDApp(keyword) };
   }
 
-  it.each([WORD_LIST_TEXT, HEX_32])(
+  it.each([WORD_LIST_TEXT, HEX_32, BASE58_64_BYTES])(
     'requests nothing for %s',
     async (keyword) => {
       const { get, result } = search(keyword);

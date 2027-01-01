@@ -5,7 +5,10 @@ import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discov
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
-import { isUnsearchableInput } from '@onekeyhq/shared/src/utils/searchInputUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type { IDApp } from '@onekeyhq/shared/types/discovery';
 
@@ -44,6 +47,19 @@ function getEntryForAnalytics({
   return { dappDomain, dappName: isTypedTitle ? dappDomain : title };
 }
 
+// Typed text comes as its own title or as the query of a web search.
+function getTypedText({ url, title }: { url: string; title: string }) {
+  const searchUrl = uriUtils.buildGoogleSearchUrl('');
+  if (url === title || !url.startsWith(searchUrl)) {
+    return url === title ? title : undefined;
+  }
+  try {
+    return decodeURIComponent(url.slice(searchUrl.length));
+  } catch {
+    return undefined;
+  }
+}
+
 export const useWebSiteHandler = () => {
   const { handleOpenWebSite } = useBrowserAction().current;
   const navigation = useAppNavigation();
@@ -69,16 +85,18 @@ export const useWebSiteHandler = () => {
         return;
       }
 
-      // Typed text comes as its own title, with itself or a web search as url.
-      if (
-        !isDapp &&
-        isUnsearchableInput(title) &&
-        (url === title || url === uriUtils.buildGoogleSearchUrl(title))
-      ) {
+      const typedText = isDapp ? undefined : getTypedText({ url, title });
+      if (!canUseSearchText(typedText, ESearchTextUse.Local)) {
         return;
       }
 
-      if (useSystemBrowser) {
+      if (typedText && !canUseSearchText(typedText, ESearchTextUse.Name)) {
+        // A tab would keep the text in the tab list and the history, and send
+        // the address of the page to the site check.
+        openUrlExternal(uriUtils.buildGoogleSearchUrl(typedText.trim()), {
+          useSystemBrowser: true,
+        });
+      } else if (useSystemBrowser) {
         openUrlExternal(url, { useSystemBrowser: true });
       } else {
         handleOpenWebSite({

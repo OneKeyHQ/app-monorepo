@@ -2,6 +2,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
   buildBasicOptions,
+  sanitizeBreadcrumbUrls,
   sanitizeSensitiveNavigationBreadcrumb,
   testUtils,
 } from './basicOptions';
@@ -542,6 +543,48 @@ describe('sanitizeSensitiveNavigationBreadcrumb', () => {
   });
 });
 
+describe('sanitizeBreadcrumbUrls', () => {
+  test.each(['fetch', 'xhr', 'http'])(
+    'names a %s request without its query',
+    (category) => {
+      expect(
+        sanitizeBreadcrumbUrls({
+          category,
+          data: {
+            method: 'GET',
+            url: 'https://api.example/utility/v2/market/search?query=text#part',
+            'http.query': 'query=text',
+            'http.fragment': 'part',
+          },
+        }),
+      ).toEqual({
+        category,
+        data: {
+          method: 'GET',
+          url: 'https://api.example/utility/v2/market/search',
+        },
+      });
+    },
+  );
+
+  test.each([`0x${'ab'.repeat(32)}`, 'ab'.repeat(32), '4'.repeat(87)])(
+    'names a page without the long value %s in its path',
+    (value) => {
+      expect(
+        sanitizeBreadcrumbUrls({
+          category: 'navigation',
+          data: { from: '/market?tab=1', to: `/url-account/aptos/${value}` },
+        }).data,
+      ).toEqual({ from: '/market?tab=1', to: '/url-account/aptos/****' });
+    },
+  );
+
+  test('keeps a breadcrumb without data', () => {
+    const breadcrumb = { category: 'ui.click', message: 'button' };
+    expect(sanitizeBreadcrumbUrls(breadcrumb)).toBe(breadcrumb);
+  });
+});
+
 describe('buildBasicOptions', () => {
   test('should return config object with correct properties', () => {
     const onError = jest.fn();
@@ -837,6 +880,22 @@ describe('buildBasicOptions', () => {
 
       expect(event.exception.values[0].value).toBe('Secret: **** **** ****');
       expect(onError).toHaveBeenCalledWith('Secret: **** **** ****', undefined);
+    });
+
+    test('should name the requests of an event without their queries', () => {
+      const event: any = {
+        message: 'Renderer error',
+        breadcrumbs: [
+          {
+            category: 'xhr',
+            data: { url: 'https://api.example/a?query=text' },
+          },
+        ],
+      };
+      expect(
+        callBeforeSend(buildBasicOptions({ onError: jest.fn() }), event)
+          ?.breadcrumbs,
+      ).toEqual([{ category: 'xhr', data: { url: 'https://api.example/a' } }]);
     });
 
     test('should drop Sentry breadcrumbs containing Lightning invoice decode URLs', () => {

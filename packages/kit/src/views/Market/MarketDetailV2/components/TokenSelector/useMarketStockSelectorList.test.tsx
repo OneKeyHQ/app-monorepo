@@ -268,11 +268,14 @@ it('does not load the default stock list for whitespace search-only queries', as
 // Public test vectors: a BIP39 reference phrase and private key 1.
 const WORD_LIST_TEXT = `${'abandon '.repeat(11)}about`;
 const HEX_32 = `0x${'0'.repeat(63)}1`;
+// 64 bytes, like a transaction signature.
+const BASE58_64_BYTES = '4'.repeat(87);
 
 it.each([
   { query: WORD_LIST_TEXT, searchOnly: true },
   { query: WORD_LIST_TEXT, searchOnly: false },
   { query: HEX_32, searchOnly: true },
+  { query: BASE58_64_BYTES, searchOnly: true },
 ])('requests nothing for %j', async (params) => {
   const { result } = renderHook(() => useMarketStockSelectorList(params));
 

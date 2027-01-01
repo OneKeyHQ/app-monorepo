@@ -19,12 +19,14 @@ import { setNativePromiseRejectionTrackingOptions } from '../../errors/nativePro
 
 import {
   buildBasicOptions,
+  sanitizeBreadcrumbUrls,
   sanitizeNavigationBreadcrumbsForLocalLog,
   sanitizeSentryEvent,
 } from './basicOptions';
 
 import type { ISentrySanitizationErrorHandler } from './basicOptions';
 import type { FallbackRender } from '@sentry/react';
+import type { Breadcrumb } from '@sentry/react-native';
 
 // oxlint-disable-next-line import/export -- re-export from third-party module
 export * from '@sentry/react-native';
@@ -126,6 +128,9 @@ export const initSentry = () => {
     enabled: basicOptions.enabled,
     maxBreadcrumbs: basicOptions.maxBreadcrumbs,
     beforeSend: nativeBeforeSend,
+    // The native SDK gets a copy of each breadcrumb and does not ask beforeSend.
+    beforeBreadcrumb: (breadcrumb: Breadcrumb) =>
+      sanitizeBreadcrumbUrls(breadcrumb),
   };
   init({
     dsn: process.env.SENTRY_DSN_REACT_NATIVE || '',

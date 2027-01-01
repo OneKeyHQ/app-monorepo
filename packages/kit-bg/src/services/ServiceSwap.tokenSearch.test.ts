@@ -966,6 +966,8 @@ describe('ServiceSwap token search', () => {
 // Public test vectors: a BIP39 reference phrase and private key 1.
 const WORD_LIST_TEXT = `${'abandon '.repeat(11)}about`;
 const HEX_32 = `0x${'0'.repeat(63)}1`;
+// 64 bytes, like a transaction signature.
+const BASE58_64_BYTES = '4'.repeat(87);
 
 describe('ServiceSwap token search text', () => {
   const previousBackgroundScope = globalThis.$onekeyIsInBackground;
@@ -978,7 +980,7 @@ describe('ServiceSwap token search text', () => {
     globalThis.$onekeyIsInBackground = previousBackgroundScope;
   });
 
-  async function search(keywords: string) {
+  async function search(keywords: string, networkId = 'evm--1') {
     const sent: unknown[] = [];
     const client = axios.create({
       adapter: async (config) => {
@@ -1000,17 +1002,31 @@ describe('ServiceSwap token search text', () => {
     jest.spyOn(service, 'getClient').mockResolvedValue(client);
     const tokens = await service.fetchSwapTokens({
       keywords,
-      networkId: 'evm--1',
+      networkId,
       currency: 'usd',
       onlySwapTokens: true,
     });
     return { sent, tokens };
   }
 
-  it.each([WORD_LIST_TEXT, HEX_32])(
+  it.each([WORD_LIST_TEXT, HEX_32, BASE58_64_BYTES])(
     'requests nothing for %s',
     async (keywords) => {
       await expect(search(keywords)).resolves.toEqual({ sent: [], tokens: [] });
+    },
+  );
+
+  it.each(['aptos--1', 'onekeyall--0'])(
+    'requests a contract of 32 bytes on %s',
+    async (networkId) => {
+      await expect(search(HEX_32, networkId)).resolves.toEqual({
+        sent: [HEX_32, HEX_32],
+        tokens: [],
+      });
+      await expect(search(`privateKey:${HEX_32}`, networkId)).resolves.toEqual({
+        sent: [],
+        tokens: [],
+      });
     },
   );
 
