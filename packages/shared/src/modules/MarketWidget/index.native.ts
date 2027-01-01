@@ -4,6 +4,7 @@ import { OneKeyLocalError } from '../../errors';
 import platformEnv from '../../platformEnv';
 import { travelModeManager } from '../../travelMode';
 import { createMarketWidgetConfigurationWriter } from '../../utils/marketWidgetUtils';
+import { ESearchTextUse, canUseSearchText } from '../../utils/searchInputUtils';
 
 import type {
   IMarketWidgetEditorState,
@@ -207,6 +208,14 @@ const marketWidget: IMarketWidgetModule = {
   },
   async searchAssets(query, editorSession) {
     const nativeModule = getNativeModule();
+    // The asset search finds tokens by contract; the others only find stocks.
+    const use =
+      editorSession && nativeModule?.searchWidgetAssets
+        ? ESearchTextUse.Token
+        : ESearchTextUse.Name;
+    if (!canUseSearchText(query, use)) {
+      return marketWidget.getEditorState(editorSession);
+    }
     if (editorSession && nativeModule?.searchWidgetAssets) {
       return JSON.parse(
         await nativeModule.searchWidgetAssets(editorSession, query),

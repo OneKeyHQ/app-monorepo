@@ -98,3 +98,23 @@ it('encodes form fields but rejects a non-conversation path before transport', a
   );
   expect(request).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['a list of 12 words', `${'abandon '.repeat(11)}about`],
+  ['hex of 32 bytes', `0x${'0'.repeat(63)}1`],
+  ['WIF', '5HpHagT65TZzG1PH3CSu63k8DbpvD8s5ip4nEB3kEsreAnchuDf'],
+])('finds no articles for %s', async (_, phrase) => {
+  const request = jest.fn(async () => ({}));
+  const api = createMessengerApi({ request, assertCurrent: async () => {} });
+  await expect(api.searchArticles(phrase)).resolves.toEqual([]);
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('searches articles by words', async () => {
+  const request = jest.fn(async () => ({ articles: [] }));
+  const api = createMessengerApi({ request, assertCurrent: async () => {} });
+  await api.searchArticles('reset pin');
+  expect(request.mock.calls).toEqual([
+    ['articles/search', { phrase: 'reset pin' }],
+  ]);
+});

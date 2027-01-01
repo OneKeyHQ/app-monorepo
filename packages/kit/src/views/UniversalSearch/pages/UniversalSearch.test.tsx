@@ -715,6 +715,7 @@ it('keeps Watchlist hidden for DApp-only searches', async () => {
 
 describe('search text', () => {
   // Public test vectors: BIP39 reference phrases and private key 1.
+  // cspell:ignore abierto
   const PHRASE =
     'legal winner thank year wave sausage worth useful legal winner thank yellow';
   const HEX_32 = `0x${'0'.repeat(63)}1`;
@@ -779,6 +780,18 @@ describe('search text', () => {
       expectNothingSent();
     },
   );
+
+  it('checks the text again when the search bar drops the spaces of an IME', async () => {
+    render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
+    // Searchable with the spaces, but not without them.
+    type(
+      'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn'
+        .match(/.{4}/g)
+        ?.join('\u2006') ?? '',
+    );
+    await settle();
+    expectNothingSent();
+  });
 
   it('sends nothing for such text from a recent search', async () => {
     mockRecentText = PHRASE.split(' ').join('\n');

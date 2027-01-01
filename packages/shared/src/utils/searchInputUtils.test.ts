@@ -307,6 +307,13 @@ describe('canUseSearchText', () => {
     expect(isUnsearchableInput(text)).toBe(true);
   });
 
+  it('allows 10 words of the list in a row in a link, but not 11', () => {
+    const link = (count: number) =>
+      `https://example.com/${words.slice(0, count).join('-')}`;
+    expect(isUnsearchableInput(link(10))).toBe(false);
+    expect(isUnsearchableInput(link(11))).toBe(true);
+  });
+
   it.each([
     ['numbers', `${'11 '.repeat(26)}${'Q'.repeat(65)}`],
     ['digits', '1'.repeat(40_000)],
