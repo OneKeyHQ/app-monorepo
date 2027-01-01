@@ -3,7 +3,10 @@ import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import { getAcceptInviteViewState } from './getAcceptInviteViewState';
 
 import type { IReferralCodeWalletInfo } from '../../hooks/useWalletBoundReferralCode/types';
-import type { IWalletWithReferralBindStatus } from '../../hooks/useWalletBoundReferralCode/useFetchWalletsWithBoundStatus';
+import type {
+  IWalletWithCheckedBindStatus,
+  IWalletWithReferralBindStatus,
+} from '../../hooks/useWalletBoundReferralCode/useFetchWalletsWithBoundStatus';
 
 function walletInfo(id: string): IReferralCodeWalletInfo {
   return {
@@ -18,8 +21,8 @@ function walletInfo(id: string): IReferralCodeWalletInfo {
 
 function wallet(
   id: string,
-  status: IWalletWithReferralBindStatus['status'],
-): IWalletWithReferralBindStatus {
+  status: IWalletWithCheckedBindStatus['status'],
+): IWalletWithCheckedBindStatus {
   return {
     wallet: { id, name: id } as IDBWallet,
     walletInfo: walletInfo(id),
@@ -28,8 +31,20 @@ function wallet(
   };
 }
 
+function noAddressWallet(id: string): IWalletWithReferralBindStatus {
+  return {
+    wallet: { id, name: id } as IDBWallet,
+    isBound: false,
+    status: 'noAddress',
+  };
+}
+
 function ready(id: string) {
   return { kind: 'ready', walletId: id, walletInfo: walletInfo(id) };
+}
+
+function needsAddress(id: string) {
+  return { kind: 'needsAddress', wallet: { id, name: id } };
 }
 
 const base = {
@@ -72,6 +87,47 @@ describe('getAcceptInviteViewState', () => {
       }),
     ).toEqual(ready('a'));
   });
+
+  // A Ledger with only Bitcoin can bind once its EVM address is added.
+  it.each([
+    {
+      name: 'it is the only wallet',
+      wallets: [noAddressWallet('ledger')],
+      expected: needsAddress('ledger'),
+    },
+    {
+      name: 'no other wallet can bind',
+      wallets: [wallet('a', 'expired'), noAddressWallet('ledger')],
+      expected: needsAddress('ledger'),
+    },
+    {
+      name: 'it is the active wallet',
+      wallets: [wallet('a', 'bindable'), noAddressWallet('ledger')],
+      activeWalletId: 'ledger',
+      expected: needsAddress('ledger'),
+    },
+    {
+      name: 'another wallet can bind already',
+      wallets: [noAddressWallet('ledger'), wallet('a', 'bindable')],
+      expected: ready('a'),
+    },
+    {
+      name: 'another status failed to load',
+      wallets: [noAddressWallet('ledger'), wallet('a', 'unknown')],
+      expected: { kind: 'statusUnavailable' },
+    },
+  ])(
+    'handles a wallet without an EVM address when $name',
+    ({ wallets, activeWalletId, expected }) => {
+      expect(
+        getAcceptInviteViewState({
+          ...base,
+          walletsWithStatus: wallets,
+          activeWalletId,
+        }),
+      ).toEqual(expected);
+    },
+  );
 
   it('asks for a wallet when there is none', () => {
     expect(

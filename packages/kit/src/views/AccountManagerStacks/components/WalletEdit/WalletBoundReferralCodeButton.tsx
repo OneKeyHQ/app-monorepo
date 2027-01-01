@@ -35,14 +35,15 @@ interface IWalletBoundReferralCodeButtonProps {
   >['bindWalletInviteCode'];
 }
 
-function buildButtonState({
+export function buildButtonState({
   displayStatus,
 }: {
   displayStatus: IReferralBindDisplayStatus;
 }) {
   return {
     displayStatus,
-    shouldBound: displayStatus === 'bind',
+    // Without an EVM address the dialog still opens and offers to add it.
+    shouldBound: displayStatus === 'bind' || displayStatus === 'noAddress',
   };
 }
 
@@ -122,8 +123,15 @@ function WalletBoundReferralCodeButtonView({
   const shouldBoundReferralCode = referralCodeButtonState?.shouldBound;
   const displayStatus = referralCodeButtonState?.displayStatus ?? 'unknown';
   const isNotBindable = displayStatus === 'notApplicable';
+  const isNoAddress = displayStatus === 'noAddress';
   const showStatusBadge =
-    displayStatus === 'bound' || displayStatus === 'notApplicable';
+    displayStatus === 'bound' || isNotBindable || isNoAddress;
+  let statusBadgeTextId = ETranslations.referral_wallet_bind_code_finish;
+  if (isNotBindable) {
+    statusBadgeTextId = ETranslations.referral_not_applicable;
+  } else if (isNoAddress) {
+    statusBadgeTextId = ETranslations.wallet_no_address;
+  }
   const notApplicableDesc = intl.formatMessage({
     id: ETranslations.referral_not_applicable_desc,
   });
@@ -195,14 +203,10 @@ function WalletBoundReferralCodeButtonView({
           <XStack ai="center" gap="$1" flexShrink={0}>
             <Badge
               badgeSize="sm"
-              badgeType={isNotBindable ? 'default' : 'info'}
+              badgeType={isNotBindable || isNoAddress ? 'default' : 'info'}
             >
               <Badge.Text size="$bodySmMedium">
-                {intl.formatMessage({
-                  id: isNotBindable
-                    ? ETranslations.referral_not_applicable
-                    : ETranslations.referral_wallet_bind_code_finish,
-                })}
+                {intl.formatMessage({ id: statusBadgeTextId })}
               </Badge.Text>
             </Badge>
             {isNotBindable ? (

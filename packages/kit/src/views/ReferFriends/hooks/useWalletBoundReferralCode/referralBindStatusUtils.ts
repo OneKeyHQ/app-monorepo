@@ -1,10 +1,17 @@
+import type {
+  IWalletReferralBindListStatus,
+  IWalletWithReferralBindStatus,
+} from './useFetchWalletsWithBoundStatus';
+
 export type IReferralBindDisplayStatus =
   | 'bind'
   | 'bound'
   | 'notApplicable'
   // A wallet that can never take a referral code (QR, watch-only, imported,
-  // external, hidden or third-party hardware, TON mnemonic).
+  // external, hidden hardware, TON mnemonic).
   | 'unsupported'
+  // Third-party hardware that needs its first EVM address created first.
+  | 'noAddress'
   | 'unknown';
 
 type IReferralBindState = {
@@ -67,4 +74,25 @@ export function getReferralBindDisplayStatus(
     return 'bind';
   }
   return 'unknown';
+}
+
+// Bound, past the bind window or of unknown status: listed but cannot be
+// selected. A wallet without an EVM address can: the primary button adds it.
+export function isSelectableToBind(status: IWalletReferralBindListStatus) {
+  return status === 'bindable' || status === 'noAddress';
+}
+
+// The wallet a bind dialog starts on: the first preferred one that can bind or
+// only needs an address, so another wallet is never bound in its place;
+// otherwise the first that can bind, then the first that only needs an address.
+export function findWalletToBind(
+  wallets: IWalletWithReferralBindStatus[],
+  preferredWalletIds: (string | undefined)[],
+): IWalletWithReferralBindStatus | undefined {
+  const selectable = wallets.filter((item) => isSelectableToBind(item.status));
+  for (const walletId of preferredWalletIds) {
+    const preferred = selectable.find((item) => item.wallet.id === walletId);
+    if (preferred) return preferred;
+  }
+  return selectable.find((item) => item.status === 'bindable') ?? selectable[0];
 }

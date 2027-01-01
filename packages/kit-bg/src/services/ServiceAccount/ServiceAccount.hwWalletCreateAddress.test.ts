@@ -201,7 +201,9 @@ describe('ServiceAccount hardware wallet creation address', () => {
   ])(
     'passes fresh %s vendor metadata to the processing wrapper',
     async (vendor) => {
-      const withHardwareProcessing = jest.fn().mockResolvedValue(undefined);
+      const withHardwareProcessing = jest
+        .fn()
+        .mockResolvedValue({ wallet: { id: 'hw-1', isMocked: true } });
       const service = new ServiceAccount({
         backgroundApi: {
           serviceSetting: {
@@ -227,6 +229,49 @@ describe('ServiceAccount hardware wallet creation address', () => {
             }),
           }),
         }),
+      );
+    },
+  );
+
+  // Every entry that creates a hardware wallet goes through here, also the
+  // standard wallet added to a hidden-only device outside the setup page.
+  it.each([
+    ['a new wallet', {}, false, 1],
+    ['the mocked parent of a hidden wallet', { isMocked: true }, false, 0],
+    ['a wallet that was already there', {}, true, 0],
+  ])(
+    'queues the referral creation record for %s',
+    async (_, wallet, isOverrideWallet, times) => {
+      const created = { wallet: { id: 'hw-1', ...wallet }, isOverrideWallet };
+      // Never fails the wallet creation.
+      const cacheWalletCreationRecordTimestamp = jest
+        .fn()
+        .mockRejectedValue(new OneKeyLocalError('storage'));
+      const service = new ServiceAccount({
+        backgroundApi: {
+          serviceSetting: {
+            getHardwareTransportType: jest
+              .fn()
+              .mockResolvedValue(EHardwareTransportType.WEBUSB),
+          },
+          serviceHardwareUI: {
+            withHardwareProcessing: jest.fn().mockResolvedValue(created),
+          },
+          serviceReferralCode: { cacheWalletCreationRecordTimestamp },
+        },
+      }) as unknown as IHwWalletCreateAddressService;
+
+      await expect(
+        service.createHWWallet({ device: {}, features: {} }),
+      ).resolves.toBe(created);
+      expect(cacheWalletCreationRecordTimestamp.mock.calls).toEqual(
+        Array.from({ length: times }, () => [
+          {
+            walletId: 'hw-1',
+            walletCreatedAt: expect.any(String),
+            keepExisting: true,
+          },
+        ]),
       );
     },
   );

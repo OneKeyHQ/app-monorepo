@@ -111,6 +111,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { buildWalletCreatedAtISOString } from '@onekeyhq/shared/src/referralCode/creationRecordUtils';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import { subscribeNativeStorageRecoveryInvalidation } from '@onekeyhq/shared/src/storage/nativeStorageRecoveryInvalidation';
 import { getNativeStorageMigrationRecoveryTarget } from '@onekeyhq/shared/src/storage/nativeStorageTypes';
@@ -4165,32 +4166,52 @@ class ServiceAccount extends ServiceBase {
     });
 
     const transportType = resolvedTransportType;
-    return this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
-      () =>
-        this.createHWWalletBase({
-          ...params,
-          fillingXfpByCallingSdk: true,
-          transportType,
-        }),
-      {
-        deviceParams: withHardwareOperationContext(
-          {
-            dbDevice: {
-              ...params.device,
-              vendor: params.vendor ?? (params.device as IDBDevice).vendor,
-            } as IDBDevice,
-            deviceCommonParams: {
-              passphraseState: undefined,
-              useEmptyPassphrase: true,
+    const result =
+      await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
+        () =>
+          this.createHWWalletBase({
+            ...params,
+            fillingXfpByCallingSdk: true,
+            transportType,
+          }),
+        {
+          deviceParams: withHardwareOperationContext(
+            {
+              dbDevice: {
+                ...params.device,
+                vendor: params.vendor ?? (params.device as IDBDevice).vendor,
+              } as IDBDevice,
+              deviceCommonParams: {
+                passphraseState: undefined,
+                useEmptyPassphrase: true,
+              },
             },
+            params.hardwareOperationContext,
+          ),
+          skipDeviceCancel: params.skipDeviceCancel,
+          hideCheckingDeviceLoading: params.hideCheckingDeviceLoading,
+          debugMethodName: 'createHWWalletBase',
+        },
+      );
+    // The referral bind window counts from here. Not left to the setup page: a
+    // standard wallet added to a hidden-only device never goes through it. Not
+    // in createHWWalletBase: the V4 migration runs that for old wallets.
+    if (!result.isOverrideWallet && !result.wallet.isMocked) {
+      try {
+        await this.backgroundApi.serviceReferralCode.cacheWalletCreationRecordTimestamp(
+          {
+            walletId: result.wallet.id,
+            walletCreatedAt: buildWalletCreatedAtISOString(),
+            // A standard wallet removed and added back to a device that was
+            // kept has the same id: its bind window does not start over.
+            keepExisting: true,
           },
-          params.hardwareOperationContext,
-        ),
-        skipDeviceCancel: params.skipDeviceCancel,
-        hideCheckingDeviceLoading: params.hideCheckingDeviceLoading,
-        debugMethodName: 'createHWWalletBase',
-      },
-    );
+        );
+      } catch {
+        // Not critical to wallet creation.
+      }
+    }
+    return result;
   }
 
   @backgroundMethod()

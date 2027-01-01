@@ -61,7 +61,18 @@ export interface IReferralCodeData {
   acceptedPerpsInviteCodes?: Record<string, string>;
   walletCreationRecordTimestamps?: Record<string, string>;
   cachedInviteCode?: string;
+  /** Set by earlier versions only, see `existingCreationRecordsAdded`. */
   creationRecordsMigrationDone?: boolean;
+  /**
+   * For each wallet the server is told about, the creation time it has
+   * accepted, or '' before the first. A record is due while this differs from
+   * the wallet's time in `walletCreationRecordTimestamps`. Only an accepted
+   * send changes an entry and nothing removes one, so a wallet that is not
+   * listed for a while, or is set up again during a send, stays due.
+   */
+  reportedCreationTimes?: Record<string, string>;
+  /** The wallets from before `reportedCreationTimes` were added to it. */
+  existingCreationRecordsAdded?: boolean;
   installReferral?: IInstallReferralRecord;
   /** Successful binds made before the native attribution read completes. */
   pendingBoundReferralCodes?: Record<string, number>;
@@ -197,32 +208,31 @@ export class SimpleDbEntityReferralCode extends SimpleDbEntityBase<IReferralCode
     );
   }
 
-  async getWalletCreationRecordTimestamp({
-    walletId,
+  // One write, so a wallet given a creation time is always due to be sent.
+  async setWalletCreationTimes({
+    times,
+    keepExisting,
+    isExistingWallets,
   }: {
-    walletId: string;
-  }): Promise<string | undefined> {
-    const rawData = await this.getRawData();
-    return rawData?.walletCreationRecordTimestamps?.[walletId];
-  }
-
-  async setWalletCreationRecordTimestamp({
-    walletId,
-    walletCreatedAt,
-  }: {
-    walletId: string;
-    walletCreatedAt: string;
+    times: Record<string, string>;
+    keepExisting?: boolean;
+    isExistingWallets?: boolean;
   }) {
-    return this.setRawData(
-      (rawData) =>
-        ({
-          ...rawData,
-          walletCreationRecordTimestamps: {
-            ...rawData?.walletCreationRecordTimestamps,
-            [walletId]: walletCreatedAt,
-          },
-        }) as IReferralCodeData,
-    );
+    return this.setRawData((rawData) => {
+      const stored = rawData?.walletCreationRecordTimestamps;
+      return {
+        ...rawData,
+        walletCreationRecordTimestamps: keepExisting
+          ? { ...times, ...stored }
+          : { ...stored, ...times },
+        reportedCreationTimes: {
+          ...Object.fromEntries(Object.keys(times).map((id) => [id, ''])),
+          ...rawData?.reportedCreationTimes,
+        },
+        existingCreationRecordsAdded:
+          isExistingWallets || rawData?.existingCreationRecordsAdded,
+      } as IReferralCodeData;
+    });
   }
 
   async isCreationRecordsMigrationDone(): Promise<boolean> {
@@ -230,12 +240,30 @@ export class SimpleDbEntityReferralCode extends SimpleDbEntityBase<IReferralCode
     return rawData?.creationRecordsMigrationDone ?? false;
   }
 
-  async setCreationRecordsMigrationDone() {
+  async isExistingCreationRecordsAdded(): Promise<boolean> {
+    const rawData = await this.getRawData();
+    return rawData?.existingCreationRecordsAdded ?? false;
+  }
+
+  async getDueCreationTimes(): Promise<Record<string, string>> {
+    const rawData = await this.getRawData();
+    const times = rawData?.walletCreationRecordTimestamps ?? {};
+    return Object.fromEntries(
+      Object.entries(rawData?.reportedCreationTimes ?? {})
+        .filter(([id, reported]) => times[id] && times[id] !== reported)
+        .map(([id]) => [id, times[id]]),
+    );
+  }
+
+  async setReportedCreationTimes(times: Record<string, string>) {
     return this.setRawData(
       (rawData) =>
         ({
           ...rawData,
-          creationRecordsMigrationDone: true,
+          reportedCreationTimes: {
+            ...rawData?.reportedCreationTimes,
+            ...times,
+          },
         }) as IReferralCodeData,
     );
   }

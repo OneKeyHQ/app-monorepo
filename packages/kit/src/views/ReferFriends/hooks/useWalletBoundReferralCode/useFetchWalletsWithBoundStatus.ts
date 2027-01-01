@@ -7,19 +7,19 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
-import { getVendorProfile } from '@onekeyhq/shared/src/hardware/config/vendorProfile';
 import type { IBatchCheckWalletV2Item } from '@onekeyhq/shared/src/referralCode/type';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenUtils';
 
-import { useGetReferralCodeWalletInfo } from './useGetReferralCodeWalletInfo';
+import { lookupReferralCodeWallet } from './useGetReferralCodeWalletInfo';
 
 import type { IReferralCodeWalletInfo } from './types';
+import type { IReferralCodeWalletLookup } from './useGetReferralCodeWalletInfo';
 
-type IWalletWithWalletInfo = {
-  wallet: IDBWallet;
-  walletInfo: IReferralCodeWalletInfo | null;
-};
+// Upper bound on sending due creation records before the bind check, so an
+// unreachable server does not keep the wallet list loading.
+const CREATION_RECORDS_TIMEOUT_MS = 5000;
 
 type IWalletWithValidInfo = {
   wallet: IDBWallet;
@@ -30,17 +30,29 @@ export type IWalletReferralBindListStatus =
   | 'bound'
   | 'bindable'
   | 'expired'
-  | 'unknown';
+  | 'unknown'
+  // Third-party hardware without a first EVM address: listed, but it cannot
+  // bind until that address is created.
+  | 'noAddress';
 
-export type IWalletWithReferralBindStatus = {
+export type IWalletWithCheckedBindStatus = {
   wallet: IDBWallet;
   // The account the status was checked for; binding signs with it.
   walletInfo: IReferralCodeWalletInfo;
   isBound: boolean;
   bindable?: boolean;
   reason?: string;
-  status: IWalletReferralBindListStatus;
+  status: Exclude<IWalletReferralBindListStatus, 'noAddress'>;
 };
+
+export type IWalletWithReferralBindStatus =
+  | IWalletWithCheckedBindStatus
+  | {
+      wallet: IDBWallet;
+      walletInfo?: undefined;
+      isBound: false;
+      status: 'noAddress';
+    };
 
 function getWalletReferralBindListStatus({
   isBound,
@@ -50,7 +62,7 @@ function getWalletReferralBindListStatus({
   isBound: boolean;
   bindable?: boolean;
   reason?: string;
-}): IWalletReferralBindListStatus {
+}): IWalletWithCheckedBindStatus['status'] {
   if (isBound) {
     return 'bound';
   }
@@ -87,8 +99,6 @@ type IWalletsWithBoundStatusResult = {
 };
 
 export function useFetchWalletsWithBoundStatus() {
-  const getReferralCodeWalletInfo = useGetReferralCodeWalletInfo();
-
   const fetchWalletsWithBoundStatus = useCallback(async (): Promise<{
     walletsWithStatus: IWalletWithReferralBindStatus[];
     isWalletReadFailed: boolean;
@@ -97,13 +107,17 @@ export function useFetchWalletsWithBoundStatus() {
       nestedHiddenWallets: false,
     });
 
-    // Filter valid wallets (HD and OneKey hardware wallets).
+    // Filter valid wallets (HD and hardware wallets, including Ledger, Trezor
+    // and Keystone; hidden wallets excluded). A mocked wallet is the empty
+    // standard parent a hidden-only hardware setup leaves behind: it has no
+    // accounts and cannot create one, like the wallet menu and the
+    // creation-record migration treat it.
     const baseValidWallets = wallets.filter(
       (w) =>
         (accountUtils.isHdWallet({ walletId: w.id }) ||
           accountUtils.isHwWallet({ walletId: w.id })) &&
-        !accountUtils.isHwHiddenWallet({ wallet: w }) &&
-        !getVendorProfile(w.associatedDeviceInfo?.vendor).isThirdParty,
+        !w.isMocked &&
+        !accountUtils.isHwHiddenWallet({ wallet: w }),
     );
 
     // Exclude deactivated Bot Wallets — referral binding requires receiving
@@ -127,22 +141,34 @@ export function useFetchWalletsWithBoundStatus() {
       return { walletsWithStatus: [], isWalletReadFailed: false };
     }
 
-    // Get wallet info for each valid wallet
-    const walletInfos: IWalletWithWalletInfo[] = await Promise.all(
-      validWallets.map(async (w) => {
-        const info = await getReferralCodeWalletInfo(w.id);
-        return { wallet: w, walletInfo: info };
-      }),
+    const lookups: { wallet: IDBWallet; lookup: IReferralCodeWalletLookup }[] =
+      await Promise.all(
+        validWallets.map(async (w) => ({
+          wallet: w,
+          lookup: await lookupReferralCodeWallet(w.id),
+        })),
+      );
+    const walletsWithInfo: IWalletWithValidInfo[] = lookups.flatMap(
+      ({ wallet, lookup }) =>
+        lookup.status === 'ready'
+          ? [{ wallet, walletInfo: lookup.walletInfo }]
+          : [],
     );
-
-    // Filter wallets with valid info
-    const walletsWithInfo = walletInfos.filter(
-      (item): item is IWalletWithValidInfo => item.walletInfo !== null,
+    // A wallet without an EVM address is listed as such, not as a failed read.
+    const isWalletReadFailed = lookups.some(
+      ({ lookup }) => lookup.status === 'unavailable',
     );
-    const isWalletReadFailed = walletsWithInfo.length < walletInfos.length;
+    // Keeps the wallet list order; wallets without a checked status drop out.
+    const toListOrder = (checked: IWalletWithCheckedBindStatus[]) =>
+      lookups.flatMap(({ wallet, lookup }): IWalletWithReferralBindStatus[] => {
+        if (lookup.status === 'noAddress') {
+          return [{ wallet, isBound: false, status: 'noAddress' }];
+        }
+        return checked.filter((item) => item.wallet.id === wallet.id);
+      });
 
     if (walletsWithInfo.length === 0) {
-      return { walletsWithStatus: [], isWalletReadFailed };
+      return { walletsWithStatus: toListOrder([]), isWalletReadFailed };
     }
 
     // Build batch check items with normalized addresses
@@ -150,6 +176,15 @@ export function useFetchWalletsWithBoundStatus() {
       address: getNormalizedAddress(item.walletInfo),
       networkId: item.walletInfo.networkId,
     }));
+
+    // The server judges the bind window by the wallets' creation times: sends
+    // what the startup run has not (an address added since, a failed request).
+    await resolveBeforeTimeout(
+      backgroundApiProxy.serviceReferralCode
+        .migrateCreationRecordsIfNeeded()
+        .catch(() => undefined),
+      CREATION_RECORDS_TIMEOUT_MS,
+    );
 
     // The V2 API is authoritative because it carries both bound and bind-window status.
     let batchV2Result: Record<string, IBatchCheckWalletV2Item> = {};
@@ -171,7 +206,7 @@ export function useFetchWalletsWithBoundStatus() {
         const v2Item =
           batchV2Result[`${item.walletInfo.networkId}:${normalizedAddress}`];
         if (!didFetchStatus || !v2Item) {
-          const fallbackStatus: IWalletWithReferralBindStatus = {
+          const fallbackStatus: IWalletWithCheckedBindStatus = {
             wallet: item.wallet,
             walletInfo: item.walletInfo,
             isBound: false,
@@ -187,7 +222,7 @@ export function useFetchWalletsWithBoundStatus() {
         const bindable = !isBound && !isExpired;
         const bindWindowReason = isBound ? undefined : v2Item.reason;
 
-        const itemResult: IWalletWithReferralBindStatus = {
+        const itemResult: IWalletWithCheckedBindStatus = {
           wallet: item.wallet,
           walletInfo: item.walletInfo,
           isBound,
@@ -202,8 +237,11 @@ export function useFetchWalletsWithBoundStatus() {
         return itemResult;
       }),
     );
-    return { walletsWithStatus: walletsWithBoundStatus, isWalletReadFailed };
-  }, [getReferralCodeWalletInfo]);
+    return {
+      walletsWithStatus: toListOrder(walletsWithBoundStatus),
+      isWalletReadFailed,
+    };
+  }, []);
 
   // A failed read must end the loading state: rethrowing would keep the
   // result undefined, which callers can only show as loading. A refresh that

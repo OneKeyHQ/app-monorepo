@@ -227,13 +227,11 @@ function WalletEditButtonView({
       return (
         // fix missing context in popover
         <AccountSelectorProviderMirror enabledNum={[0]} config={config}>
-          {isThirdPartyVendorWallet ? null : (
-            <WalletBoundReferralCodeButton
-              wallet={wallet}
-              onClose={handleActionListClose}
-              bindWalletInviteCode={bindWalletInviteCode}
-            />
-          )}
+          <WalletBoundReferralCodeButton
+            wallet={wallet}
+            onClose={handleActionListClose}
+            bindWalletInviteCode={bindWalletInviteCode}
+          />
 
           {isKeyless ? (
             <ActionList.Item
@@ -373,7 +371,6 @@ function WalletEditButtonView({
       showAddHiddenWalletButton,
       showRemoveWalletButton,
       showRemoveDeviceButton,
-      isThirdPartyVendorWallet,
       handleKeylessWalletAction,
       verifyKeylessPinChecking,
       navigation,

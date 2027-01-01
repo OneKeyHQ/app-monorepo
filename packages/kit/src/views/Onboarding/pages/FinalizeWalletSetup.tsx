@@ -225,19 +225,9 @@ function FinalizeWalletSetupPage({
             walletCreatedAt,
           },
         );
-        const info =
-          await backgroundApiProxy.serviceReferralCode.getReferralCodeWalletInfo(
-            { walletId: referralWalletId },
-          );
-        if (info) {
-          await backgroundApiProxy.serviceReferralCode.recordWalletCreation([
-            {
-              address: info.address,
-              networkId: info.networkId,
-              walletCreatedAt,
-            },
-          ]);
-        }
+        await backgroundApiProxy.serviceReferralCode.recordPendingWalletCreations(
+          { walletId: referralWalletId },
+        );
       } catch {
         // Startup migration will retry with the cached creation timestamp.
       }

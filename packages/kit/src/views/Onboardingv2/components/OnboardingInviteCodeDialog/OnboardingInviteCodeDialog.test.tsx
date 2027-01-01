@@ -229,6 +229,16 @@ jest.mock(
 
 // No wallet at all, so the accept dialog offers "Create Wallet".
 jest.mock(
+  '@onekeyhq/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/useAddReferralEvmAddress',
+  () => ({
+    useAddReferralEvmAddress: () => ({
+      addEvmAddress: jest.fn(),
+      isAdding: false,
+    }),
+  }),
+);
+
+jest.mock(
   '@onekeyhq/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/useFetchWalletsWithBoundStatus',
   () => ({
     useFetchWalletsWithBoundStatus: () => ({
@@ -314,6 +324,7 @@ async function pressCreateWallet({
       lookup={{ validity: 'valid', profile: null }}
       initialPostConfig={undefined}
       closeGuard={{ isBinding: false }}
+      onReopen={jest.fn()}
     />,
   );
   await act(async () => {
