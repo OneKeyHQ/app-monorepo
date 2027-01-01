@@ -1854,13 +1854,13 @@ function ReceiveToken() {
     isVerifying,
   ]);
 
+  const deriveTypeLabel = currentDeriveInfo?.labelKey
+    ? intl.formatMessage({ id: currentDeriveInfo.labelKey })
+    : currentDeriveInfo?.label;
   const deriveTypeTrigger = useMemo(() => {
     if (!currentDeriveInfo) {
       return undefined;
     }
-    const label = currentDeriveInfo.labelKey
-      ? intl.formatMessage({ id: currentDeriveInfo.labelKey })
-      : currentDeriveInfo.label;
     // With no list to open this is a plain label, so it must not react to
     // hover or press like a button.
     if (disableSelector) {
@@ -1870,7 +1870,7 @@ function ReceiveToken() {
           size="$bodyMdMedium"
           color="$textSubdued"
         >
-          {label}
+          {deriveTypeLabel}
         </SizableText>
       );
     }
@@ -1883,13 +1883,13 @@ function ReceiveToken() {
       >
         <XStack alignItems="center" gap="$0.5">
           <SizableText size="$bodyMdMedium" color="$textSubdued">
-            {label}
+            {deriveTypeLabel}
           </SizableText>
           <Icon name="ChevronDownSmallOutline" size="$4" color="$iconSubdued" />
         </XStack>
       </Button>
     );
-  }, [currentDeriveInfo, disableSelector, intl]);
+  }, [currentDeriveInfo, deriveTypeLabel, disableSelector]);
 
   const cardHeaderLeft = useMemo(() => {
     if (!network) return null;
@@ -2364,6 +2364,28 @@ function ReceiveToken() {
     return !!(banner?.href || banner?.mode);
   }, [banner?.href, banner?.mode]);
 
+  // Follow the resolved QR account, including address type changes and
+  // fixed-destination deposits. A forced display is not device verification.
+  const historyToken = switchEntry === 'network' ? undefined : token;
+  const showHistory =
+    shouldShowQRCode &&
+    (!isHardwareWallet || addressState === EAddressState.Verified) &&
+    !isBtcUsedAddressVerifyMode &&
+    !isSwitchPending &&
+    !!currentAccount?.id &&
+    network?.id === networkId &&
+    !network.isAllNetworks &&
+    !network.isAggregateNetwork &&
+    !network.isCustomNetwork &&
+    !!vaultSettings &&
+    !vaultSettings.localWallet &&
+    !vaultSettings.hideBlockExplorer &&
+    !vaultSettings.onChainHistoryDisabled &&
+    !networkUtils.isLightningNetworkByNetworkId(networkId) &&
+    !historyToken?.isAggregateToken &&
+    (!historyToken?.networkId || historyToken.networkId === networkId) &&
+    (!historyToken || historyToken.isNative || !!historyToken.address);
+
   let privateReceiveErrorAction: React.ReactNode = null;
   if (privateReceiveErrorKind === 'identityMismatch') {
     // Deleting the account's privacy data lives in the network settings.
@@ -2468,6 +2490,68 @@ function ReceiveToken() {
             >
               {renderQrCodeCell()}
               {shouldShowAddress ? renderAddressCell() : null}
+              {showHistory ? (
+                <Button
+                  testID={ReceiveTestIDs.HistoryButton}
+                  variant="tertiary"
+                  minHeight="$11"
+                  mx="$0"
+                  my="$0"
+                  px="$3"
+                  childrenAsText={false}
+                  disabled={isSwitchResolving || isPreparingShare}
+                  onPress={() => {
+                    if (isSwitchResolvingRef.current || isVerifyingRef.current)
+                      return;
+                    navigation.push(EModalReceiveRoutes.ReceiveHistory, {
+                      accountId: currentAccount.id,
+                      networkId,
+                      address: displayAddress,
+                      networkName: networkDisplayName,
+                      isUtxo: vaultSettings.isUtxo,
+                      addressType: vaultSettings.mergeDeriveAssetsEnabled
+                        ? deriveTypeLabel
+                        : undefined,
+                      tokenIdOnNetwork: historyToken?.isNative
+                        ? ''
+                        : historyToken?.address,
+                      symbol: historyToken?.symbol,
+                    });
+                  }}
+                >
+                  <XStack flex={1} alignItems="center" gap="$2">
+                    <Icon
+                      name="ClockTimeHistoryOutline"
+                      size="$5"
+                      color="$iconSubdued"
+                    />
+                    <SizableText size="$bodyMdMedium">
+                      {intl.formatMessage({ id: ETranslations.global_history })}
+                    </SizableText>
+                    <SizableText
+                      flex={1}
+                      textAlign="right"
+                      numberOfLines={1}
+                      size="$bodyMd"
+                      color="$textSubdued"
+                    >
+                      {historyToken?.symbol
+                        ? intl.formatMessage(
+                            { id: ETranslations.receive_token__title },
+                            { token: historyToken.symbol },
+                          )
+                        : intl.formatMessage({
+                            id: ETranslations.global_receive,
+                          })}
+                    </SizableText>
+                    <Icon
+                      name="ChevronRightSmallOutline"
+                      size="$5"
+                      color="$iconSubdued"
+                    />
+                  </XStack>
+                </Button>
+              ) : null}
             </ReceiveCard>
           ) : null}
           {canEnablePrivateReceive &&

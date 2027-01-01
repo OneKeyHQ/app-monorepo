@@ -20,6 +20,7 @@ import type { IWalletActionSource } from '../logger/scopes/wallet/scenes/walletA
 
 export enum EModalReceiveRoutes {
   ReceiveToken = 'ReceiveToken',
+  ReceiveHistory = 'ReceiveHistory',
   ReceiveSelector = 'ReceiveSelector',
   CreateInvoice = 'CreateInvoice',
   ReceiveInvoice = 'ReceiveInvoice',
@@ -131,6 +132,17 @@ export type IModalReceiveParamList = {
     allAggregateTokenList?: IAccountToken[];
     // Shows a header Done button that pops the whole receive modal.
     showDoneButton?: boolean;
+  };
+  [EModalReceiveRoutes.ReceiveHistory]: {
+    networkId: string;
+    accountId: string;
+    address: string;
+    networkName: string;
+    isUtxo: boolean;
+    addressType?: string;
+    // Omitted for a network QR. The empty string selects its native coin.
+    tokenIdOnNetwork?: string;
+    symbol?: string;
   };
   [EModalReceiveRoutes.ReceiveInvoice]: {
     networkId: string;

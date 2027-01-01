@@ -428,6 +428,7 @@ jest.mock('@onekeyhq/shared/src/routes', () => ({
   EModalReceiveRoutes: {
     ReceiveSelectAggregateToken: 'ReceiveSelectAggregateToken',
     ReceiveSelectNetwork: 'ReceiveSelectNetwork',
+    ReceiveHistory: 'ReceiveHistory',
     ExchangeOpenRedirect: 'ExchangeOpenRedirect',
   },
   EModalRoutes: { ReceiveModal: 'ReceiveModal', SettingModal: 'SettingModal' },
@@ -463,6 +464,7 @@ jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   __esModule: true,
   default: {
     isBTCNetwork: (networkId?: string) => networkId === 'btc--0',
+    isLightningNetworkByNetworkId: () => false,
   },
 }));
 
@@ -1053,6 +1055,7 @@ describe('ReceiveToken network switch', () => {
       await waitFor(() =>
         expect(getByTestId('qr-value').textContent).toBe('u1Private'),
       );
+      expect(queryByTestId('receive-history-button')).toBeNull();
       expect(mockVerifyHWAccountAddresses).toHaveBeenCalledTimes(1);
     },
   );
@@ -2172,6 +2175,69 @@ describe('ReceiveToken network switch', () => {
     });
   });
 
+  it('opens history for the QR network, account and contract after switching', async () => {
+    mockRouteParams = buildParams('hd');
+    const { getByTestId } = render(<ReceiveToken />);
+    await waitFor(() =>
+      expect(getByTestId('receive-history-button')).not.toBeNull(),
+    );
+    await openSelectorAndSelect(
+      getByTestId,
+      member('evm--8453', { accountId: 'hd-1--base', address: '0xbase' }),
+    );
+    await waitFor(() =>
+      expect(getByTestId('address').textContent).toBe('0xbbb'),
+    );
+    fireEvent.click(getByTestId('receive-history-button'));
+    expect(mockPush).toHaveBeenCalledWith(
+      'ReceiveHistory',
+      expect.objectContaining({
+        networkId: 'evm--8453',
+        accountId: 'hd-1--base',
+        address: '0xbbb',
+        tokenIdOnNetwork: '0xbase',
+        symbol: 'USDT',
+      }),
+    );
+  });
+
+  it('does not narrow a network entry to the network coin', async () => {
+    mockRouteParams = buildParams('hd', {
+      switchEntry: 'network',
+      token: undefined,
+    });
+    const { findByTestId } = render(<ReceiveToken />);
+    fireEvent.click(await findByTestId('receive-history-button'));
+    expect(mockPush).toHaveBeenCalledWith(
+      'ReceiveHistory',
+      expect.objectContaining({
+        accountId: 'hd-1--evm1',
+        networkId: 'evm--1',
+        tokenIdOnNetwork: undefined,
+      }),
+    );
+  });
+
+  it('keeps the QR but hides history on a chain with only local records', async () => {
+    mockRouteParams = buildParams('hd');
+    mockGetVaultSettings.mockImplementation(async () => ({
+      mergeDeriveAssetsEnabled: false,
+      onChainHistoryDisabled: true,
+    }));
+    const { getByTestId, queryByTestId, findByTestId } = render(
+      <ReceiveToken />,
+    );
+    await findByTestId('receive-history-button');
+    await openSelectorAndSelect(
+      getByTestId,
+      member('evm--8453', { accountId: 'hd-1--base', address: '0xbase' }),
+    );
+    await waitFor(() =>
+      expect(getByTestId('qr-value').textContent).toBe('0xbbb'),
+    );
+    expect(queryByTestId('receive-history-button')).toBeNull();
+  });
+
   it('shows the trigger only for a switchable entry', async () => {
     mockRouteParams = buildParams('hd');
     const { getByTestId, queryByTestId, unmount } = render(<ReceiveToken />);
@@ -2497,6 +2563,7 @@ describe('ReceiveToken network switch', () => {
       expect(getByTestId('receive-verify-on-device-button')).not.toBeNull(),
     );
     // Unverified hardware page: no address, no QR.
+    expect(queryByTestId('receive-history-button')).toBeNull();
     expect(queryByTestId('address')).toBeNull();
 
     await openSelectorAndSelect(
@@ -2531,6 +2598,7 @@ describe('ReceiveToken network switch', () => {
     expect(mockShowReceived).toHaveBeenCalledWith(
       expect.objectContaining({ isSuccess: true }),
     );
+    expect(getByTestId('receive-history-button')).not.toBeNull();
   });
 
   it('does not start a verification against the previous network while a switch is resolving', async () => {
@@ -2707,6 +2775,15 @@ describe('ReceiveToken network switch', () => {
       });
     });
     expect(first.queryByTestId('receive-card-network-trigger')).toBeNull();
+    fireEvent.click(first.getByTestId('receive-history-button'));
+    expect(mockPush).toHaveBeenCalledWith(
+      'ReceiveHistory',
+      expect.objectContaining({
+        accountId: importedEntry.accountId,
+        networkId: importedEntry.networkId,
+        address: '0xabc',
+      }),
+    );
     first.unmount();
 
     // With another EVM member the same account has an address there.
@@ -3273,6 +3350,17 @@ describe('ReceiveToken address type menu', () => {
       expect(page.getByTestId('address').textContent).toBe('bc1qsegwit'),
     );
     expect(page.getByTestId('qr-value').textContent).toBe('bc1qsegwit');
+
+    fireEvent.click(page.getByTestId('receive-history-button'));
+    expect(mockPush).toHaveBeenCalledWith(
+      'ReceiveHistory',
+      expect.objectContaining({
+        accountId: 'hd-1--btc-segwit',
+        address: 'bc1qsegwit',
+        addressType: 'Native SegWit',
+        tokenIdOnNetwork: '',
+      }),
+    );
 
     // The page keeps the answer it opened with, so the picked type is no
     // longer that default: the card would show the type switch, but the "…"

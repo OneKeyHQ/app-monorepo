@@ -203,6 +203,7 @@ function foldSecondaryAmount(amounts: IHistoryAmount[]): IHistoryAmount[] {
 
 function buildHistoryActivityRowUnchecked({
   history,
+  receiveHistory,
   intl,
   tableLayout,
   isUTXO,
@@ -214,6 +215,7 @@ function buildHistoryActivityRowUnchecked({
   tokenFallbackTheme,
 }: {
   history: IAccountHistoryTx;
+  receiveHistory?: boolean;
   intl: IntlShape;
   tableLayout: boolean;
   isUTXO?: boolean;
@@ -629,11 +631,30 @@ function buildHistoryActivityRowUnchecked({
   if (operation) {
     title = formatMockMessage(intl, operation);
   }
+  // Keep the state on each receipt even when its section header scrolls
+  // away. Do not lend a warning row a positive amount or a confirmation label.
+  if (receiveHistory) {
+    const pending = status === EDecodedTxStatus.Pending;
+    const risky =
+      badges.some(({ key }) => key === 'risk' || key === 'kyt') ||
+      action.assetTransfer?.receives.some(
+        (asset) => !asset.isNative && !new BigNumber(asset.price ?? 0).gt(0),
+      );
+    if (pending) title = label(ETranslations.global_confirming);
+    else if (!risky && status === EDecodedTxStatus.Confirmed) {
+      title = label(ETranslations.prime_payment_confirmed__label);
+    }
+    if (pending || risky) {
+      amounts = amounts.map((amount) =>
+        amount.tone === 'positive' ? { ...amount, tone: 'primary' } : amount,
+      );
+    }
+  }
   const time = decodedTx.updatedAt ?? decodedTx.createdAt;
   const shortAddress =
     accountUtils.shortenAddress({ address }) || shieldedTargetLabel;
   const timeText =
-    time && (tableLayout || !shortAddress)
+    time && (receiveHistory || tableLayout || !shortAddress)
       ? formatTime(new Date(time), {
           hideSeconds: true,
           hideMilliseconds: true,

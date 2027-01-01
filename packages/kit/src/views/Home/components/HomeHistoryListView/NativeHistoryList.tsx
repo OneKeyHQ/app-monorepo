@@ -245,6 +245,7 @@ function PendingActionsController({
 export function NativeHistoryList(
   props: IHomeHistoryListViewProps & {
     refreshEnabled?: boolean;
+    receiveHistory?: boolean;
     isAllNetworks?: boolean;
     hideUndatedHeaders?: boolean;
     webScrollHost?: HTMLElement | null;
@@ -266,6 +267,7 @@ export function NativeHistoryList(
     hideValue,
     showIcon = true,
     refreshEnabled = true,
+    receiveHistory,
     webScrollHost,
     webContentPadding,
   } = props;
@@ -480,6 +482,7 @@ export function NativeHistoryList(
           history.id,
           buildHistoryActivityRow({
             history,
+            receiveHistory,
             intl,
             tableLayout,
             isUTXO:
@@ -518,6 +521,7 @@ export function NativeHistoryList(
       filtered,
       intl,
       tableLayout,
+      receiveHistory,
       networkData,
       localNetworkLogos,
       fetchedBadges,

@@ -7,6 +7,9 @@ import { LazyLoadPage } from '../../../components/LazyLoadPage';
 const ReceiveToken = LazyLoadPage(
   () => import('@onekeyhq/kit/src/views/Receive/pages/ReceiveToken'),
 );
+const ReceiveHistory = LazyLoadPage(
+  () => import('@onekeyhq/kit/src/views/Receive/pages/ReceiveHistory'),
+);
 const CreateInvoice = LazyLoadPage(
   () => import('@onekeyhq/kit/src/views/Receive/pages/CreateInvoice'),
 );
@@ -85,6 +88,10 @@ export const ModalReceiveStack: IModalFlowNavigatorConfig<
       )?.source === 'earn'
         ? { stackBackdrop: 'separate' }
         : {},
+  },
+  {
+    name: EModalReceiveRoutes.ReceiveHistory,
+    component: ReceiveHistory,
   },
   {
     name: EModalReceiveRoutes.CreateInvoice,
