@@ -16,7 +16,10 @@ jest.mock('../../PerpsProviderMirror', () => ({
     jest.requireActual<typeof import('react')>('react').Fragment,
 }));
 
+jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({}));
+
 jest.mock('./perpGuideData', () => ({
+  ...jest.requireActual<typeof import('./perpGuideData')>('./perpGuideData'),
   PERP_GUIDE_CATEGORIES: [],
   openGuideUrl: jest.fn(),
 }));
