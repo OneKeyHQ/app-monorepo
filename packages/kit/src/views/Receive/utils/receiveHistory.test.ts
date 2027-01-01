@@ -3,6 +3,7 @@ import { createIntl } from 'react-intl';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import enCatalog from '@onekeyhq/shared/src/locale/json/en_US.json';
 import ruCatalog from '@onekeyhq/shared/src/locale/json/ru.json';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { TX_RISKY_LEVEL_SCAM } from '@onekeyhq/shared/src/walletConnect/constant';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import { EOnChainHistoryTxType } from '@onekeyhq/shared/types/history';
@@ -562,4 +563,64 @@ describe('Receipt amounts and direction', () => {
       expect(result.style?.title?.lines).toBeGreaterThan(1);
     },
   );
+});
+
+describe('Android receive history layout', () => {
+  const { isNative, isNativeAndroid } = platformEnv;
+  beforeEach(() => {
+    platformEnv.isNative = true;
+    platformEnv.isNativeAndroid = true;
+  });
+  afterEach(() => {
+    platformEnv.isNative = isNative;
+    platformEnv.isNativeAndroid = isNativeAndroid;
+  });
+
+  const eth = (amount: string) =>
+    incoming('', {
+      from: '0x08f3811234567890abcdef1234567890abcdb67b',
+      symbol: 'ETH',
+      amount,
+      price: '1616',
+    });
+
+  it.each([
+    [EDecodedTxStatus.Confirmed, '0.00001', 1],
+    [EDecodedTxStatus.Pending, '0.00001', 2],
+    [EDecodedTxStatus.Confirmed, '12345.6789', 2],
+    [EDecodedTxStatus.Pending, '12345.6789', 3],
+  ] as const)('fits %s %s ETH at 360dp', (status, amount, lines) => {
+    const tx = eth(amount);
+    tx.decodedTx.status = status;
+    const receipt = row(tx, true, true, 360);
+    const style = receipt.style;
+    expect(style?.title?.lines).toBe(lines);
+    expect(receipt.description).toMatch(/08f3…b67b$/);
+    expect(amount === '0.00001' ? receipt.description : receipt.title).toMatch(
+      /\d\d:\d\d:\d\d/,
+    );
+    // NativeListScale shrinks ordinary fixed heights below 400dp but
+    // explicit padding and line heights always use raw density.
+    expect(receipt.heightRounding).toBe('nearest');
+    const left =
+      lines * (style?.title?.lineHeight ?? 0) +
+      (style?.description?.lineHeight ?? 0);
+    const right =
+      (style?.primaryAmount?.lines ?? 1) *
+        (style?.primaryAmount?.lineHeight ?? 0) +
+      (style?.secondaryAmount?.lineHeight ?? 0);
+    expect(receipt.height).toBe(
+      2 * (style?.verticalPadding ?? 0) + Math.max(left, right),
+    );
+    expect(style?.primaryAmount?.fontSize).toBeDefined();
+    expect(style?.secondaryAmount?.fontSize).toBe(14);
+  });
+
+  it('keeps explicit amount sizes on receipts only, even on wider Android lists', () => {
+    const tx = eth('0.00001');
+    expect(row(tx, true, false).style?.primaryAmount?.fontSize).toBe(16);
+    expect(row(tx, true, false).style?.secondaryAmount?.fontSize).toBe(14);
+    expect(row(tx, false).style?.primaryAmount?.fontSize).toBeUndefined();
+    expect(row(tx, false).heightRounding).toBeUndefined();
+  });
 });

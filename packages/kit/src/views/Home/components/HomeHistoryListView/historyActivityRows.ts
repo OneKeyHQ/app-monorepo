@@ -689,15 +689,20 @@ function buildHistoryActivityRowUnchecked({
     receiveHistory && status === EDecodedTxStatus.Pending ? 2 : 1;
   let titleFontSize = tableLayout ? 14 : 16;
   let separateAddress = false;
+  const androidReceipt =
+    receiveHistory && platformEnv.isNativeAndroid && !tableLayout;
   if (receiveHistory && compactReceipt && address) {
     const body = address.slice(accountUtils.getAddressPrefix(address).length);
-    // Two 20pt margins, a 40pt icon and two 12pt gaps. Leave a small
-    // allowance for font differences and the tabular digits in the time.
+    // NativeListScale shrinks the default 40dp icon and both 12dp gaps
+    // below 400dp on Android. Explicit padding and font sizes stay unscaled.
     const width = receiptWidth || 350;
+    const leadingWidth =
+      (40 + 2 * 12) * (androidReceipt && width < 400 ? 0.9 : 1);
     const available =
       width -
-      104 -
-      18 -
+      2 * 20 -
+      leadingWidth -
+      18 - // Allow for font differences and tabular digits in the time.
       Math.max(
         estimateTextWidthPx(amounts[0]?.text ?? '', 16),
         estimateTextWidthPx(amounts[1]?.text ?? '', 14),
@@ -728,6 +733,9 @@ function buildHistoryActivityRowUnchecked({
     !separateAddress && timeText && shortAddress ? `${timeText} • ` : '';
   const description = `${descriptionPrefix}${shortAddress || timeText}`;
   const nativeStacked = platformEnv.isNative && !tableLayout;
+  const verticalPadding = nativeStacked ? 8 : 12;
+  const titleLineHeight = tableLayout ? 20 : 24;
+  const descriptionLineHeight = 20;
   return {
     address,
     descriptionPrefix,
@@ -746,30 +754,53 @@ function buildHistoryActivityRowUnchecked({
           ? 0.5
           : 1,
       separator: false,
+      // Android's default fixed height scales down on narrow screens. Use
+      // the same density as the explicit line heights and padding instead.
+      ...(androidReceipt && compactReceipt
+        ? {
+            heightRounding: 'nearest',
+            height:
+              verticalPadding * 2 +
+              titleLines * titleLineHeight +
+              descriptionLineHeight,
+          }
+        : {}),
       style: {
         container: TOKEN_ROW_CONTAINER_STYLE,
         horizontalPadding: 12,
         // Stacked iOS and Android rows match the Spot token rows (8 + 44 + 8
         // = 60pt); native table rows (wide iPads) keep their 12. Web history
         // rows pad themselves and ignore this.
-        verticalPadding: nativeStacked ? 8 : 12,
+        verticalPadding,
         lineGap: tableLayout ? 4 : 0,
         title: {
           fontSize: titleFontSize,
-          lineHeight: tableLayout ? 20 : 24,
+          lineHeight: titleLineHeight,
           fontWeight: 'medium',
           lines: titleLines,
         },
-        description: { fontSize: 14, lineHeight: 20, lines: 1 },
+        description: {
+          fontSize: 14,
+          lineHeight: descriptionLineHeight,
+          lines: 1,
+        },
         // Native renderers center glyphs only in lines given an explicit
         // height. The title and description have one; without it the amounts
         // sit about 2pt lower than the text beside them.
         ...(nativeStacked || separateAddress
           ? {
+              // Android scales unspecified font sizes with system text size.
+              // Match the explicit sizes on the other side of a receipt.
               primaryAmount: separateAddress
                 ? { lineHeight: 24, fontSize: 14, lines: 2 }
-                : { lineHeight: 24 },
-              secondaryAmount: { lineHeight: 20 },
+                : {
+                    lineHeight: 24,
+                    ...(androidReceipt ? { fontSize: 16 } : {}),
+                  },
+              secondaryAmount: {
+                lineHeight: 20,
+                ...(androidReceipt ? { fontSize: 14 } : {}),
+              },
             }
           : {}),
       },

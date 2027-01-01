@@ -805,7 +805,7 @@ export function NativeHistoryList(
                 height = props.inTabList ? 68 : 60;
               }
             }
-            if (receiveHistory?.compact) {
+            if (receiveHistory?.compact && model.row.height === undefined) {
               const lines = model.row.style?.title?.lines ?? 1;
               if (lines > 1) height = 60 + (lines - 1) * 24;
             }
