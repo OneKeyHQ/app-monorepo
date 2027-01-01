@@ -675,6 +675,29 @@ describe('Receipt amounts and direction', () => {
   );
 });
 
+it.each(['web', 'desktop'])(
+  'keeps the compact %s receipt on one line where iOS wraps the payer',
+  (platform) => {
+    const { isWeb, isDesktop } = platformEnv;
+    try {
+      platformEnv.isWeb = platform === 'web';
+      platformEnv.isDesktop = platform === 'desktop';
+      const tx = incoming('USDC', {
+        from: '0x7b0d131234567890abcdef1234567890abcda044',
+        amount: '72.6647',
+        symbol: 'USDC',
+      });
+      tx.decodedTx.updatedAt = new Date(2027, 0, 1, 9, 16, 45).getTime();
+      const receipt = row(tx, true, true, 375);
+      expect(receipt.description).toBe('09:16:45 • 7b0d…a044');
+      expect(receipt.style?.title?.lines).toBe(1);
+    } finally {
+      platformEnv.isWeb = isWeb;
+      platformEnv.isDesktop = isDesktop;
+    }
+  },
+);
+
 describe('iOS receive history layout', () => {
   const { isNative, isNativeIOS } = platformEnv;
   const zh = createIntl({ locale: 'zh-CN', messages: zhCatalog });
@@ -781,6 +804,7 @@ describe('iOS receive history layout', () => {
     ] as const;
     const clipped: string[] = [];
     for (const [time, head, tail, short, long] of payers) {
+      // cspell:ignore ABCDEFGHJKLMNPQ
       const from = `${head}123456789ABCDEFGHJKLMNPQ${tail}`;
       for (const [symbol, base] of Object.entries(symbols)) {
         for (const [amount, extra] of values) {

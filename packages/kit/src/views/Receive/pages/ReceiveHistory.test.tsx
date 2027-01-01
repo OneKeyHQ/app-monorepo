@@ -269,6 +269,23 @@ describe('Receive history screen', () => {
     },
   );
 
+  it('asks to verify the token while the catalog loads and after a read failure', async () => {
+    mockRoute.params = { ...route, tokenIdOnNetwork: undefined };
+    const catalog = Promise.withResolvers<unknown>();
+    mockTokenConfig.mockReturnValueOnce(catalog.promise);
+    mockFetch.mockResolvedValueOnce(page('paid', false, '0xC0DE'));
+    const screen = render(<ReceiveHistory />);
+    await screen.findByText('paid');
+    expect(mockTokenConfig).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('请核对代币')).toBeTruthy();
+
+    await act(async () => {
+      catalog.reject(new Error('catalog unavailable'));
+    });
+    expect(screen.getByText('paid')).toBeTruthy();
+    expect(screen.getByText('请核对代币')).toBeTruthy();
+  });
+
   it('keeps case-sensitive contracts distinct on TRON', async () => {
     const networkId = 'tron--0x2b6653dc';
     mockRoute.params = { ...route, networkId, tokenIdOnNetwork: undefined };

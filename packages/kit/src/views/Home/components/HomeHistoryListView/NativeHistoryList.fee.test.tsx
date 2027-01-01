@@ -257,6 +257,23 @@ const baseProps = {
   onAwayFromTopChange() {},
 } as IHomeHistoryListViewProps;
 
+it('passes the unpriced token title callback to receive history rows', () => {
+  const getUnpricedTokenTitle = () => 'Verify token';
+  render(
+    <NativeHistoryList
+      {...baseProps}
+      receiveHistory={{
+        compact: true,
+        pendingTitle: 'Not received yet',
+        getUnpricedTokenTitle,
+      }}
+    />,
+  );
+  expect(mockBuildHistoryActivityRow).toHaveBeenLastCalledWith(
+    expect.objectContaining({ receiveHistory: true, getUnpricedTokenTitle }),
+  );
+});
+
 it('renders an undated private transaction without a section header or a spacer', () => {
   const { rerender } = render(
     <NativeHistoryList {...baseProps} hideUndatedHeaders />,
