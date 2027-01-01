@@ -12,6 +12,13 @@ const macCatalystExcludedDependencies = [
 ];
 
 const dependencies = {
+  // Install attribution is iOS-only. Do not ship Android's advertising SDK.
+  '@tiktok-for-business/react-native-sdk': {
+    platforms: {
+      android: null,
+      ...(isMacCatalystBuild ? { ios: null } : {}),
+    },
+  },
   '@react-native-google-signin/google-signin': {
     platforms: {
       // ios: null,

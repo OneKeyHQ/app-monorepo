@@ -80,6 +80,7 @@ test('classifyChangedFiles scopes ios Podfile changes to iosDevShell only', () =
 test('classifyChangedFiles routes split shell build inputs to their consumers', () => {
   for (const file of [
     'apps/mobile/scripts/build-ios-dev-shell.js',
+    'apps/mobile/scripts/inject-tiktok-config.rb',
     'apps/mobile/scripts/install-ios-dev-shell-pods.js',
     'apps/mobile/scripts/repair-ios-trunk-spec.py',
   ]) {

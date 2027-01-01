@@ -158,6 +158,20 @@ target 'OneKeyWallet' do
   # pod 'RNGoogleSignin', :path => '../../../node_modules/@react-native-google-signin/google-signin'
 
   post_install do |installer|
+    # Apply the installation-only privacy policy to the pinned TikTok pod.
+    # Fail the build if upstream source changes instead of silently shipping
+    # the unmodified SDK. The reverse check makes repeat pod installs safe.
+    tiktok_root = File.join(installer.sandbox.root.to_s, 'TikTokBusinessSDK')
+    unless mac_catalyst_enabled
+      raise 'TikTok SDK source is missing' unless File.directory?(tiktok_root)
+      tiktok_patch = File.join(__dir__, 'patches', 'tiktok-business-sdk-1.7.2.patch')
+      args = ['patch', '-p1', '-f', '-F', '0', '-i', tiktok_patch]
+      if system(*args, '--dry-run', chdir: tiktok_root, out: File::NULL, err: File::NULL)
+        raise 'Failed to apply TikTok SDK privacy patch' unless system(*args, chdir: tiktok_root)
+      elsif !system(*args, '-R', '--dry-run', chdir: tiktok_root, out: File::NULL, err: File::NULL)
+        raise 'TikTok SDK privacy patch does not match the installed SDK'
+      end
+    end
     unless mac_catalyst_enabled
       # YttriumWrapper downloads its prebuilt library in prepare_command, which
       # Podfile.lock does not cover, so pin every file it installs. To upgrade,
