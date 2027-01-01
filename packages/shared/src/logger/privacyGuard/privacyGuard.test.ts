@@ -183,6 +183,20 @@ describe('recovery phrases', () => {
       JSON.stringify(WORDS_12.map((word, id) => ({ id, value: word }))),
     ],
     [
+      'words serialized many times',
+      Array.from({ length: 5 }).reduce<string>(
+        (text) => JSON.stringify(text),
+        JSON.stringify(WORDS_12.map((word, id) => ({ id, value: word }))),
+      ),
+    ],
+    [
+      'line breaks serialized many times',
+      Array.from({ length: 5 }).reduce<string>(
+        (text) => JSON.stringify(text),
+        WORDS_12.join('\n'),
+      ),
+    ],
+    [
       'full-width letters',
       Array.from(PHRASE_12, (char) =>
         char === ' '
@@ -382,6 +396,47 @@ describe('recovery phrases', () => {
     }
   });
 
+  it('reads the two forms of an error apart', () => {
+    const name = 'Transport Exception';
+    const message = 'Please check account balance again';
+    const repeated = Object.assign(new Error(message), {
+      name,
+      toJSON: () => ({ name, message, code: 42 }),
+    });
+    // Only the name of the error itself is its name.
+    const withDetails = Object.assign(
+      new TypeError('Please check account balance'),
+      {
+        details: { name: 'TypeError', action: 'Please verify network address' },
+      },
+    );
+    for (const error of [repeated, withDetails]) {
+      for (const destination of ['local', 'server'] as const) {
+        expect(kindsIn([error], destination)).toEqual([]);
+        expect(kindsIn([{ error }], destination)).toEqual([]);
+      }
+    }
+  });
+
+  it('masks a phrase split over the names of two errors', () => {
+    const errors = splitWords(WORDS_12, [6, 6]).map((half) =>
+      Object.assign(new Error('Transport Exception'), { name: half.join(' ') }),
+    );
+    for (const destination of ['local', 'server'] as const) {
+      for (const payload of [errors, [{ errors }]]) {
+        const text = maskedText(payload, destination);
+        expect(WORDS_12.filter((word) => text.includes(word))).toEqual([]);
+      }
+    }
+    // The fields of an error argument are printed, and errors in them as JSON.
+    const outer = Object.defineProperty(new Error('n/a'), 'data', {
+      value: errors,
+    });
+    expect(
+      WORDS_12.filter((word) => maskedText([outer]).includes(word)),
+    ).toEqual([]);
+  });
+
   it('masks a phrase split over the JSON fields of an error, name included', () => {
     const [details, name] = splitWords(WORDS_12, [6, 6]).map((half) =>
       half.join(' '),
@@ -401,7 +456,6 @@ describe('recovery phrases', () => {
       const text = maskedText(payload);
       expect(WORDS_12.filter((word) => text.includes(word))).toEqual([]);
     }
-    expect(maskedText(errors)).toContain('"name":"Transport Exception"');
   });
 
   it('leaves no half of a phrase beside text that is left out', () => {

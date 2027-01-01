@@ -48,8 +48,22 @@ export type ILogPrivacyFinding = {
   kind: ELogPrivacyKind;
 };
 
-// The form of an error in which its name is read.
-type IErrorForm = 'printed' | 'json';
+// What can be written of a payload: the console prints all its errors, a log
+// line prints an error argument and has the errors in it as JSON, and a request
+// has only JSON. A text outside an error is in all of them.
+const OUTPUTS = ['console', 'logLine', 'json'] as const;
+type IOutput = (typeof OUTPUTS)[number];
+
+type IWord = {
+  word: string;
+  text: number;
+  name: string;
+  outputs: readonly IOutput[];
+  // The name of an error.
+  isErrorName?: boolean;
+  // Already read in the other form of the same error.
+  isRepeated?: boolean;
+};
 
 type IState = {
   destination: ILogPrivacyDestination;
@@ -63,15 +77,12 @@ type IState = {
   // of its field. `splitTexts` has the texts that are such parts, with what to
   // log instead, and `lastSplit` the last of them that was replaced.
   textCount: number;
-  words: {
-    word: string;
-    text: number;
-    name: string;
-    // Set for the name of an error.
-    errorForm?: IErrorForm;
-  }[];
-  // The name of the error that is read now.
-  errorName?: { value: unknown; form: IErrorForm };
+  words: IWord[];
+  // Where the texts that are read now are written.
+  outputs: readonly IOutput[];
+  // The paths of the names of errors, and the texts in errors by their path.
+  errorNames: Set<string>;
+  errorTexts: Map<string, string>;
   splitTexts: ReadonlyMap<number, string>;
   splitCount: number;
   lastSplit: string;
@@ -161,25 +172,41 @@ function sanitizeText(
 
 // Leaves out what lies past a limit. It also ends a run of words.
 function omit(state: IState): string {
-  state.words.push({ word: OMITTED, text: -1, name: '' });
+  state.words.push({
+    word: OMITTED,
+    text: -1,
+    name: '',
+    outputs: state.outputs,
+  });
   return OMITTED;
 }
 
-function addWords(text: string, field: string | undefined, state: IState) {
-  const errorForm =
-    field === 'name' && text === state.errorName?.value
-      ? state.errorName.form
-      : undefined;
+function addWords(
+  text: string,
+  field: string | undefined,
+  path: string,
+  state: IState,
+) {
+  const { outputs, errorTexts } = state;
+  const isInError = outputs !== OUTPUTS;
+  const origin = {
+    outputs,
+    isErrorName: isInError && state.errorNames.has(path),
+    isRepeated: isInError && errorTexts.get(path) === text,
+  };
+  if (isInError) {
+    errorTexts.set(path, text);
+  }
   if (text.length <= MAX_WORDS_TEXT && WORDS_ONLY.test(text)) {
     // `word1`, `word2` and so on are one name.
     const name =
       field && field.length <= MAX_FIELD_NAME ? field.replace(/\d+$/, '') : '';
     for (const word of text.match(/[A-Za-z]+/g) ?? []) {
-      state.words.push({ word, text: state.textCount, name, errorForm });
+      state.words.push({ word, text: state.textCount, name, ...origin });
     }
   } else if (!/^[\d\s]*$/.test(text)) {
     // Any other text ends a run of words.
-    state.words.push({ word: '', text: -1, name: '', errorForm });
+    state.words.push({ word: '', text: -1, name: '', ...origin });
   }
 }
 
@@ -261,8 +288,8 @@ function sanitizeRecord(
 // An error is logged in two forms: the fields `stringifyFunc` and the console
 // print, and its JSON inside another object. Both are checked. A local log gets
 // an error again, which gives the same two forms. Of an error that holds a part
-// of a split phrase only the name is kept: the stack and the two forms repeat the
-// part, and each of them alone does not show that it is one.
+// of a split phrase only its class name is kept: the stack and the two forms
+// repeat the part, and each of them alone does not show that it is one.
 function sanitizeError(
   error: Error,
   field: string | undefined,
@@ -277,8 +304,12 @@ function sanitizeError(
   // and does not stand between two parts of one. Any other name is read as text.
   const isClassName = typeof name === 'string' && /^[\w$]{1,100}$/.test(name);
   const printed = isClassName ? others : { name, ...others };
-  const { splitCount, errorName } = state;
-  state.errorName = { value: name, form: 'printed' };
+  const { splitCount, outputs } = state;
+  const isInError = outputs !== OUTPUTS;
+  state.errorNames.add(path ? `${path}.name` : 'name');
+  state.outputs = outputs.filter(
+    (output) => output === 'console' || (output === 'logLine' && !isInError),
+  );
   const { cause, errors, toJSON } = error as {
     cause?: unknown;
     errors?: unknown;
@@ -298,7 +329,9 @@ function sanitizeError(
     typeof stack === 'string'
       ? sanitizeText(stack, 'stack', `${path}.stack`, state)
       : undefined;
-  state.errorName = { value: name, form: 'json' };
+  state.outputs = outputs.filter(
+    (output) => output === 'json' || (output === 'logLine' && isInError),
+  );
   const ownJson: unknown =
     typeof toJSON === 'function' ? toJSON.call(error) : error;
   let json =
@@ -310,13 +343,15 @@ function sanitizeError(
           state,
         )
       : sanitizeValue(ownJson, field, path, state);
-  state.errorName = errorName;
   const isSplit = state.splitCount > splitCount;
   if (state.destination === 'server') {
     return isSplit ? state.lastSplit : json;
   }
   if (isSplit) {
-    fields = { name: fields.name, message: state.lastSplit };
+    fields = {
+      name: isClassName ? fields.name : state.lastSplit,
+      message: state.lastSplit,
+    };
     json = {};
   }
   const copy = Object.create(Error.prototype) as object;
@@ -432,7 +467,7 @@ function sanitizeValue(
     if (safe === OMITTED) {
       return omit(state);
     }
-    addWords(value, field, state);
+    addWords(value, field, path, state);
     return safe;
   }
   if (typeof value === 'function') {
@@ -448,6 +483,7 @@ function sanitizeValue(
   if (state.ancestors.length >= MAX_DEPTH) {
     return omit(state);
   }
+  const { outputs } = state;
   state.ancestors.push(value);
   try {
     return sanitizeObject(value, field, path, state);
@@ -456,6 +492,7 @@ function sanitizeValue(
     return '[omitted: unreadable]';
   } finally {
     state.ancestors.pop();
+    state.outputs = outputs;
   }
 }
 
@@ -463,12 +500,9 @@ function sanitizeValue(
 // [{ index, word }, …], and those that can hold half of one.
 function findSplitTexts({ words }: IState): Map<number, string> {
   const found = new Map<number, string>();
-  const addPhrases = (skippedForms: IErrorForm[]) => {
+  const addPhrases = (isRead: (word: IWord) => boolean) => {
     // What is left out between two parts does not separate them.
-    const kept = words.filter(
-      ({ word, errorForm }) =>
-        word !== OMITTED && !(errorForm && skippedForms.includes(errorForm)),
-    );
+    const kept = words.filter((word) => word.word !== OMITTED && isRead(word));
     const phraseWords = findPhraseWords(
       kept.map(({ word }) => word),
       (index, neighbor) =>
@@ -479,12 +513,20 @@ function findSplitTexts({ words }: IState): Map<number, string> {
       found.set(kept[index].text, mask(ELogPrivacyKind.recoveryPhrase));
     }
   };
-  // The name of an error is in both of its forms, and counts once. It can be a
-  // part of a phrase, or stand between two parts in the messages of two errors.
-  addPhrases(['json']);
-  if (words.some(({ errorForm }) => errorForm)) {
-    addPhrases(['printed']);
-    addPhrases(['printed', 'json']);
+  // All texts, and what is in both forms of an error once.
+  const reads = [({ isRepeated }: IWord) => !isRepeated];
+  if (words.some(({ outputs }) => outputs !== OUTPUTS)) {
+    for (const output of OUTPUTS) {
+      reads.push(({ outputs }) => outputs.includes(output));
+    }
+  }
+  const hasErrorName = words.some(({ isErrorName }) => isErrorName);
+  for (const isRead of reads) {
+    addPhrases(isRead);
+    // The name of an error can be a part of a phrase, or stand between two.
+    if (hasErrorName) {
+      addPhrases((word) => !word.isErrorName && isRead(word));
+    }
   }
   words.forEach(({ word }, omitted) => {
     if (word !== OMITTED) {
@@ -539,6 +581,9 @@ export function sanitizeLogPayload<T extends unknown[] | object>(
       ancestors: [],
       textCount: 0,
       words: [],
+      outputs: OUTPUTS,
+      errorNames: new Set(),
+      errorTexts: new Map(),
       splitTexts,
       splitCount: 0,
       lastSplit: '',
