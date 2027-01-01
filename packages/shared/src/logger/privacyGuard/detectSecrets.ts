@@ -38,54 +38,106 @@ const PHRASE_MIN_LENGTH = 31;
 let bip39Words: Set<string> | undefined;
 let slip39Words: Set<string> | undefined;
 
+function lookUpWord(rawWord: string) {
+  bip39Words ??= new Set(wordLists);
+  slip39Words ??= new Set(SLIP39_WORD_LIST.split(' '));
+  // List words have 3 to 8 letters.
+  const word =
+    rawWord.length >= 3 && rawWord.length <= 8 ? rawWord.toLowerCase() : '';
+  return {
+    isBip39: word !== '' && bip39Words.has(word),
+    isSlip39: word !== '' && slip39Words.has(word),
+  };
+}
+
 // The label of each word in serialized data: `{"index":1,"word":"…"}`.
 const JSON_KEY = /\\*["'][\w$-]{1,40}\\*["']\s*:/g;
 // A line break or tab written as an escape would join the word after it.
 const ESCAPED_WHITESPACE = /\\+[nrt]/g;
 
-function hasPhraseWords(text: string): boolean {
-  const words = text.match(/[A-Za-z]+/g);
-  if (!words || words.length < PHRASE_RUN) {
-    return false;
+// Calls `onMatch` with the first and last index of each group of words that looks
+// like part of a phrase, until it returns true.
+function scanPhraseWords(
+  words: readonly string[],
+  onMatch: (first: number, last: number) => boolean,
+) {
+  if (words.length < PHRASE_RUN) {
+    return;
   }
-  bip39Words ??= new Set(wordLists);
-  slip39Words ??= new Set(SLIP39_WORD_LIST.split(' '));
   // Whether each of the last PHRASE_WINDOW words is on the list, as bits.
   let windowBits = 0;
   let listWordsInWindow = 0;
   let bip39Run = 0;
   let slip39Run = 0;
   for (let index = 0; index < words.length; index += 1) {
-    const rawWord = words[index];
-    // List words have 3 to 8 letters.
-    const word =
-      rawWord.length >= 3 && rawWord.length <= 8 ? rawWord.toLowerCase() : '';
-    const isBip39Word = word !== '' && bip39Words.has(word);
+    const { isBip39, isSlip39 } = lookUpWord(words[index]);
     // eslint-disable-next-line no-bitwise
     listWordsInWindow -= (windowBits >> (PHRASE_WINDOW - 1)) & 1;
     // eslint-disable-next-line no-bitwise
     windowBits = (windowBits << 1) & ((1 << PHRASE_WINDOW) - 1);
-    if (isBip39Word) {
+    if (isBip39) {
       // eslint-disable-next-line no-bitwise
       windowBits |= 1;
       listWordsInWindow += 1;
     }
-    bip39Run = isBip39Word ? bip39Run + 1 : 0;
-    slip39Run = word !== '' && slip39Words.has(word) ? slip39Run + 1 : 0;
-    if (listWordsInWindow >= PHRASE_WINDOW_LIST_WORDS) {
-      return true;
+    bip39Run = isBip39 ? bip39Run + 1 : 0;
+    slip39Run = isSlip39 ? slip39Run + 1 : 0;
+    if (
+      listWordsInWindow >= PHRASE_WINDOW_LIST_WORDS &&
+      onMatch(Math.max(0, index + 1 - PHRASE_WINDOW), index)
+    ) {
+      return;
     }
     if (bip39Run >= PHRASE_RUN || slip39Run >= PHRASE_RUN) {
-      const run = words.slice(index + 1 - PHRASE_RUN, index + 1);
+      const first = index + 1 - PHRASE_RUN;
+      const run = words.slice(first, index + 1);
       if (
         new Set(run.map((item) => item.toLowerCase())).size >=
-        PHRASE_RUN_DISTINCT_WORDS
+          PHRASE_RUN_DISTINCT_WORDS &&
+        onMatch(first, index)
       ) {
-        return true;
+        return;
       }
     }
   }
-  return false;
+}
+
+function hasPhraseWords(text: string): boolean {
+  let isFound = false;
+  scanPhraseWords(text.match(/[A-Za-z]+/g) ?? [], () => {
+    isFound = true;
+    return true;
+  });
+  return isFound;
+}
+
+/**
+ * The indexes of all words that belong to a phrase. List words right beside a
+ * match belong to it too: they are the rest of the phrase.
+ */
+export function findPhraseWords(words: readonly string[]): Set<number> {
+  const found = new Set<number>();
+  scanPhraseWords(words, (first, last) => {
+    for (let index = first; index <= last; index += 1) {
+      found.add(index);
+    }
+    return false;
+  });
+  if (found.size) {
+    const addNeighbor = (index: number, neighbor: number) => {
+      const { isBip39, isSlip39 } = lookUpWord(words[index]);
+      if (found.has(neighbor) && (isBip39 || isSlip39)) {
+        found.add(index);
+      }
+    };
+    for (let index = 1; index < words.length; index += 1) {
+      addNeighbor(index, index - 1);
+    }
+    for (let index = words.length - 2; index >= 0; index -= 1) {
+      addNeighbor(index, index + 1);
+    }
+  }
+  return found;
 }
 
 export function containsRecoveryPhrase(text: string): boolean {
@@ -142,8 +194,8 @@ function isVouchedFor({
   context: ILogTextContext;
 }): boolean {
   const value = text.slice(start, end);
-  if (!/[a-z]/i.test(value.replace(/^0x/i, ''))) {
-    // A long number.
+  // A long number, or zero. After 0x, digits alone can still be a key.
+  if (!/[a-z]/i.test(value) || /^0x0+$/i.test(value)) {
     return true;
   }
   // A whole id, or one with an output index (`<txid>:0`), not a sentence.
@@ -268,11 +320,17 @@ export function containsGroupedKey(text: string): boolean {
 // URLs
 // ---------------------------------------------------------------------------
 
-const URL_USER_INFO = /:\/\/([^\s/?#"'<>\\]{1,500})@/g;
+const URL_USER_INFO = /:\/\/([^\s/?#"'<>\\]+)@/g;
+// A name that always stands for a credential, so its value can have any length.
+// A value that is masked already is not masked again.
 const URL_CREDENTIAL_PARAM =
-  /[?&#;](?:api[-_]?key|(?:access|auth|refresh|id|session)[-_]?token|token|auth|secret|client[-_]?secret|password|passwd|pwd|private[-_]?key|mnemonic|seed|jwt)=([^&\s#"'<>\\]{16,2000})/gi;
+  /(?:^|[?&#;\s])(?:api[-_]?key|(?:access|auth|refresh|id|session)[-_]?token|(?:client[-_]?)?secret|password|passwd|passphrase|pwd|private[-_]?key|mnemonic|jwt)=(?!\[redacted )([^&\s#"'<>\\]+)/gi;
+const NO_VALUE = /^(?:undefined|null|true|false)$/i;
+// A name with other uses, such as `token=USDC`. Only a long value counts.
+const URL_AMBIGUOUS_PARAM =
+  /(?:^|[?&#;\s])(?:token|auth|seed)=([^&\s#"'<>\\]{16,})/gi;
 // The key of an RPC provider: https://host/v3/<key>.
-const URL_CREDENTIAL_PATH = /\/v\d\/([\w-]{24,200})(?![\w-])/g;
+const URL_CREDENTIAL_PATH = /\/v\d\/([\w-]{24,})/g;
 const PROVIDER_KEY = /^(?=.*\d)(?=.*[a-z])[\w-]+$/i;
 const CONTRACT_SHAPE = /^0x[0-9a-f]{40,64}$/i;
 
@@ -297,8 +355,9 @@ export function findUrlCredentials(text: string): ISensitiveSpan[] {
   if (!text.includes('/') && !text.includes('=')) {
     return spans;
   }
+  add(URL_CREDENTIAL_PARAM, (value) => !NO_VALUE.test(value));
   // `token=` can also name a token contract.
-  add(URL_CREDENTIAL_PARAM, (value) => !CONTRACT_SHAPE.test(value));
+  add(URL_AMBIGUOUS_PARAM, (value) => !CONTRACT_SHAPE.test(value));
   add(
     URL_CREDENTIAL_PATH,
     (value) => PROVIDER_KEY.test(value) && !CONTRACT_SHAPE.test(value),

@@ -244,6 +244,45 @@ describe('recovery phrases', () => {
     expect(WORDS_12.some((word) => text.includes(word))).toBe(false);
   });
 
+  const splitWords = (words: string[], sizes: number[]) => {
+    let start = 0;
+    return sizes.map((size) => {
+      start += size;
+      return words.slice(start - size, start);
+    });
+  };
+  it.each<[string, string, number[]]>([
+    ['10, 7 and 7 words', PHRASE_24, [10, 7, 7]],
+    ['7, 10 and 7 words', PHRASE_24, [7, 10, 7]],
+    ['18 and 6 words', PHRASE_24, [18, 6]],
+    ['8 and 4 words', PHRASE_12, [8, 4]],
+    ['1 and 11 words', PHRASE_12, [1, 11]],
+  ])('masks every part of a phrase split into %s', (_, phrase, sizes) => {
+    const words = phrase.split(' ');
+    const rows = splitWords(words, sizes);
+    for (const payload of [
+      { rows, networkId: 'evm--1' },
+      { rows: rows.map((row) => row.join(' ')), networkId: 'evm--1' },
+      {
+        form: Object.fromEntries(rows.map((row, i) => [`part${i}`, row])),
+        networkId: 'evm--1',
+      },
+    ]) {
+      for (const destination of ['local', 'server'] as const) {
+        const text = maskedText(payload, destination);
+        expect(text).toContain('evm--1');
+        expect(
+          words.filter((word) => new RegExp(`\\b${word}\\b`).test(text)),
+        ).toEqual([]);
+      }
+    }
+  });
+
+  it('masks a list of numbered words', () => {
+    const payload = { list: WORDS_12.map((word, i) => `${i + 1}. ${word}`) };
+    expect(maskedText(payload)).toBe('{"list":"[redacted recovery phrase]"}');
+  });
+
   it('masks a phrase given as separate arguments', () => {
     expect(
       sanitizeLogPayload(WORDS_12, { destination: 'local', event: 'e' })
@@ -329,6 +368,8 @@ describe('64-character hex', () => {
     ['a coin type', { type: `${MOVE_ADDRESS}::coin::USDC` }],
     ['an IBC denom', { denom: `ibc/${HEX_TX_ID.toUpperCase()}` }],
     ['a contract field with 0x', { tokenAddress: MOVE_ADDRESS }],
+    ['a hash field with digits only', { txid: `0x${'12345678'.repeat(8)}` }],
+    ['zero', { value: `0x${'0'.repeat(64)}` }],
     ['a long number', { amount: '1234567890'.repeat(6).padEnd(64, '0') }],
   ])('passes %s', (_, payload) => {
     expect(kindsIn(payload, 'local')).toEqual([]);
@@ -341,6 +382,9 @@ describe('64-character hex', () => {
     ['a contract field without 0x', { tokenAddress: HEX_KEY }],
     ['a sentence in a hash field', { txHash: `cannot sign with ${HEX_KEY}` }],
     ['base58 of 64 bytes', { value: BASE58_64_BYTES }],
+    // No letter after 0x, as in private key 1.
+    ['digits only after 0x', { privateKey: `0x${'0'.repeat(63)}1` }],
+    ['digits only after 0x in a text', [`key 0x${'12345678'.repeat(8)}`]],
   ])('masks it with %s', (_, payload) => {
     expect(kindsIn(payload)).toEqual(['possible private key']);
   });
@@ -381,6 +425,65 @@ describe('URL credentials', () => {
       expect(maskedText(payload)).not.toContain(credential);
       expect(maskedText(payload)).toContain(kept);
     }
+  });
+});
+
+describe('URL credential parameters', () => {
+  it.each<[string, string, string]>([
+    [
+      'https://example.com/login?user=7&password=hunter2&x=1',
+      'https://example.com/login?user=7&password=hunter2&x=1',
+      'hunter2',
+    ],
+    [
+      'https://example.com/?client_secret=s3&x=1',
+      'https://example.com/?client_secret=s3&x=1',
+      's3',
+    ],
+    [
+      'https://example.com/#access_token=abc&x=1',
+      'https://example.com/#access_token=abc&x=1',
+      'abc',
+    ],
+    [
+      'a long password',
+      `https://example.com/?pwd=${'Ab1-'.repeat(700)}&x=1`,
+      'Ab1-',
+    ],
+    [
+      'a long token',
+      `https://example.com/?token=${'Ab1-'.repeat(700)}&x=1`,
+      'Ab1-',
+    ],
+    [
+      'a long user name',
+      `https://${'Ab1-'.repeat(300)}@example.com/?x=1`,
+      'Ab1-',
+    ],
+    ['password=hunter2&x=1', 'password=hunter2&x=1', 'hunter2'],
+    [
+      'login failed: pwd=hunter2 x=1',
+      'login failed: pwd=hunter2 x=1',
+      'hunter2',
+    ],
+    ['?pwd=abc&x=1', '?pwd=abc&x=1', 'abc'],
+    ['%3Fpwd%3Dabc', '%3Fpwd%3Dabc', 'abc'],
+  ])('masks the whole value in %s', (_, text, value) => {
+    for (const destination of ['local', 'server'] as const) {
+      const masked = guardLogText(text, destination);
+      expect(masked).toContain('[redacted URL credential]');
+      expect(masked).not.toContain(value);
+      expect(masked.endsWith(text.includes('x=1') ? 'x=1' : ']')).toBe(true);
+      expect(guardLogText(masked, destination)).toBe(masked);
+    }
+  });
+
+  it.each([
+    'https://example.com/swap?token=USDC&seed=42',
+    'https://example.com/?password=&x=1',
+    'https://example.com/?secret=undefined',
+  ])('passes %s', (text) => {
+    expect(kindsIn([text], 'server')).toEqual([]);
   });
 });
 
@@ -543,7 +646,114 @@ describe('ordinary content', () => {
     for (const destination of ['local', 'server'] as const) {
       const result = sanitizeLogPayload(payload, { destination, event: 'e' });
       expect(result.findings).toEqual([]);
-      expect(result.payload).toBe(payload);
+      expect(result.payload).toEqual(payload);
+      expect(JSON.stringify(result.payload)).toBe(JSON.stringify(payload));
+    }
+    // A local log is written at once, so nothing is copied.
+    expect(
+      sanitizeLogPayload(payload, { destination: 'local', event: 'e' }).payload,
+    ).toBe(payload);
+  });
+});
+
+describe('the form a payload is logged in', () => {
+  const createValues = (value: string) => ({
+    map: new Map([['My savings', value]]),
+    set: new Set(['My savings', value]),
+    date: new Date(0),
+    pattern: /a/,
+    error: Object.assign(new Error(value, { cause: { note: 'extra' } }), {
+      code: 7,
+    }),
+    request: { toJSON: () => ({ id: 1 }) },
+    list: [undefined, null, 1],
+    none: undefined,
+  });
+
+  it.each(['plain', XPUB])('adds nothing to a request: %s', (value) => {
+    const payload = createValues(value);
+    const safe = sanitizeLogPayload(payload, {
+      destination: 'server',
+      event: 'e',
+    }).payload;
+    expect(JSON.stringify(safe)).toBe(JSON.stringify(payload));
+  });
+
+  it('adds nothing to a local log when it masks', () => {
+    const payload = createValues(XPUB);
+    const safe = sanitizeLogPayload(payload, {
+      destination: 'local',
+      event: 'e',
+    }).payload;
+    expect(JSON.stringify(safe)).toBe(JSON.stringify(payload));
+    // The console prints the entries.
+    expect(safe.map).toEqual(
+      new Map([['My savings', '[redacted extended public key]']]),
+    );
+    expect(safe.set).toEqual(
+      new Set(['My savings', '[redacted extended public key]']),
+    );
+  });
+
+  it('keeps the printed fields of a masked error only', () => {
+    const error = Object.assign(
+      new Error(`no ${XPUB}`, { cause: { note: 'extra' } }),
+      { code: 7, errors: ['extra'] },
+    );
+    const printed = {
+      name: 'Error',
+      code: 7,
+      message: 'no [redacted extended public key]',
+    };
+    expect(JSON.parse(maskedText([error]))).toEqual([printed]);
+    expect(JSON.parse(maskedText([[error]]))).toEqual([[printed]]);
+  });
+
+  it('copies all of a server payload, so later changes are not sent', () => {
+    const payload = {
+      order: { items: [{ note: 'a' }], at: new Date(0) },
+      request: { toJSON: () => payload.order },
+    };
+    const safe = sanitizeLogPayload(payload, {
+      destination: 'server',
+      event: 'e',
+    }).payload;
+    const before = JSON.stringify(safe);
+    payload.order.items[0].note = XPUB;
+    payload.order.items.push({ note: XPUB });
+    payload.order.at.setTime(1);
+    expect(JSON.stringify(safe)).toBe(before);
+  });
+
+  it('reads no more of a long list than it logs', () => {
+    for (const destination of ['local', 'server'] as const) {
+      let reads = 0;
+      const list = new Proxy([`a ${XPUB}`], {
+        get(target, key) {
+          if (key === 'length') {
+            return 1_000_000;
+          }
+          if (typeof key === 'string' && /^\d+$/.test(key)) {
+            reads += 1;
+            return target[0];
+          }
+          return Reflect.get(target, key) as unknown;
+        },
+        has: () => true,
+      });
+      let steps = 0;
+      const set = new Set<number>();
+      set[Symbol.iterator] = function* iterate() {
+        for (; steps < 1_000_000; steps += 1) {
+          yield steps;
+        }
+        return undefined;
+      };
+      for (const payload of [{ list }, { set }]) {
+        sanitizeLogPayload(payload, { destination, event: 'e' });
+      }
+      expect(reads).toBeLessThan(10_000);
+      expect(steps).toBeLessThan(10_000);
     }
   });
 });
@@ -614,14 +824,13 @@ describe('guardLogPayload', () => {
 
   it('masks an error in a local log and adds nothing to a request', () => {
     process.env.NODE_ENV = 'production';
-    const payload = { error: new Error(`x ${XPUB}`), count: 2 };
-    const local = guardLogPayload(payload, {
+    const error = new Error(`x ${XPUB}`);
+    const [local] = guardLogPayload([error], {
       ...options,
       destination: 'local',
     });
-    expect(local.error.message).toBe('x [redacted extended public key]');
-    expect(JSON.stringify(local)).not.toContain(XPUB);
-    expect(JSON.stringify(guardLogPayload(payload, options))).toBe(
+    expect(local.message).toBe('x [redacted extended public key]');
+    expect(JSON.stringify(guardLogPayload({ error, count: 2 }, options))).toBe(
       '{"error":{},"count":2}',
     );
   });

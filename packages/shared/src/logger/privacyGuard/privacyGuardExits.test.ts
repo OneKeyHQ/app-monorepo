@@ -16,6 +16,7 @@ import loggerUtils from '../utils';
 
 const mockPost = jest.fn((..._args: unknown[]) => Promise.resolve());
 const mockPostMessage = jest.fn();
+const mockDeviceInfo: Record<string, unknown> = {};
 
 jest.mock('axios', () => ({
   __esModule: true,
@@ -25,7 +26,7 @@ jest.mock('../../utils/ipTableUtils', () => ({
   isSupportIpTablePlatform: () => false,
 }));
 jest.mock('../../analytics/deviceInfo', () => ({
-  getDeviceInfo: () => Promise.resolve({}),
+  getDeviceInfo: () => Promise.resolve(mockDeviceInfo),
 }));
 jest.mock('../../performance/devicePerformanceTier', () => ({
   getDeviceCpuTier: () => 'high',
@@ -253,6 +254,50 @@ describe('log and analytics exits', () => {
 
     expect(mockPost).toHaveBeenCalledTimes(4);
     expect(sent()).not.toContain(WALLET);
+  });
+
+  it('masks the device info added to an event and a profile', async () => {
+    mockDeviceInfo.referrer = `https://site.example/address/${WALLET}`;
+    try {
+      const analytics = createAnalytics();
+      await analytics.trackEventAsync('direct', { step: 1 });
+      await analytics.updateUserProfileAsync({ walletCount: 1 });
+    } finally {
+      delete mockDeviceInfo.referrer;
+    }
+
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(sent().split('site.example/address/[redacted')).toHaveLength(3);
+    expect(sent()).not.toContain(WALLET);
+  });
+
+  it('sends the values it checked, not later ones', async () => {
+    const order = { note: 'first' };
+    const hwVendors = ['first'];
+    const analytics = createAnalytics();
+    analytics.trackEvent('direct', { order });
+    analytics.updateUserProfile({ hwVendors });
+    order.note = WALLET;
+    hwVendors[0] = WALLET;
+    await flush();
+
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(sent().split('first')).toHaveLength(3);
+    expect(sent()).not.toContain(WALLET);
+  });
+
+  it('masks a short password in a URL at every analytics exit', async () => {
+    const url = 'https://site.example/?password=hunter2&x=1';
+    createAnalytics().trackEvent('direct', { url, step: 1 });
+    await flush();
+    jest.replaceProperty(platformEnv, 'isWebEmbed', true);
+    createAnalytics().trackEvent('embed', { url, step: 1 });
+
+    for (const text of [sent(), JSON.stringify(mockPostMessage.mock.calls)]) {
+      expect(text).toContain('[redacted URL credential]&x=1');
+      expect(text).toContain('"step":1');
+      expect(text).not.toContain('hunter2');
+    }
   });
 
   it('masks an event that waits for init', async () => {

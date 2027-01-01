@@ -57,5 +57,22 @@ describe('initPosthog', () => {
       },
     });
     expect(beforeSend(null)).toBeNull();
+
+    const timestamp = new Date(0);
+    expect(
+      beforeSend({
+        uuid: 'id',
+        event: '$pageview',
+        timestamp,
+        properties: { $current_url: 'https://app.example/?pwd=abc&x=1' },
+      }),
+    ).toEqual({
+      uuid: 'id',
+      event: '$pageview',
+      timestamp,
+      properties: {
+        $current_url: 'https://app.example/?pwd=[redacted URL credential]&x=1',
+      },
+    });
   });
 });

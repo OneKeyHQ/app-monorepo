@@ -204,13 +204,17 @@ export class Analytics {
           );
         }
 
-        return {
-          ...deviceInfo,
-          tier,
-          platform: headerPlatform,
-          appBuildNumber: platformEnv.buildNumber,
-          appVersion: platformEnv.version,
-        };
+        // On the web it holds the URL of the page that linked here.
+        return guardLogPayload(
+          {
+            ...deviceInfo,
+            tier,
+            platform: headerPlatform,
+            appBuildNumber: platformEnv.buildNumber,
+            appVersion: platformEnv.version,
+          },
+          { destination: 'server', event: 'deviceInfo', silent: true },
+        );
       })();
       this.deviceInfoPromise = deviceInfoPromise;
     }
