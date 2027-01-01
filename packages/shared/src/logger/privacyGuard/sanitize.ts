@@ -422,7 +422,10 @@ function sanitizeObject(
     return new Date(value.getTime());
   }
   if (value instanceof RegExp) {
-    return new RegExp(value.source, value.flags);
+    return new RegExp(
+      sanitizeText(value.source, field, path, state),
+      value.flags,
+    );
   }
   if (value instanceof Error) {
     return sanitizeError(value, field, path, state);
@@ -501,7 +504,10 @@ function sanitizeValue(
 // [{ index, word }, …], and those that can hold half of one.
 function findSplitTexts({ words }: IState): Map<number, string> {
   const found = new Map<number, string>();
-  const addPhrases = (isRead: (word: IWord) => boolean) => {
+  const addPhrases = (
+    isRead: (word: IWord) => boolean,
+    hasBothForms: boolean,
+  ) => {
     // What is left out between two parts does not separate them.
     const kept = words.filter((word) => word.word !== OMITTED && isRead(word));
     const phraseWords = findPhraseWords(
@@ -510,6 +516,9 @@ function findSplitTexts({ words }: IState): Map<number, string> {
         kept[index].text === kept[neighbor].text ||
         (kept[index].name !== '' && kept[index].name === kept[neighbor].name),
       (first, last) => {
+        if (!hasBothForms) {
+          return false;
+        }
         const match = kept.slice(first, last + 1);
         return match.some(
           ({ repeats }) =>
@@ -522,20 +531,22 @@ function findSplitTexts({ words }: IState): Map<number, string> {
     }
   };
   // All texts in the order they are read, and those of each output alone.
-  const reads: ((word: IWord) => boolean)[] = [() => true];
+  const reads: (IOutput | undefined)[] = [undefined];
   if (words.some(({ outputs }) => outputs !== OUTPUTS)) {
-    for (const output of OUTPUTS) {
-      reads.push(({ outputs }) => outputs.includes(output));
-    }
+    reads.push(...OUTPUTS);
   }
   const hasErrorName = words.some(({ isErrorName }) => isErrorName);
-  for (const isRead of reads) {
-    addPhrases(isRead);
-    // The name of an error can be a part of a phrase, or stand between two.
+  for (const output of reads) {
+    const isRead = ({ outputs }: IWord) => !output || outputs.includes(output);
+    addPhrases(isRead, !output);
+    // The name of an error can be a part of a phrase, or stand between two. Its
+    // words can also be on the other word list.
     if (hasErrorName) {
+      addPhrases((word) => isRead(word) && !word.isErrorName, !output);
       addPhrases(
         (word) =>
-          isRead(word) && !(word.isErrorName && !isPhraseWord(word.word)),
+          isRead(word) && (!word.isErrorName || isPhraseWord(word.word)),
+        !output,
       );
     }
   }

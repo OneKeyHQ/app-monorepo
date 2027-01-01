@@ -446,6 +446,38 @@ describe('recovery phrases', () => {
     }
   });
 
+  it('masks a phrase split over the fields of one error', () => {
+    const [first, second] = splitWords(WORDS_12, [6, 6]).map((half) =>
+      half.join(' '),
+    );
+    const [before, one, same, after] = splitWords(
+      PHRASE_REPEATED.split(' '),
+      [5, 1, 1, 5],
+    ).map((part) => part.join(' '));
+    for (const fields of [
+      // Words of the other word list.
+      { prefix: first, name: 'Database Failure', suffix: second },
+      // Two fields that are shown with one path.
+      { before, 'form.word': one, form: { word: same }, after },
+    ]) {
+      const error = Object.assign(new Error('n/a'), fields);
+      for (const destination of ['local', 'server'] as const) {
+        const text = maskedText([{ error }], destination);
+        expect(text).not.toMatch(/legal|yellow|abandon|about/);
+      }
+    }
+  });
+
+  it('masks a phrase in the pattern of a RegExp', () => {
+    const { payload, findings } = sanitizeLogPayload(
+      [new RegExp(PHRASE_12, 'i'), /^ok$/g],
+      { destination: 'local', event: 'testEvent' },
+    );
+    expect(findings).toHaveLength(1);
+    expect(String(payload[0])).not.toMatch(/legal|yellow/);
+    expect(payload[1]).toEqual(/^ok$/g);
+  });
+
   it('masks a phrase split over the names of two errors', () => {
     const errors = splitWords(WORDS_12, [6, 6]).map((half) =>
       Object.assign(new Error('Transport Exception'), { name: half.join(' ') }),
