@@ -61,8 +61,8 @@ type IWord = {
   outputs: readonly IOutput[];
   // The name of an error.
   isErrorName?: boolean;
-  // Already read in the other form of the same error.
-  isRepeated?: boolean;
+  // The number of the same text in the other form of the same error.
+  repeats?: number;
 };
 
 type IState = {
@@ -82,7 +82,7 @@ type IState = {
   outputs: readonly IOutput[];
   // The paths of the names of errors, and the texts in errors by their path.
   errorNames: Set<string>;
-  errorTexts: Map<string, string>;
+  errorTexts: Map<string, { value: string; text: number }>;
   splitTexts: ReadonlyMap<number, string>;
   splitCount: number;
   lastSplit: string;
@@ -189,13 +189,14 @@ function addWords(
 ) {
   const { outputs, errorTexts } = state;
   const isInError = outputs !== OUTPUTS;
+  const earlier = isInError ? errorTexts.get(path) : undefined;
   const origin = {
     outputs,
     isErrorName: isInError && state.errorNames.has(path),
-    isRepeated: isInError && errorTexts.get(path) === text,
+    repeats: earlier?.value === text ? earlier.text : undefined,
   };
-  if (isInError) {
-    errorTexts.set(path, text);
+  if (isInError && origin.repeats === undefined) {
+    errorTexts.set(path, { value: text, text: state.textCount });
   }
   if (text.length <= MAX_WORDS_TEXT && WORDS_ONLY.test(text)) {
     // `word1`, `word2` and so on are one name.
@@ -508,13 +509,20 @@ function findSplitTexts({ words }: IState): Map<number, string> {
       (index, neighbor) =>
         kept[index].text === kept[neighbor].text ||
         (kept[index].name !== '' && kept[index].name === kept[neighbor].name),
+      (first, last) => {
+        const match = kept.slice(first, last + 1);
+        return match.some(
+          ({ repeats }) =>
+            repeats !== undefined && match.some(({ text }) => text === repeats),
+        );
+      },
     );
     for (const index of phraseWords) {
       found.set(kept[index].text, mask(ELogPrivacyKind.recoveryPhrase));
     }
   };
-  // All texts, and what is in both forms of an error once.
-  const reads = [({ isRepeated }: IWord) => !isRepeated];
+  // All texts in the order they are read, and those of each output alone.
+  const reads: ((word: IWord) => boolean)[] = [() => true];
   if (words.some(({ outputs }) => outputs !== OUTPUTS)) {
     for (const output of OUTPUTS) {
       reads.push(({ outputs }) => outputs.includes(output));
@@ -525,7 +533,10 @@ function findSplitTexts({ words }: IState): Map<number, string> {
     addPhrases(isRead);
     // The name of an error can be a part of a phrase, or stand between two.
     if (hasErrorName) {
-      addPhrases((word) => !word.isErrorName && isRead(word));
+      addPhrases(
+        (word) =>
+          isRead(word) && !(word.isErrorName && !isPhraseWord(word.word)),
+      );
     }
   }
   words.forEach(({ word }, omitted) => {

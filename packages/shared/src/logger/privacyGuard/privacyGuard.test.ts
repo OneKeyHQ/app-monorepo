@@ -410,10 +410,38 @@ describe('recovery phrases', () => {
         details: { name: 'TypeError', action: 'Please verify network address' },
       },
     );
-    for (const error of [repeated, withDetails]) {
+    // Each form has only one of the two texts.
+    const withOtherJson = Object.assign(new Error(name), {
+      data: 'Please check account balance',
+      toJSON: () => ({
+        message: name,
+        action: 'Please verify network address',
+      }),
+    });
+    for (const error of [repeated, withDetails, withOtherJson]) {
       for (const destination of ['local', 'server'] as const) {
         expect(kindsIn([error], destination)).toEqual([]);
         expect(kindsIn([{ error }], destination)).toEqual([]);
+      }
+    }
+  });
+
+  it('masks a phrase split over a field of an error and the next error', () => {
+    const [first, second] = splitWords(WORDS_12, [6, 6]).map((half) =>
+      half.join(' '),
+    );
+    const name = 'Transport Exception';
+    const inRecord = { error: Object.assign(new Error(name), { key: first }) };
+    const withCause = Object.assign(new Error(undefined, { cause: name }), {
+      data: first,
+    });
+    const inName = Object.assign(new Error('n/a'), { name: first });
+    inName.message = '';
+    for (const error of [inRecord, withCause, inName]) {
+      for (const destination of ['local', 'server'] as const) {
+        const next = Object.assign(new Error(second), { name });
+        const text = maskedText([error, next], destination);
+        expect(WORDS_12.filter((word) => text.includes(word))).toEqual([]);
       }
     }
   });
