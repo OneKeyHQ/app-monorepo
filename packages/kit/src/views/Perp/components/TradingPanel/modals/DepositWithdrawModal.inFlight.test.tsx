@@ -995,6 +995,37 @@ describe('a deposit through a swap', () => {
 describe('a direct USDC deposit', () => {
   beforeEach(() => useToken(ARB_USDC));
 
+  it('checks the transferable USDC balance after typing USD and switching units', async () => {
+    platformEnv.isNative = true;
+    const token = { ...ARB_USDC, balanceParsed: '5.000530', price: '0.999894' };
+    useToken(token);
+    const form = await openForm();
+    act(() => mockPressKey('5'));
+    expect(mockAmountInput.valueProps?.value).toBe('5.00053');
+    expect(form.text()).toBe(ETranslations.perp_trade_deposit);
+
+    act(() => mockAmountInput.valueProps?.onPress?.());
+    expect(form.amount()).toBe('5.00053');
+    expect(form.text()).toBe(ETranslations.perp_trade_deposit);
+    act(() => mockAmountInput.valueProps?.onPress?.());
+
+    refreshSelectedToken({ ...token, balanceParsed: '5.000529' });
+    await form.press();
+    expect(mockPrepareTx).not.toHaveBeenCalled();
+
+    refreshSelectedToken(token);
+    await form.press();
+    expect(mockPrepareTx).toHaveBeenCalledWith(
+      expect.objectContaining({
+        transfersInfo: [expect.objectContaining({ amount: '5.00053' })],
+        perpsDepositInfo: expect.objectContaining({
+          fromAmount: '5.00053',
+          amount: '5.00053',
+        }),
+      }),
+    );
+  });
+
   it.each([
     [25, '20', '0.999'],
     [50, '10', '1.001'],
