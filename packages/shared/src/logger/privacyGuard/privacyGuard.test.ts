@@ -378,31 +378,33 @@ describe('recovery phrases', () => {
     expect(WORDS_12.filter((word) => text.includes(word))).toEqual([]);
   });
 
-  it('counts the name of an error once', () => {
-    const fields = { name: 'Network Error', code: 42 };
+  // A known false alarm. An error is read in two forms, and a rule that leaves
+  // out what is in both would also leave out parts of a phrase.
+  it('masks list words that the two forms of an error repeat', () => {
+    const named = { name: 'Network Error', code: 42 };
     const text = 'Please check account balance';
-    const plain = Object.assign(new Error(text), fields);
+    const plain = Object.assign(new Error(text), named);
     const withToJson = Object.assign(new Error(text), {
-      toJSON: () => fields,
+      name: named.name,
+      toJSON: () => named,
     });
-    withToJson.name = fields.name;
-    for (const error of [plain, withToJson]) {
-      for (const destination of ['local', 'server'] as const) {
-        expect(kindsIn([error], destination)).toEqual([]);
-        expect(kindsIn([{ error }], destination)).toEqual([]);
-      }
-      expect(maskedText([error])).toContain(text);
-      expect(maskedText([{ error }], 'server')).toContain('"code":42');
-    }
-  });
-
-  it('reads the two forms of an error apart', () => {
     const name = 'Transport Exception';
-    const message = 'Please check account balance again';
+    const message = `${text} again`;
     const repeated = Object.assign(new Error(message), {
       name,
       toJSON: () => ({ name, message, code: 42 }),
     });
+    for (const error of [plain, withToJson, repeated]) {
+      for (const destination of ['local', 'server'] as const) {
+        for (const payload of [[error], [{ error }]]) {
+          expect(kindsIn(payload, destination)).toEqual(['recovery phrase']);
+          expect(maskedText(payload, destination)).not.toContain(text);
+        }
+      }
+    }
+  });
+
+  it('passes an error with other words between its list words', () => {
     // Only the name of the error itself is its name.
     const withDetails = Object.assign(
       new TypeError('Please check account balance'),
@@ -411,19 +413,45 @@ describe('recovery phrases', () => {
       },
     );
     // Each form has only one of the two texts.
-    const withOtherJson = Object.assign(new Error(name), {
+    const message = 'Transport Exception';
+    const withOtherJson = Object.assign(new Error(message), {
       data: 'Please check account balance',
-      toJSON: () => ({
-        message: name,
-        action: 'Please verify network address',
-      }),
+      toJSON: () => ({ message, action: 'Please verify network address' }),
     });
-    for (const error of [repeated, withDetails, withOtherJson]) {
+    for (const error of [withDetails, withOtherJson]) {
       for (const destination of ['local', 'server'] as const) {
         expect(kindsIn([error], destination)).toEqual([]);
         expect(kindsIn([{ error }], destination)).toEqual([]);
       }
     }
+  });
+
+  it.each<[string, string, number[], ILogPrivacyDestination]>([
+    ['two errors, local', PHRASE_12, [6, 6], 'local'],
+    ['two errors, server', PHRASE_12, [6, 6], 'server'],
+    ['four errors, local', PHRASE_24, [6, 6, 6, 6], 'local'],
+    ['four errors, server', PHRASE_24, [6, 6, 6, 6], 'server'],
+  ])('masks a phrase split over %s', (_, phrase, sizes, destination) => {
+    const words = phrase.split(' ');
+    const errors = splitWords(words, sizes).map((part) =>
+      Object.assign(new Error('Request failed'), {
+        data: part.join(' '),
+        status: 'xmlhttp failed',
+      }),
+    );
+    const text = maskedText(errors, destination);
+    expect(words.filter((word) => text.includes(word))).toEqual([]);
+  });
+
+  it('masks a phrase split over two errors, one of them with a cause', () => {
+    const [first, second] = splitWords(WORDS_12, [6, 6]).map((half) =>
+      half.join(' '),
+    );
+    const text = maskedText([
+      new Error(first, { cause: 'xmlhttp failed again' }),
+      Object.assign(new Error(''), { data: second }),
+    ]);
+    expect(WORDS_12.filter((word) => text.includes(word))).toEqual([]);
   });
 
   it('masks a phrase split over a field of an error and the next error', () => {

@@ -61,8 +61,6 @@ type IWord = {
   outputs: readonly IOutput[];
   // The name of an error.
   isErrorName?: boolean;
-  // The number of the same text in the other form of the same error.
-  repeats?: number;
 };
 
 type IState = {
@@ -80,9 +78,8 @@ type IState = {
   words: IWord[];
   // Where the texts that are read now are written.
   outputs: readonly IOutput[];
-  // The paths of the names of errors, and the texts in errors by their path.
+  // The paths of the names of errors.
   errorNames: Set<string>;
-  errorTexts: Map<string, { value: string; text: number }>;
   splitTexts: ReadonlyMap<number, string>;
   splitCount: number;
   lastSplit: string;
@@ -187,17 +184,11 @@ function addWords(
   path: string,
   state: IState,
 ) {
-  const { outputs, errorTexts } = state;
-  const isInError = outputs !== OUTPUTS;
-  const earlier = isInError ? errorTexts.get(path) : undefined;
+  const { outputs } = state;
   const origin = {
     outputs,
-    isErrorName: isInError && state.errorNames.has(path),
-    repeats: earlier?.value === text ? earlier.text : undefined,
+    isErrorName: outputs !== OUTPUTS && state.errorNames.has(path),
   };
-  if (isInError && origin.repeats === undefined) {
-    errorTexts.set(path, { value: text, text: state.textCount });
-  }
   if (text.length <= MAX_WORDS_TEXT && WORDS_ONLY.test(text)) {
     // `word1`, `word2` and so on are one name.
     const name =
@@ -504,10 +495,7 @@ function sanitizeValue(
 // [{ index, word }, …], and those that can hold half of one.
 function findSplitTexts({ words }: IState): Map<number, string> {
   const found = new Map<number, string>();
-  const addPhrases = (
-    isRead: (word: IWord) => boolean,
-    hasBothForms: boolean,
-  ) => {
+  const addPhrases = (isRead: (word: IWord) => boolean) => {
     // What is left out between two parts does not separate them.
     const kept = words.filter((word) => word.word !== OMITTED && isRead(word));
     const phraseWords = findPhraseWords(
@@ -515,16 +503,6 @@ function findSplitTexts({ words }: IState): Map<number, string> {
       (index, neighbor) =>
         kept[index].text === kept[neighbor].text ||
         (kept[index].name !== '' && kept[index].name === kept[neighbor].name),
-      (first, last) => {
-        if (!hasBothForms) {
-          return false;
-        }
-        const match = kept.slice(first, last + 1);
-        return match.some(
-          ({ repeats }) =>
-            repeats !== undefined && match.some(({ text }) => text === repeats),
-        );
-      },
     );
     for (const index of phraseWords) {
       found.set(kept[index].text, mask(ELogPrivacyKind.recoveryPhrase));
@@ -538,15 +516,14 @@ function findSplitTexts({ words }: IState): Map<number, string> {
   const hasErrorName = words.some(({ isErrorName }) => isErrorName);
   for (const output of reads) {
     const isRead = ({ outputs }: IWord) => !output || outputs.includes(output);
-    addPhrases(isRead, !output);
+    addPhrases(isRead);
     // The name of an error can be a part of a phrase, or stand between two. Its
     // words can also be on the other word list.
     if (hasErrorName) {
-      addPhrases((word) => isRead(word) && !word.isErrorName, !output);
+      addPhrases((word) => isRead(word) && !word.isErrorName);
       addPhrases(
         (word) =>
           isRead(word) && (!word.isErrorName || isPhraseWord(word.word)),
-        !output,
       );
     }
   }
@@ -605,7 +582,6 @@ export function sanitizeLogPayload<T extends unknown[] | object>(
       words: [],
       outputs: OUTPUTS,
       errorNames: new Set(),
-      errorTexts: new Map(),
       splitTexts,
       splitCount: 0,
       lastSplit: '',

@@ -122,20 +122,15 @@ function hasPhraseWords(text: string): boolean {
  * The indexes of all words that belong to a phrase. List words right beside a
  * match belong to it too: they are the rest of the phrase. Another word at the
  * end of a match is a misspelled one or text beside the phrase, which
- * `isSamePlace` tells from the word next to it. `isCountedTwice` tells a match
- * that is one only because it has the same text two times.
+ * `isSamePlace` tells from the word next to it.
  */
 export function findPhraseWords(
   words: readonly string[],
   isSamePlace: (index: number, neighbor: number) => boolean,
-  isCountedTwice: (first: number, last: number) => boolean,
 ): Set<number> {
   const found = new Set<number>();
   const isListWord = (index: number) => isPhraseWord(words[index]);
   scanPhraseWords(words, (first, last) => {
-    if (isCountedTwice(first, last)) {
-      return false;
-    }
     // A match has at most one word that is not on the list.
     const start =
       isListWord(first) || isSamePlace(first, first + 1) ? first : first + 1;
