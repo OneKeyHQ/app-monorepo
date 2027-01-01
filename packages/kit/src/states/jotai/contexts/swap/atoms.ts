@@ -1,9 +1,10 @@
-import { useCallback } from 'react';
+import { useCallback, useLayoutEffect } from 'react';
 
 import BigNumber from 'bignumber.js';
 
 import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
 import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/types';
+import { getTokenIdentityKey } from '@onekeyhq/kit/src/views/Swap/hooks/swapStockChannelUtils';
 import {
   buildSwapIncognitoSettingsUpdate,
   buildSwapRecipientAddressSettingsUpdate,
@@ -451,6 +452,46 @@ export const {
   | undefined
 >(undefined);
 
+// Only the Market selection restored before network support was known.
+export const {
+  atom: swapPendingMarketPairAtom,
+  use: useSwapPendingMarketPairAtom,
+} = contextAtom<
+  { fromKey: string; toKey: string; editRevision: number } | undefined
+>(undefined);
+
+export const {
+  atom: swapMarketPairBlockedAtom,
+  use: useSwapMarketPairBlockedAtom,
+} = contextAtomComputed((get) => {
+  const pair = get(swapPendingMarketPairAtom());
+  return Boolean(
+    pair?.fromKey &&
+    pair.toKey &&
+    get(swapTypeSwitchAtom()) === ESwapTabSwitchType.SWAP &&
+    pair.fromKey === getTokenIdentityKey(get(swapSelectFromTokenAtom())) &&
+    pair.toKey === getTokenIdentityKey(get(swapSelectToTokenAtom())),
+  );
+});
+
+// A Review can outlive the form that opened it. Invalidate it on the store
+// transition, even if the next render already sees a supported replacement.
+export function useSwapMarketReviewGuard(closeReview: () => void) {
+  const { store } = useContextData();
+  const isBlocked = useCallback(
+    () => store?.get(swapMarketPairBlockedAtom()),
+    [store],
+  );
+  useLayoutEffect(
+    () =>
+      store?.sub(swapMarketPairBlockedAtom(), () => {
+        if (isBlocked()) closeReview();
+      }),
+    [store, isBlocked, closeReview],
+  );
+  return isBlocked;
+}
+
 export const {
   atom: swapStockExecutionTokenSyncIdAtom,
   use: useSwapStockExecutionTokenSyncIdAtom,
@@ -774,6 +815,7 @@ export const {
   atom: swapQuoteCurrentSelectAtom,
   use: useSwapQuoteCurrentSelectAtom,
 } = contextAtomComputed((get) => {
+  if (get(swapMarketPairBlockedAtom())) return undefined;
   const list = get(swapQuoteCurrentEventListAtom());
   const fromTokenAmount = get(swapFromTokenAmountAtom());
   const toTokenAmount = get(swapToTokenAmountAtom());

@@ -1,6 +1,8 @@
 /** @jest-environment jsdom */
 
-import { act, render } from '@testing-library/react';
+import type { PropsWithChildren } from 'react';
+
+import { act, render, renderHook } from '@testing-library/react';
 
 import type { IAccountSelectorSelectedAccount } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityAccountSelector';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -13,8 +15,12 @@ import {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ISwapSelectedTokensColdStartContext } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
-import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
+import {
+  ESwapTabSwitchType,
+  type ISwapNetwork,
+} from '@onekeyhq/shared/types/swap/types';
 
+import { useSwapActions } from '../../../states/jotai/contexts/swap/actions';
 import {
   ProviderJotaiContextSwap,
   swapDefaultConfigStatusAtom,
@@ -26,6 +32,7 @@ import {
   swapSelectToTokenAtom,
   swapSelectedTokensColdStartContextAtom,
   swapTokenMapAtom,
+  swapTypeSwitchAtom,
 } from '../../../states/jotai/contexts/swap/atoms';
 import {
   SWAP_TOKEN_SELECTOR_SCOPE,
@@ -50,6 +57,13 @@ const mockHomeSelectedAccount: IAccountSelectorSelectedAccount = {
 jest.mock('@onekeyhq/shared/src/storage/uiSnapshotCaches', () => ({
   readContextAtomSnapshotRaw: () => mockSnapshotRaw,
   writeContextAtomSnapshotRaw: jest.fn(),
+}));
+
+jest.mock('../../../background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    simpleDb: { swapNetworksSort: { setRawData: async () => undefined } },
+  },
 }));
 
 jest.mock('../utils/swapHomeSelectedAccountUtils', () => ({
@@ -634,5 +648,170 @@ describe('one pair for the Trade tab and the Home trade column', () => {
       trade.set(swapSelectFromTokenAtom(), fromToken);
     });
     expect(column.get(swapSelectFromTokenAtom())).toEqual(wbtc);
+  });
+});
+
+describe('a Market pair while no wallet is connected', () => {
+  const { SWAP, STOCK, TWAP, LIMIT } = ESwapTabSwitchType;
+  const homeWithWallet = { ...mockHomeSelectedAccount };
+  const networks: ISwapNetwork[] = [
+    {
+      networkId: 'evm--1',
+      name: 'Ethereum',
+      symbol: 'ETH',
+      supportSingleSwap: true,
+      supportCrossChainSwap: true,
+      supportLimit: true,
+      supportTwap: true,
+    },
+    {
+      networkId: 'evm--56',
+      name: 'BNB Smart Chain',
+      symbol: 'BNB',
+      supportSingleSwap: true,
+      supportStock: true,
+    },
+  ];
+  const eth = { ...fromToken, isNative: true };
+  const dai = { ...toToken, contractAddress: '0xdai', symbol: 'DAI' };
+
+  beforeEach(() => {
+    Object.assign(mockHomeSelectedAccount, {
+      walletId: undefined,
+      indexedAccountId: undefined,
+      focusedWallet: undefined,
+      networkId: 'onekeyall--0',
+    });
+    resetSwapSharedPair();
+  });
+
+  afterEach(() => {
+    Object.assign(mockHomeSelectedAccount, homeWithWallet);
+    resetSwapSharedPair();
+    jotaiContextStore.storeCache.clear();
+    jotaiContextStore.storeResetRequests.clear();
+    // The store starts from what the test before it left in the snapshot.
+    delete (
+      globalThis as typeof globalThis & {
+        __ONEKEY_CTX_ATOM_SNAPSHOT__?: Record<string, unknown>;
+      }
+    ).__ONEKEY_CTX_ATOM_SNAPSHOT__;
+  });
+
+  function renderTrade() {
+    const view = render(<SwapRootProvider />);
+    const store = jotaiContextStore.getOrCreateStore({
+      storeName: EJotaiContextStoreNames.swap,
+    });
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: ({ children }: PropsWithChildren) => (
+        <ProviderJotaiContextSwap store={store}>
+          {children}
+        </ProviderJotaiContextSwap>
+      ),
+    });
+    const setNetworks = (
+      status: 'pending' | 'success' | 'failed',
+      list?: ISwapNetwork[],
+    ) =>
+      act(async () => {
+        if (list) {
+          store.set(swapNetworks(), list);
+        }
+        store.set(swapNetworkConfigStatusAtom(), status);
+        store.set(swapDefaultConfigStatusAtom(), status);
+      });
+    return {
+      store,
+      view,
+      setNetworks,
+      getPair: () => ({
+        fromToken: store.get(swapSelectFromTokenAtom()),
+        toToken: store.get(swapSelectToTokenAtom()),
+      }),
+      pressTab: (type: ESwapTabSwitchType) =>
+        act(async () => {
+          await result.current.swapTypeSwitchAction(type, 'evm--1', {
+            initializeSwapDefaultsFromHome: true,
+          });
+        }),
+      // A link mounts the page again: it requests the networks once more, and
+      // the header switches to the linked tab while that request runs.
+      openLink: async (
+        type: ESwapTabSwitchType,
+        ...networksAfter: Parameters<typeof setNetworks>
+      ) => {
+        await setNetworks('pending');
+        await act(async () => {
+          await result.current.swapTypeSwitchAction(type);
+        });
+        await setNetworks(...networksAfter);
+      },
+    };
+  }
+
+  describe.each([
+    {
+      request: 'has loaded',
+      onTabs: ['success', networks] as const,
+      onLinks: ['success', networks] as const,
+    },
+    {
+      request: 'is still loading when the first link opens',
+      onTabs: ['pending', []] as const,
+      onLinks: ['success', networks] as const,
+    },
+    {
+      request: 'has failed',
+      onTabs: ['failed', []] as const,
+      onLinks: ['failed', []] as const,
+    },
+  ])('and the network list $request', ({ onTabs, onLinks }) => {
+    it.each([
+      { to: toToken, tabs: [], links: [LIMIT, SWAP] },
+      { to: dai, tabs: [], links: [LIMIT, SWAP] },
+      { to: toToken, tabs: [STOCK, SWAP, TWAP, SWAP], links: [LIMIT, SWAP] },
+      { to: dai, tabs: [STOCK, SWAP, TWAP, SWAP], links: [LIMIT, SWAP] },
+      { to: dai, tabs: [LIMIT, STOCK, LIMIT, TWAP, LIMIT], links: [SWAP] },
+      { to: dai, tabs: [STOCK, TWAP], links: [SWAP] },
+      { to: dai, tabs: [STOCK], links: [SWAP] },
+    ])(
+      'keeps ETH to $to.symbol through the tabs $tabs and the links $links',
+      async ({ to, tabs, links }) => {
+        const { store, view, getPair, openLink, pressTab, setNetworks } =
+          renderTrade();
+        const marketPair = { fromToken: eth, toToken: to };
+        expect(store.get(swapTypeSwitchAtom())).toBe(SWAP);
+        await act(async () => {
+          store.set(swapSelectFromTokenAtom(), marketPair.fromToken);
+          store.set(swapSelectToTokenAtom(), marketPair.toToken);
+          store.set(swapInitialSelectedTokensSyncedAtom(), true);
+        });
+        await setNetworks(onTabs[0], [...onTabs[1]]);
+
+        for (const tab of tabs) {
+          await pressTab(tab);
+          if (tab === SWAP) {
+            expect(getPair()).toEqual(marketPair);
+          }
+        }
+        for (const type of links) {
+          await openLink(type, onLinks[0], [...onLinks[1]]);
+          expect(store.get(swapTypeSwitchAtom())).toBe(type);
+          if (type === LIMIT && onTabs[0] === 'success') {
+            // The form shows a default pair even when it holds none.
+            expect(getPair()).toMatchObject({
+              fromToken: { networkId: 'evm--1', symbol: 'WETH' },
+              toToken: to,
+            });
+          }
+        }
+        expect(getPair()).toEqual(marketPair);
+
+        await openLink(SWAP, onLinks[0]);
+        expect(getPair()).toEqual(marketPair);
+        view.unmount();
+      },
+    );
   });
 });

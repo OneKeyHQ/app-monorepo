@@ -56,6 +56,7 @@ import {
   useSwapAlertsAtom,
   useSwapBuildTxFetchingAtom,
   useSwapFromTokenAmountAtom,
+  useSwapMarketReviewGuard,
   useSwapNativeTokenReserveGasAtom,
   useSwapNetworksAtom,
   useSwapProDirectionAtom,
@@ -662,6 +663,11 @@ const SwapMainLoad = ({
       void dialogRef.current?.close();
     },
     [invalidateSwapReview, resetPendingReview],
+  );
+  const isMarketPairBlocked = useSwapMarketReviewGuard(
+    useCallback(() => {
+      if (activeReviewRef.current) dialogClose('reviewChanged');
+    }, [dialogClose]),
   );
   useEffect(() => {
     if (
@@ -1595,7 +1601,7 @@ const SwapMainLoad = ({
       } = {},
     ) => {
       const review = activeReviewRef.current;
-      if (!review || !values) return;
+      if (!review || !values || isMarketPairBlocked()) return;
       if (review.isPrivate) {
         if (review.isCheckingPrivacy) return;
         review.isCheckingPrivacy = true;
@@ -1628,6 +1634,7 @@ const SwapMainLoad = ({
     [
       checkPrivacyRegion,
       dialogClose,
+      isMarketPairBlocked,
       markCurrentGasAccountReviewSubmitted,
       preSwapStepsStart,
     ],
@@ -1747,7 +1754,7 @@ const SwapMainLoad = ({
 
   const onPreSwap = useCallback(
     async (stockReviewToken?: ISwapToken, reviewTokens?: ISwapReviewTokens) => {
-      if (reviewDialogTimerRef.current !== undefined) {
+      if (reviewDialogTimerRef.current !== undefined || isMarketPairBlocked()) {
         return;
       }
       if (focusSwapPro && !swapProAccount?.result?.addressDetail.address) {
@@ -1793,6 +1800,7 @@ const SwapMainLoad = ({
         return;
       }
       const isReviewInputCurrent = () =>
+        !isMarketPairBlocked() &&
         isFocusedRef.current &&
         !isAppLockedRef.current &&
         !activeReviewRef.current &&
@@ -1901,6 +1909,7 @@ const SwapMainLoad = ({
         const fromToken = oldData?.fromToken;
         const reviewToToken = oldData?.toToken;
         const isCurrent = () =>
+          !isMarketPairBlocked() &&
           reviewGeneration === reviewGenerationRef.current &&
           isEqual(initialReviewIdentity, reviewInputRef.current.identity) &&
           quoteResultRef.current === oldQuote &&
@@ -2213,6 +2222,7 @@ const SwapMainLoad = ({
       beginSwapReview,
       invalidateSwapReview,
       isMarketEmbeddedSwap,
+      isMarketPairBlocked,
       isFormSourceAccountUnresolved,
       analyticsSwapSource,
       pageType,

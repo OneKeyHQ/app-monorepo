@@ -353,10 +353,17 @@ export function shouldResetSelectedTokensForAllNetworkHome({
     return false;
   }
 
-  return (
-    !cachedContext ||
-    !isSwapColdStartAllNetworkContextNetworkId(cachedContext.networkId)
-  );
+  if (!cachedContext) {
+    // Only an account has an All Networks default to put in the pair's place.
+    // Without one, as before the first wallet, a reset would just empty it.
+    return Boolean(
+      buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount(
+        selectedAccount,
+      ),
+    );
+  }
+
+  return !isSwapColdStartAllNetworkContextNetworkId(cachedContext.networkId);
 }
 
 export function shouldClearSwapSelectedTokensOnHomeAccountUpdate({

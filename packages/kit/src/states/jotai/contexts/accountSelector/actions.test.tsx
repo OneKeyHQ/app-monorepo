@@ -44,6 +44,7 @@ import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 
 import {
   getAccountSelectorActions,
+  isSwapPayNetworkSync,
   useAccountSelectorActions,
 } from './actions';
 import {
@@ -2333,6 +2334,51 @@ describe('useAccountSelectorActions', () => {
     expect(store.get(activeAccountEpochAtom())[0]).toBe(2);
     expect(mockAbortFetchAccountTokens).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    { reason: 'swapFromTokenNetworkSync', num: 0, automatic: true },
+    { reason: 'swapTypeNetworkSync', num: 0, automatic: true },
+    { reason: 'swapFromTokenNetworkSync', num: 1, automatic: false },
+    { reason: 'manual', num: 0, automatic: false },
+  ])(
+    'exposes only committed pay network syncs to subscribers ($reason, $num)',
+    async ({ reason, num, automatic }) => {
+      const { store, Wrapper } = createWrapper(EAccountSelectorSceneName.swap);
+      const previous = createHdSelectedAccount('hd-1--0');
+      store.set(selectedAccountsAtom(), { [num]: previous });
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      const observed: boolean[] = [];
+      const unsubscribe = store.sub(selectedAccountsAtom(), () => {
+        const current = store.get(selectedAccountsAtom())[num];
+        if (current) observed.push(isSwapPayNetworkSync(previous, current));
+      });
+      const change = { num, networkId: 'evm--1', reason };
+      await act(async () => {
+        await result.current.updateSelectedAccountNetwork({
+          ...change,
+          shouldCommit: () => false,
+        });
+      });
+      expect(store.get(selectedAccountsAtom())[num]).toBe(previous);
+      expect(observed).toEqual([]);
+      await act(async () => {
+        await result.current.updateSelectedAccountNetwork(change);
+        await result.current.updateSelectedAccountNetwork({
+          ...change,
+          reason: 'swapTypeNetworkSync',
+        });
+      });
+      unsubscribe();
+      expect(observed).toEqual([automatic]);
+      const current = store.get(selectedAccountsAtom())[num];
+      if (!current) throw new OneKeyLocalError('Missing committed selection');
+      expect(isSwapPayNetworkSync(previous, current)).toBe(automatic);
+      expect(isSwapPayNetworkSync({ ...previous }, current)).toBe(false);
+      expect(isSwapPayNetworkSync(previous, { ...current })).toBe(false);
+    },
+  );
 
   it('still invalidates changes to network and derive type', async () => {
     const { store, Wrapper } = createWrapper(EAccountSelectorSceneName.home);

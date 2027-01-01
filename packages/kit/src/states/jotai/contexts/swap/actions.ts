@@ -31,6 +31,7 @@ import {
 import { getSwapTokenBalanceContractAddress } from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceUtils';
 import {
   buildSwapDefaultSelectedTokensForNetwork,
+  isSwapTokenSupportedBySwapType,
   resolveSwapTokenNetworkLogoURI,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapColdStartTokenCacheUtils';
 import { getSwapMissingAddressSides } from '@onekeyhq/kit/src/views/Swap/utils/swapCreateAddressActionUtils';
@@ -82,7 +83,10 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
-import { getSwapDefaultCounterpartToken } from '@onekeyhq/shared/src/utils/swapEntryUtils';
+import {
+  getSwapDefaultCounterpartToken,
+  isSwapEntryCatalogUsable,
+} from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import {
   canNetworkEnterSwap,
   canSelectTwapNetwork,
@@ -171,9 +175,11 @@ import {
   swapLimitPartiallyFillAtom,
   swapLimitPriceUseRateAtom,
   swapManualSelectQuoteProvidersAtom,
+  swapMarketPairBlockedAtom,
   swapNetworkConfigStatusAtom,
   swapNetworks,
   swapNetworksIncludeAllNetworkAtom,
+  swapPendingMarketPairAtom,
   swapProDirectionAtom,
   swapProInputAmountStateAtom,
   swapProPositionsCacheAtom,
@@ -321,6 +327,10 @@ function restoreSwapToken(saved?: ISwapToken, current?: ISwapToken) {
   return current && getTokenIdentityKey(current) === getTokenIdentityKey(saved)
     ? current
     : stripSwapTokenAccountFields(saved);
+}
+
+function supportsSwapToken(networks: ISwapNetwork[], token?: ISwapToken) {
+  return !token || networks.some((net) => net.networkId === token.networkId);
 }
 
 function isSameOptionalSwapToken({
@@ -1227,6 +1237,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
 
   resetSwapTokenData = contextAtomMethod(
     async (get, set, type: ESwapDirectionType) => {
+      set(swapPendingMarketPairAtom(), undefined);
       if (type === ESwapDirectionType.FROM) {
         set(swapSelectFromTokenAtom(), undefined);
         set(swapSelectedFromTokenBalanceAtom(), '');
@@ -1417,11 +1428,14 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
     },
   );
 
-  advanceSwapTabPrefillEditRevision = contextAtomMethod((get, set) => {
-    const revision = get(swapTabPrefillEditRevisionAtom()) + 1;
-    set(swapTabPrefillEditRevisionAtom(), revision);
-    return revision;
-  });
+  advanceSwapTabPrefillEditRevision = contextAtomMethod(
+    (get, set, edit?: 'amount') => {
+      if (edit !== 'amount') set(swapPendingMarketPairAtom(), undefined);
+      const revision = get(swapTabPrefillEditRevisionAtom()) + 1;
+      set(swapTabPrefillEditRevisionAtom(), revision);
+      return revision;
+    },
+  );
 
   restoreApprovedSwapDraft = contextAtomMethod(
     (
@@ -1480,7 +1494,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       direction: ESwapDirectionType,
       amount: ISwapTokenAmountState,
     ) => {
-      this.advanceSwapTabPrefillEditRevision.call(set);
+      this.advanceSwapTabPrefillEditRevision.call(set, 'amount');
       set(
         direction === ESwapDirectionType.FROM
           ? swapFromTokenAmountAtom()
@@ -2963,6 +2977,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
 
   quoteAction = contextAtomMethod(
     async (get, set, ...args: ISwapQuoteActionArgs) => {
+      if (get(swapMarketPairBlockedAtom())) return;
       const [
         slippageItem,
         address,
@@ -5612,6 +5627,71 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
     },
   );
 
+  revalidateRestoredMarketPair = contextAtomMethod(
+    (get, set, entry: { sameOwner: boolean; hasNewAmount: boolean }) => {
+      const pending = get(swapPendingMarketPairAtom());
+      if (!pending) return;
+      const fromToken = get(swapSelectFromTokenAtom());
+      const toToken = get(swapSelectToTokenAtom());
+      if (
+        !entry.sameOwner ||
+        get(swapTypeSwitchAtom()) !== ESwapTabSwitchType.SWAP ||
+        pending.fromKey !== getTokenIdentityKey(fromToken) ||
+        pending.toKey !== getTokenIdentityKey(toToken)
+      ) {
+        set(swapPendingMarketPairAtom(), undefined);
+        return;
+      }
+      if (entry.hasNewAmount && fromToken && toToken) {
+        this.advanceSwapTabPrefillEditRevision.call(set, 'amount');
+      }
+      const networks = get(swapNetworks());
+      if (
+        get(swapNetworkConfigStatusAtom()) !== 'success' ||
+        !isSwapEntryCatalogUsable(networks)
+      ) {
+        return;
+      }
+      const swapType =
+        fromToken?.networkId === toToken?.networkId
+          ? ESwapTabSwitchType.SWAP
+          : ESwapTabSwitchType.BRIDGE;
+      const supports = (token?: ISwapToken) =>
+        fromToken && toToken
+          ? isSwapTokenSupportedBySwapType({
+              token,
+              swapNetworks: networks,
+              swapType,
+            })
+          : supportsSwapToken(get(swapNetworksIncludeAllNetworkAtom()), token);
+      const resetFrom = !supports(fromToken);
+      const resetTo = !supports(toToken);
+      // An amount edit owns the input, but cannot authorize this route.
+      if (
+        (resetFrom || resetTo) &&
+        pending.editRevision !== get(swapTabPrefillEditRevisionAtom())
+      ) {
+        return;
+      }
+      set(swapPendingMarketPairAtom(), undefined);
+      if (fromToken && toToken) set(swapQuoteListAtom(), []);
+      if (!resetFrom && !resetTo) return;
+      if (resetFrom) {
+        void this.resetSwapTokenData.call(set, ESwapDirectionType.FROM);
+      }
+      if (resetTo) {
+        void this.resetSwapTokenData.call(set, ESwapDirectionType.TO);
+      }
+      // Both amounts belong to the restored pair, even if one token survives.
+      set(swapFromTokenAmountAtom(), { value: '', isInput: false });
+      set(swapToTokenAmountAtom(), { value: '', isInput: false });
+      return {
+        bothRejected: resetFrom && resetTo,
+        editRevision: pending.editRevision,
+      };
+    },
+  );
+
   swapTypeSwitchAction = contextAtomMethod(
     async (
       get,
@@ -5631,6 +5711,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       const normalizedType = getVisibleSwapTabSwitchType(type) ?? type;
       const oldVisibleType = getVisibleSwapTabSwitchType(oldType) ?? oldType;
       if (normalizedType !== oldVisibleType) {
+        set(swapPendingMarketPairAtom(), undefined);
         if (normalizedType === ESwapTabSwitchType.TWAP) {
           // The same pair may still have a detail request from the previous visit.
           set(swapTwapSettledTokenKeysAtom(), ({ visit }) => ({
@@ -5818,6 +5899,11 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
             : undefined,
         );
       }
+      // A network list that is still loading or failed to load cannot rule out
+      // the Market pair.
+      const isMarketSupportUnknown =
+        normalizedType === ESwapTabSwitchType.SWAP &&
+        !isSwapEntryCatalogUsable(get(swapNetworks()));
       const isSwitchingFromStockToNonStock =
         oldType === ESwapTabSwitchType.STOCK &&
         normalizedType !== ESwapTabSwitchType.STOCK;
@@ -5830,6 +5916,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         );
         const supportsToken = (token?: ISwapToken) =>
           !token ||
+          isMarketSupportUnknown ||
           get(swapNetworks()).some((net) => {
             if (net.networkId !== token.networkId) {
               return false;
@@ -5943,6 +6030,21 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         carrySwapProTargetToSwap();
         const fromToken = get(swapSelectFromTokenAtom());
         const toToken = get(swapSelectToTokenAtom());
+        if (
+          oldVisibleType !== normalizedType &&
+          isMarketSupportUnknown &&
+          !stockExitDefaultTokens &&
+          (fromToken || toToken)
+        ) {
+          set(swapPendingMarketPairAtom(), {
+            fromKey: getTokenIdentityKey(fromToken),
+            toKey: getTokenIdentityKey(toToken),
+            editRevision: get(swapTabPrefillEditRevisionAtom()),
+          });
+          if (fromToken && toToken) {
+            void this.invalidateSourceAccountQuote.call(set);
+          }
+        }
         // Max and percentage shortcuts can run before the debounced balance
         // refresh. Stock keeps the market balances while showing its own pair.
         if (normalizedType !== ESwapTabSwitchType.STOCK) {
@@ -5990,8 +6092,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       }
       const swapSupportNetworks = get(swapNetworksIncludeAllNetworkAtom());
       const supports = (token?: ISwapToken) =>
-        !token ||
-        swapSupportNetworks.some((net) => net.networkId === token.networkId);
+        isMarketSupportUnknown || supportsSwapToken(swapSupportNetworks, token);
       // Restore the destination tab's pair before matching its input. Only
       // Swap can restore an incomplete pair or tokens on different networks.
       let savedPair: Partial<ISwapTokenPair> | undefined;
@@ -6079,21 +6180,11 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
             })
           : swapAccountNetworkId;
       const fromNetworkDefault = swapDefaultSetTokens[defaultNetworkId ?? ''];
-      if (
-        fromToken &&
-        !isStockExitDefaultToken(fromToken) &&
-        !swapSupportNetworks.some(
-          (net) => net.networkId === fromToken?.networkId,
-        )
-      ) {
+      if (!isStockExitDefaultToken(fromToken) && !supports(fromToken)) {
         void this.resetSwapTokenData.call(set, ESwapDirectionType.FROM);
         fromToken = undefined;
       }
-      if (
-        toToken &&
-        !isStockExitDefaultToken(toToken) &&
-        !swapSupportNetworks.some((net) => net.networkId === toToken?.networkId)
-      ) {
+      if (!isStockExitDefaultToken(toToken) && !supports(toToken)) {
         void this.resetSwapTokenData.call(set, ESwapDirectionType.TO);
         toToken = undefined;
       }
@@ -6410,6 +6501,9 @@ export const useSwapRecentTokenPairAttribution = () => {
 
 export const useInvalidateSwapSourceAccountQuote = () =>
   createActions().invalidateSourceAccountQuote.use();
+
+export const useRevalidateRestoredMarketPair = () =>
+  createActions().revalidateRestoredMarketPair.use();
 
 export const useSwapActions = () => {
   const actions = createActions();

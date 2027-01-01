@@ -14094,6 +14094,136 @@ describe('TWAP tab transitions', () => {
   });
 });
 
+describe('Market pair on a link without tokens', () => {
+  const { SWAP, STOCK, TWAP, LIMIT } = ESwapTabSwitchType;
+  const defaultPair = {
+    fromToken: ethToken,
+    toToken: { ...usdcToken, networkId: ethToken.networkId },
+  };
+  const chosenPair = { fromToken: ethToken, toToken: uniToken };
+
+  function renderMarketForm(
+    pair: { fromToken?: ISwapToken; toToken?: ISwapToken },
+    networks?: ISwapNetwork[],
+  ) {
+    const { store, Wrapper } = createWrapperWithStore((currentStore) => {
+      currentStore.set(swapTypeSwitchAtom(), SWAP);
+      currentStore.set(swapSelectFromTokenAtom(), pair.fromToken);
+      currentStore.set(swapSelectToTokenAtom(), pair.toToken);
+      if (networks) {
+        currentStore.set(swapNetworks(), networks);
+      }
+    });
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: Wrapper,
+    });
+    return {
+      store,
+      getPair: () => ({
+        fromToken: store.get(swapSelectFromTokenAtom()),
+        toToken: store.get(swapSelectToTokenAtom()),
+      }),
+      pressTab: (type: ESwapTabSwitchType) =>
+        act(async () => {
+          await result.current.swapTypeSwitchAction(type, ethToken.networkId, {
+            initializeSwapDefaultsFromHome: true,
+          });
+        }),
+      // The page a link opens leaves the previous tab first, then sets the
+      // tokens it was given. The header switches to the linked tab once more.
+      openMarketLink: (tokens?: {
+        fromToken: ISwapToken;
+        toToken: ISwapToken;
+      }) =>
+        act(async () => {
+          await result.current.swapTypeSwitchAction(SWAP);
+          if (tokens) {
+            result.current.applySwapTabPrefill(tokens);
+          }
+          await result.current.swapTypeSwitchAction(SWAP);
+        }),
+    };
+  }
+
+  describe.each([
+    { list: 'loaded', networks: undefined },
+    { list: 'still loading or failed', networks: [] },
+    { list: 'cached without capabilities', networks: [evmSwapNetwork] },
+  ])('while the network list is $list', ({ networks }) => {
+    it.each([
+      { name: 'the default pair', pair: defaultPair, tabs: [LIMIT] },
+      { name: 'a chosen pair', pair: chosenPair, tabs: [LIMIT] },
+      { name: 'a chosen pair', pair: chosenPair, tabs: [STOCK] },
+      {
+        name: 'the default pair',
+        pair: defaultPair,
+        tabs: [STOCK, SWAP, TWAP, SWAP, LIMIT],
+      },
+      {
+        name: 'a chosen pair',
+        pair: chosenPair,
+        tabs: [STOCK, SWAP, TWAP, SWAP, LIMIT],
+      },
+    ])('keeps $name after $tabs', async ({ pair, tabs }) => {
+      const { getPair, openMarketLink, pressTab } = renderMarketForm(
+        pair,
+        networks,
+      );
+      for (const tab of tabs) {
+        await pressTab(tab);
+        if (tab === SWAP) {
+          expect(getPair()).toEqual(pair);
+        }
+      }
+      await openMarketLink();
+      expect(getPair()).toEqual(pair);
+    });
+
+    it('puts the tokens given with the link before the saved pair', async () => {
+      const givenPair = { fromToken: bnbToken, toToken: usdtToken };
+      const { getPair, openMarketLink, pressTab } = renderMarketForm(
+        chosenPair,
+        networks,
+      );
+      await pressTab(LIMIT);
+      await openMarketLink(givenPair);
+      expect(getPair()).toEqual(givenPair);
+    });
+
+    it('does not bring back a pair that was emptied on Market', async () => {
+      const { store, getPair, openMarketLink, pressTab } = renderMarketForm(
+        chosenPair,
+        networks,
+      );
+      await pressTab(LIMIT);
+      await openMarketLink();
+      act(() => {
+        store.set(swapSelectFromTokenAtom(), undefined);
+        store.set(swapSelectToTokenAtom(), undefined);
+      });
+      await pressTab(LIMIT);
+      await openMarketLink();
+      expect(getPair()).not.toMatchObject(chosenPair);
+    });
+  });
+
+  it.each([LIMIT, STOCK])(
+    'drops a pair the loaded list no longer supports on the way back from %s',
+    async (tab) => {
+      const { store, getPair, openMarketLink, pressTab } =
+        renderMarketForm(chosenPair);
+      await pressTab(tab);
+      act(() => {
+        store.set(swapNetworks(), (networks) =>
+          networks.filter(({ networkId }) => networkId !== ethToken.networkId),
+        );
+      });
+      await openMarketLink();
+      expect(getPair()).not.toMatchObject(chosenPair);
+    },
+  );
+});
+
 describe('TWAP form tokens', () => {
   const daiToken: ISwapToken = {
     ...uniToken,

@@ -56,8 +56,10 @@ import {
 import {
   ProviderJotaiContextSwap,
   buildSwapInputAmountDraft,
+  getSwapTypeSwitchActionAtom,
   swapFromTokenAmountAtom,
   swapInputAmountDraftsAtom,
+  swapNetworks,
   swapQuoteActionLockAtom,
   swapQuoteListAtom,
   swapRecentTokenPairSelectionAtom,
@@ -73,6 +75,7 @@ import {
   swapTwapProtectionDraftAtom,
   swapTwapProtectionRateAtom,
   swapTypeSwitchAtom,
+  useSwapMarketReviewGuard,
   useSwapToAnotherAccountSwitch,
 } from '../../../states/jotai/contexts/swap';
 import { getTwapPairKey } from '../twap/utils/twapDisplayUtils';
@@ -304,6 +307,7 @@ jest.mock('./useSwapAccount', () => ({
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    simpleDb: { swapNetworksSort: { setRawData: async () => undefined } },
     serviceToken: { getNativeTokenAddress: async () => '' },
     serviceValidator: { validateAddress: async () => 'valid' },
     servicePrivacyChain: {
@@ -2038,6 +2042,32 @@ describe('useSwapBuildTx confirmed execution ownership', () => {
       );
     },
   );
+
+  it('retires an open Review before a restored Market route can quote again', async () => {
+    const { result, store } = renderExecutionReview();
+    const oldReview = store.get(swapStepsAtom());
+    const close = jest.fn(() => result.current.invalidateSwapReview());
+    const guard = renderHook(() => useSwapMarketReviewGuard(close), {
+      wrapper: ({ children }: { children?: ReactNode }) => (
+        <ProviderJotaiContextSwap store={store}>
+          {children}
+        </ProviderJotaiContextSwap>
+      ),
+    });
+    await act(async () => {
+      store.set(swapNetworks(), []);
+      store.set(swapSelectFromTokenAtom(), fromToken);
+      store.set(swapSelectToTokenAtom(), toToken);
+      await store.set(getSwapTypeSwitchActionAtom(), ESwapTabSwitchType.LIMIT);
+      await store.set(getSwapTypeSwitchActionAtom(), ESwapTabSwitchType.SWAP);
+    });
+    expect(guard.result.current()).toBe(true);
+    expect(close).toHaveBeenCalledTimes(1);
+    await act(async () => result.current.preSwapStepsStart(oldReview));
+    expect(mockFetchBuildTx).not.toHaveBeenCalled();
+    expect(mockSignAndSendTransaction).not.toHaveBeenCalled();
+    expect(mockNavigateTxConfirm).not.toHaveBeenCalled();
+  });
 
   it('does not start a delayed confirm after close', async () => {
     const { result, store } = renderExecutionReview();

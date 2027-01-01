@@ -233,6 +233,9 @@ jest.mock('../../../states/jotai/contexts/swap', () => {
       setter,
     ],
     useSwapSelectTokenNetworkAtom: () => [undefined],
+    useSwapMarketPairBlockedAtom: () => [
+      quoteStateFixture.__swapMarketPairBlocked,
+    ],
     useSwapSelectedTokenMultiplierStatusAtom: () => [
       (globalThis as unknown as { __swapQuoteMultiplierStatus?: string })
         .__swapQuoteMultiplierStatus ?? 'ready',
@@ -335,6 +338,7 @@ type IQuoteAmountFixture = {
   __swapQuoteToAmount: IQuoteAmount;
 };
 type IQuoteStateFixture = {
+  __swapMarketPairBlocked?: boolean;
   __swapQuoteActionLock?: Record<string, unknown>;
   __swapQuoteList?: IFetchQuoteResult[];
   __swapQuoteProviderKeys?: string[];
@@ -443,6 +447,7 @@ describe.each([false, true])(
       tokenFixture.__swapQuoteToToken = undefined;
       tokenFixture.__swapQuoteMultiplierStatus = 'ready';
       quoteFixture.__swapQuoteActionLock = undefined;
+      quoteFixture.__swapMarketPairBlocked = false;
       quoteFixture.__swapQuoteList = undefined;
       quoteFixture.__swapQuoteProviderKeys = undefined;
       quoteFixture.__swapQuoteIntent = undefined;
@@ -819,6 +824,25 @@ describe.each([false, true])(
         'funded-address',
         'funded-account',
       ]);
+    });
+
+    it('pauses amount effects until the restored Market route is ready', () => {
+      tokenFixture.__swapQuoteFromToken = approvedTrade.fromToken;
+      tokenFixture.__swapQuoteToToken = approvedTrade.toToken;
+      Object.assign(addressInfo, { networkId: 'evm--1', address: 'source' });
+      amountFixture.__swapQuoteFromAmount = { value: '25', isInput: true };
+      quoteFixture.__swapMarketPairBlocked = true;
+      const { result, rerender } = renderHook(() => {
+        useSwapQuote();
+        return useSwapActions().current;
+      });
+      const request = jest.mocked(result.current.quoteAction);
+      amountFixture.__swapQuoteFromAmount = { value: '7', isInput: true };
+      rerender(undefined);
+      expect(request).not.toHaveBeenCalled();
+      quoteFixture.__swapMarketPairBlocked = false;
+      rerender(undefined);
+      expect(request).toHaveBeenCalled();
     });
 
     it('does not request a new quote when only multiplier verification finishes', () => {

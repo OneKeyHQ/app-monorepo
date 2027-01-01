@@ -1687,6 +1687,68 @@ describe('swap cold-start selected token context', () => {
     ).toBe(false);
   });
 
+  describe('a pair without an owner while Home shows All Networks', () => {
+    const noAccount = {
+      walletId: undefined,
+      indexedAccountId: undefined,
+      othersWalletAccountId: undefined,
+      focusedWallet: undefined,
+    };
+    const shouldReplacePair = ({
+      account = {},
+      ...params
+    }: Partial<
+      Parameters<typeof shouldHandleSwapColdStartHomeAccountUpdate>[0]
+    > & {
+      account?: Partial<IAccountSelectorSelectedAccount>;
+    }) =>
+      shouldHandleSwapColdStartHomeAccountUpdate({
+        eventPayload: {
+          sceneName: EAccountSelectorSceneName.home,
+          num: 0,
+          selectedAccount: buildSelectedAccount({
+            networkId: 'onekeyall--0',
+            ...account,
+          }),
+        },
+        hasSelectedTokens: true,
+        initialSelectedTokensSynced: false,
+        ...params,
+      });
+
+    it.each([
+      ESwapTabSwitchType.SWAP,
+      ESwapTabSwitchType.LIMIT,
+      ESwapTabSwitchType.TWAP,
+    ])('stays on %s while there is no account', (swapType) => {
+      expect(shouldReplacePair({ account: noAccount, swapType })).toBe(false);
+    });
+
+    it('gives way to the default pair of an account', () => {
+      expect(shouldReplacePair({ swapType: ESwapTabSwitchType.SWAP })).toBe(
+        true,
+      );
+    });
+
+    it.each(['evm--1', 'onekeyall--0'])(
+      'does not cover a pair whose account is gone (%s)',
+      (networkId) => {
+        expect(
+          shouldReplacePair({
+            account: noAccount,
+            cachedContext: buildSwapSelectedTokensColdStartContext({
+              activeAccount: buildActiveAccount(),
+              networkId,
+              swapType: ESwapTabSwitchType.SWAP,
+              now: 1,
+            }),
+            swapType: ESwapTabSwitchType.SWAP,
+          }),
+        ).toBe(true);
+      },
+    );
+  });
+
   it('keeps cached selected tokens when home account context is unchanged', () => {
     const activeAccount = buildActiveAccount();
     const cachedContext = buildSwapSelectedTokensColdStartContext({

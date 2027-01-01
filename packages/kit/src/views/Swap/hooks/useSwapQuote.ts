@@ -54,6 +54,7 @@ import {
   useSwapFromTokenAmountAtom,
   useSwapLimitPriceUseRateAtom,
   useSwapManualSelectQuoteProvidersAtom,
+  useSwapMarketPairBlockedAtom,
   useSwapProInputAmountAtom,
   useSwapProTradeTypeAtom,
   useSwapQuoteActionLockAtom,
@@ -181,7 +182,9 @@ export function useSwapQuote({
   const [swapApproveAllowanceSelectOpen] =
     useSwapApproveAllowanceSelectOpenAtom();
   const [fromTokenAmount, setFromTokenAmount] = useSwapFromTokenAmountAtom();
+  const [marketPairBlocked] = useSwapMarketPairBlockedAtom();
   const shouldPauseQuote = Boolean(
+    marketPairBlocked ||
     currentSelectNetwork?.networkId ||
     swapAddressInfo.isImportedSourceAccountUnresolved ||
     // A restored Limit pair can change networks. Validate Max only after
