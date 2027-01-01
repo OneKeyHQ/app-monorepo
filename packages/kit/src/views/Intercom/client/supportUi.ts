@@ -56,11 +56,12 @@ export function presentIntercomSupportUi(
 ) {
   const navigation = rootNavigationRef.current;
   if (!navigation?.isReady()) return false;
-  // A targeted conversation wins; otherwise unread replies open the message
-  // list directly instead of the support home.
+  // A targeted conversation, or a new one with something to send, wins;
+  // otherwise unread replies open the message list directly instead of the
+  // support home.
   let screen = EIntercomRoutes.Home;
   let selectedBranch: 'rn-conversation' | 'rn-messages' | 'rn-home' = 'rn-home';
-  if (params.conversationId) {
+  if (params.conversationId || params.composeId || params.logs) {
     screen = EIntercomRoutes.Conversation;
     selectedBranch = 'rn-conversation';
   } else if (hasUnread) {

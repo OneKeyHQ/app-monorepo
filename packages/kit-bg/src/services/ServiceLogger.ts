@@ -26,8 +26,8 @@ import type { IApiClientResponse } from '@onekeyhq/shared/types/endpoint';
 
 import { getAppResetSummaryLog } from './appResetState';
 import { BrowserLogExport } from './logger/BrowserLogExport';
-import { createLogArchive } from './logger/createLogArchive';
 import createLogStore from './logger/createLogStore';
+import { loadLogArchive } from './logger/loadLogArchive';
 import { notifyLogReset } from './logger/logReset';
 import ServiceBase from './ServiceBase';
 
@@ -175,6 +175,11 @@ class ServiceLogger extends ServiceBase {
       snapshotLogs = (byteLimit) => store.snapshot(byteLimit);
     }
     return this.logExport.begin(async (isCancelled) => {
+      // Loaded on use to keep it out of the startup bundle. It also redacts the
+      // logs, so a failed load must fail the export.
+      const { createLogArchive } = await (platformEnv.isWeb
+        ? loadLogArchive()
+        : import('./logger/createLogArchive'));
       // Web shares the UI heap; extension background must also flush its own tail.
       await loggerUtils.flushPendingRepeat();
       const limit =

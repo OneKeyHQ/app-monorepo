@@ -36,6 +36,7 @@ import type {
   IIntercomSupportRoute,
 } from '@onekeyhq/shared/src/routes/intercom';
 
+import { wasSupportContextAttempted } from '../client/supportContextStore';
 import {
   SUPPORT_PANEL_ID,
   closeSupportPanel,
@@ -144,6 +145,18 @@ type ISupportPanelProps = {
   ownsKey: { current: ((event: KeyboardEvent) => boolean) | undefined };
 };
 
+// A new conversation has no number yet. One that starts with something to send
+// is known by its composeId, which its page keeps once the number exists.
+function isSameConversation(
+  page: IIntercomSupportRoute | undefined,
+  asked: IIntercomSupportRoute,
+) {
+  if (asked.composeId && page?.composeId === asked.composeId) return true;
+  if (asked.conversationId)
+    return page?.conversationId === asked.conversationId;
+  return !asked.composeId && !page?.composeId && !page?.conversationId;
+}
+
 export function SupportPanel({ panel, ownsKey }: ISupportPanelProps) {
   const { id, request, open } = panel;
   const intl = useIntl();
@@ -179,12 +192,20 @@ export function SupportPanel({ panel, ownsKey }: ISupportPanelProps) {
     (screen: EIntercomRoutes, params: IIntercomSupportRoute) => {
       const state =
         container.getRootState() as NavigationState<IIntercomParamList>;
-      const page = state.routes.find(
-        (route) =>
-          route.name === screen &&
-          (screen !== EIntercomRoutes.Conversation ||
-            route.params?.conversationId === params.conversationId),
-      );
+      const isConversation = screen === EIntercomRoutes.Conversation;
+      const pages = state.routes.filter((route) => route.name === screen);
+      let page = isConversation
+        ? pages.find((route) => isSameConversation(route.params, params))
+        : pages[0];
+      // Something new to send goes into the conversation that is open here.
+      if (
+        !page &&
+        isConversation &&
+        params.composeId &&
+        !params.conversationId &&
+        !wasSupportContextAttempted(params.composeId)
+      )
+        page = pages.at(-1);
       if (!page) {
         container.dispatch(StackActions.push(screen, params));
         return;
@@ -198,6 +219,10 @@ export function SupportPanel({ panel, ownsKey }: ISupportPanelProps) {
             params: {
               ...params,
               requestId: params.requestId ?? page.params?.requestId,
+              // Whoever asks may know the page by only one of the two.
+              conversationId:
+                params.conversationId ?? page.params?.conversationId,
+              composeId: params.composeId ?? page.params?.composeId,
             },
           },
         ],

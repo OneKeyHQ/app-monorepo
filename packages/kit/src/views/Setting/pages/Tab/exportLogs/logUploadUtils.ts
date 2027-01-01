@@ -1,5 +1,6 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import { LOG_ARCHIVE_LOAD_ERROR_NAME } from '@onekeyhq/shared/src/logger/logArchiveLoadError';
 
 // Bounded so a slow network falls back to manual export instead of hanging.
 // The native SNI transport accepts at most 120s.
@@ -153,13 +154,22 @@ export function isSniPreWriteUploadErrorCode(code: string): boolean {
   return SNI_PRE_WRITE_UPLOAD_ERROR_CODES.has(code);
 }
 
+export function isLogArchiveLoadError(error: unknown): boolean {
+  return (
+    (error as { name?: unknown } | undefined)?.name ===
+    LOG_ARCHIVE_LOAD_ERROR_NAME
+  );
+}
+
 /**
  * Retry only failures that are cheap to repeat and may succeed next time.
  * Timeouts, HTTP 4xx and server business errors (e.g. rate limiting on the
  * token endpoint) are terminal; HTTP 5xx and other transport errors stay
- * retryable so transient upstream failures get one retry.
+ * retryable so transient upstream failures get one retry. Loading the archive
+ * code has its own retries and time limit.
  */
 export function isRetryableLogUploadError(error: unknown): boolean {
+  if (isLogArchiveLoadError(error)) return false;
   if (error instanceof LogUploadError) {
     if (typeof error.retryable === 'boolean') {
       return error.retryable;

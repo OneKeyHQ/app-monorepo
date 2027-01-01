@@ -61,6 +61,8 @@ export const PRIME_SUBSCRIPTION_EXT_HANDOFF_QUERY = 'prime_subscription';
 export const PRIME_SUBSCRIPTION_EXT_HANDOFF_VALUE = '1';
 // Popup -> expand tab handoff for card checkout; the value is the plan period.
 export const PRIME_CARD_CHECKOUT_EXT_HANDOFF_QUERY = 'prime_card_checkout';
+// From the extension's popup: the conversation whose logs card the tab shows.
+export const SUPPORT_LOGS_EXT_HANDOFF_QUERY = 'support_logs';
 export const PRIME_CARD_CHECKOUT_EXT_HANDOFF_FEATURE_QUERY =
   'prime_card_checkout_feature';
 export const PRIME_CARD_CHECKOUT_EXT_HANDOFF_CURRENCY_QUERY =
