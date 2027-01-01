@@ -6172,12 +6172,15 @@ export function UniversalStake({
       : shownFee
     )?.feeFiatValue,
   });
+  // Protocol pages clear estimates with the input, even while the last
+  // quote is retained. Compact and market forms manage their own transitions.
+  const showsEstimates = isPositiveAmount || isCompact || isPendleLikeLayout;
   const formSummary = (
     <EarnFormSummary
-      outcome={outcome}
+      outcome={showsEstimates ? outcome : undefined}
       isLoading={isSummaryUpdating}
       isDimmed={isEmptiedHolding}
-      rows={formSummaryRows}
+      rows={showsEstimates ? formSummaryRows : undefined}
       detailsPlaceholder={isPendleRowsReserved}
       footnote={
         pendleTipText || (!shouldShowPlatformBonus && tradeOrBuyContent) ? (

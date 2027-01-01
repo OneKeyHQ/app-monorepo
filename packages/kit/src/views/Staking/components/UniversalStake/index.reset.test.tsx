@@ -16,6 +16,7 @@ import type { IWrappedInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { EthereumWETH } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPermitCache } from '@onekeyhq/shared/types/earn';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
@@ -2024,6 +2025,53 @@ describe('EtherFi USDT approval reset', () => {
       ).toBe(false),
     );
   });
+
+  it.each(['web', 'native'] as const)(
+    'shows deposit estimates only while a positive amount is entered on %s',
+    async (platform) => {
+      platformEnv.isNative = platform === 'native';
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      mockEstimate.mockResolvedValue({ feeFiatValue: '0.25' });
+      mockConfirmation.mockResolvedValue({
+        rewards: [
+          { title: { text: '0.12 USDT' }, description: { text: '($0.12)' } },
+        ],
+      });
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          currentAllowance="5"
+          preparationPolicy={undefined}
+          isInModalContext={platform === 'native'}
+        />,
+      );
+      const input = screen.getByLabelText('amount');
+      const expectNoEstimates = () => {
+        expect(
+          screen.queryByText(ETranslations.earn_est_annual_rewards__title),
+        ).toBeNull();
+        expect(
+          screen.queryByText(ETranslations.global_est_network_fee),
+        ).toBeNull();
+        expect(screen.queryByText('0.12')).toBeNull();
+        expect(screen.queryByText('0.25')).toBeNull();
+      };
+      expectNoEstimates();
+      fireEvent.change(input, { target: { value: '2' } });
+      await screen.findByText('0.12');
+      await screen.findByText('0.25');
+      expect(
+        screen.getByText(ETranslations.global_est_network_fee),
+      ).toBeTruthy();
+      fireEvent.change(input, { target: { value: '' } });
+      expectNoEstimates();
+      fireEvent.change(input, { target: { value: '1' } });
+      await screen.findByText('0.12');
+      fireEvent.change(input, { target: { value: '0' } });
+      expectNoEstimates();
+    },
+  );
 
   it.each(['web', 'native'] as const)(
     'settles the summary and fee once late decimals invalidate the amount on %s',

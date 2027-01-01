@@ -3020,7 +3020,7 @@ export function EarnRouterSwapDepositForm({
           />
         ));
     summary = renderFormSummary(outcome, rows);
-  } else {
+  } else if (hasAmount || isCompact) {
     const outcome: IEarnOutcome =
       summaryRequest?.kind === 'staking'
         ? buildRewardsOutcome({

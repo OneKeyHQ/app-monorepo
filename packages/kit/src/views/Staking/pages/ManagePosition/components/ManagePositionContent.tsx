@@ -333,8 +333,7 @@ export const ManageSectionShell = ({
   if (isPendleProvider) {
     activeLabel = intl.formatMessage({ id: ETranslations.content__amount });
   }
-  // The Earn deposit form (with Pay with) as it lands before an amount: its
-  // box's title, then the result and its rows, each with a dash
+  // The Earn deposit form (with Pay with) uses the deposit token's label.
   const isEarnDepositForm =
     hasPayWith && activeIndex === 0 && !isPendleProvider;
   // Pendle's buy with Pay with, as it lands: the line under the box, what
@@ -399,6 +398,8 @@ export const ManageSectionShell = ({
     !hasPositiveInitialAmount,
   );
   const columnPending = isWideColumnDeposit && !isZeroAmountOfferSwitch;
+  const showsDepositSummary =
+    isEarnDepositForm && (hasPositiveInitialAmount || Boolean(borrowAction));
   const shellAction = columnPending ? (
     <EarnColumnActions>
       <EarnActionSkeleton />
@@ -581,7 +582,7 @@ export const ManageSectionShell = ({
         ) : null}
 
         {columnPending ? <EarnSummarySkeleton /> : null}
-        {!columnPending && !isZeroAmountOfferSwitch && isEarnDepositForm ? (
+        {!columnPending && !isZeroAmountOfferSwitch && showsDepositSummary ? (
           <EarnFormSummary
             outcome={{
               label: copy.estAnnualRewards,
