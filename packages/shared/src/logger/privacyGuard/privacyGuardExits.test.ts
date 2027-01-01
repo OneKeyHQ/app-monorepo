@@ -372,6 +372,29 @@ describe('log and analytics exits', () => {
     expect(() => scene.local('typed', PHRASE)).toThrow(LogPrivacyError);
   });
 
+  it('writes and prints only what it checked', async () => {
+    jest.replaceProperty(platformEnv, 'isDev', true);
+    loggerConfig.updateRuntimeConfig({
+      enabled: { test: { scene: true } },
+      colorfulLog: true,
+      highlightDurationGt: '100',
+    });
+    const consoleLog = jest.spyOn(console, 'log').mockImplementation();
+    let reads = 0;
+    createScene().local({
+      toJSON: () => {
+        reads += 1;
+        return { text: reads === 1 ? 'first' : PHRASE };
+      },
+    });
+    await flush();
+
+    for (const text of [written(), JSON.stringify(consoleLog.mock.calls)]) {
+      expect(text).toContain('first');
+      expect(text).not.toContain('sausage');
+    }
+  });
+
   it('never breaks the caller in production', async () => {
     const scene = createScene();
     const unreadable = {

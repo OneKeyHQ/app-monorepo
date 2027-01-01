@@ -7,6 +7,7 @@ import bs58 from 'bs58';
 import { OneKeyLocalError } from '../../errors';
 import { SLIP39_WORD_LIST } from '../../utils/slip39WordList';
 import { getDappUrlForLog } from '../scopes/discovery/dappLogText';
+import { stringifyFunc } from '../stringifyFunc';
 
 import { sanitizeLogPayload } from './sanitize';
 
@@ -143,9 +144,14 @@ function maskedText(
   payload: unknown[] | object,
   destination: ILogPrivacyDestination = 'local',
 ) {
-  return JSON.stringify(
-    sanitizeLogPayload(payload, { destination, event: 'testEvent' }).payload,
-  );
+  const safe = sanitizeLogPayload(payload, {
+    destination,
+    event: 'testEvent',
+  }).payload;
+  // The way each destination writes it.
+  return destination === 'local' && Array.isArray(safe)
+    ? stringifyFunc(...(safe as unknown[]))
+    : JSON.stringify(safe);
 }
 
 describe('recovery phrases', () => {
@@ -348,7 +354,7 @@ describe('keys', () => {
   it('masks a key that lies across the cut of a long text', () => {
     for (let lead = 7800; lead < 8100; lead += 7) {
       const text = `${'log '.repeat(lead / 4)}${XPUB} ${'end '.repeat(900)}`;
-      expect(maskedText([text])).not.toContain(XPUB.slice(0, 12));
+      expect(guardLogText(text, 'server')).not.toContain(XPUB.slice(0, 12));
     }
   });
 });
@@ -669,10 +675,6 @@ describe('ordinary content', () => {
       expect(result.payload).toEqual(payload);
       expect(JSON.stringify(result.payload)).toBe(JSON.stringify(payload));
     }
-    // A local log is written at once, so nothing is copied.
-    expect(
-      sanitizeLogPayload(payload, { destination: 'local', event: 'e' }).payload,
-    ).toBe(payload);
   });
 });
 
@@ -725,8 +727,12 @@ describe('the form a payload is logged in', () => {
       code: 7,
       message: 'no [redacted extended public key]',
     };
-    expect(JSON.parse(maskedText([error]))).toEqual([printed]);
-    expect(JSON.parse(maskedText([[error]]))).toEqual([[printed]]);
+    for (const payload of [[error], [[error]]]) {
+      const text = maskedText(payload);
+      expect(text).not.toContain(XPUB);
+      const [logged] = (JSON.parse(text) as unknown[]).flat();
+      expect(logged).toEqual({ ...printed, stack: expect.any(String) });
+    }
   });
 
   it('copies all of a server payload, so later changes are not sent', () => {
@@ -743,6 +749,50 @@ describe('the form a payload is logged in', () => {
     payload.order.items.push({ note: XPUB });
     payload.order.at.setTime(1);
     expect(JSON.stringify(safe)).toBe(before);
+  });
+
+  it('prints a clean error as without the check', () => {
+    const error = Object.assign(new OneKeyLocalError('failed'), { code: 7 });
+    const [safe] = sanitizeLogPayload([error], {
+      destination: 'local',
+      event: 'e',
+    }).payload;
+    expect(safe).toBeInstanceOf(Error);
+    expect(stringifyFunc(safe)).toBe(stringifyFunc(error));
+    expect(stringifyFunc({ safe })).toBe(stringifyFunc({ safe: error }));
+  });
+
+  it('logs the values it checked when a later read gives others', () => {
+    for (const destination of ['local', 'server'] as const) {
+      let reads = 0;
+      const next = () => {
+        reads += 1;
+        return `read ${reads}`;
+      };
+      const createPayload = () => [
+        {
+          record: {
+            get value() {
+              return next();
+            },
+          },
+          json: { toJSON: () => ({ value: next() }) },
+          error: Object.assign(new Error('failed'), {
+            toJSON: () => ({ value: next() }),
+          }),
+        },
+        Object.defineProperty(new Error('failed'), 'code', { get: next }),
+      ];
+      const safe = sanitizeLogPayload(createPayload(), {
+        destination,
+        event: 'e',
+      }).payload;
+      const readsInCheck = reads;
+      const text = stringifyFunc(...safe);
+      expect(stringifyFunc(...safe)).toBe(text);
+      expect(text).toContain('read 1');
+      expect(reads).toBe(readsInCheck);
+    }
   });
 
   it('reads no more of a long list than it logs', () => {

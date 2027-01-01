@@ -182,26 +182,18 @@ function sanitizeArray(
     return sanitizeBytes(value.length, path, state);
   }
   const findingCount = state.findings.length;
-  let result: unknown[] | undefined =
-    state.destination === 'server' ? [] : undefined;
+  const result: unknown[] = [];
   for (let index = 0; index < value.length; index += 1) {
     if (state.nodes > MAX_NODES) {
-      result ??= value.slice(0, index);
       result.push(OMITTED);
       break;
     }
-    const item = value[index];
-    const next = sanitizeValue(item, field, `${path}[${index}]`, state);
-    if (next !== item) {
-      result ??= value.slice(0, index);
-    }
-    result?.push(next);
+    result.push(sanitizeValue(value[index], field, `${path}[${index}]`, state));
   }
   // A list of the words of one phrase is one finding.
   const phraseMask = mask(ELogPrivacyKind.recoveryPhrase);
   if (
     state.phraseTexts.size &&
-    result &&
     result.length > 1 &&
     result.every((item) => item === phraseMask)
   ) {
@@ -209,7 +201,7 @@ function sanitizeArray(
     state.findings.push({ field: path, kind: ELogPrivacyKind.recoveryPhrase });
     return phraseMask;
   }
-  return result ?? value;
+  return result;
 }
 
 function sanitizeRecord(
@@ -217,32 +209,26 @@ function sanitizeRecord(
   field: string | undefined,
   path: string,
   state: IState,
-): unknown {
-  const keys = Object.keys(value);
+): Record<string, unknown> {
   const entries: [string, unknown][] = [];
-  let isChanged = state.destination === 'server';
-  for (const key of keys) {
+  for (const key of Object.keys(value)) {
     if (state.nodes > MAX_NODES) {
       entries.push(['omitted', OMITTED]);
-      isChanged = true;
       break;
     }
     const safeKey = sanitizeText(key, field, `${path || 'log'} (a key)`, state);
     const itemPath = path ? `${path}.${safeKey}` : safeKey;
-    const item = value[key];
-    const next = sanitizeValue(item, key, itemPath, state);
-    isChanged ||= next !== item || safeKey !== key;
     entries.push([
       safeKey === key ? key : `${safeKey} ${entries.length + 1}`,
-      next,
+      sanitizeValue(value[key], key, itemPath, state),
     ]);
   }
-  return isChanged ? Object.fromEntries(entries) : value;
+  return Object.fromEntries(entries);
 }
 
-// An error is logged in one of two forms: the fields `stringifyFunc` prints for
-// an argument of a local log, and its JSON anywhere else. Both are read, and the
-// fields that only the console shows. Masking adds nothing to the form.
+// An error is logged in two forms: the fields `stringifyFunc` and the console
+// print, and its JSON inside another object. Both are checked. A local log gets
+// an error again, which gives the same two forms.
 function sanitizeError(
   error: Error,
   field: string | undefined,
@@ -258,46 +244,49 @@ function sanitizeError(
     errors?: unknown;
     toJSON?: unknown;
   };
-  const consoleOnly = { cause, errors };
-  const json: unknown =
+  const fields = sanitizeRecord(
+    { ...printed, cause, errors },
+    field,
+    path,
+    state,
+  );
+  // Its first line repeats the message.
+  fields.stack =
+    typeof stack === 'string'
+      ? sanitizeText(stack, 'stack', `${path}.stack`, state)
+      : undefined;
+  const ownJson: unknown =
     typeof toJSON === 'function' ? toJSON.call(error) : error;
-
-  const safePrinted = sanitizeRecord(printed, field, path, state);
-  const safeConsoleOnly = sanitizeRecord(consoleOnly, field, path, state);
-  const safeJson =
-    json === error
+  const json =
+    ownJson === error
       ? sanitizeRecord(
           error as unknown as Record<string, unknown>,
           field,
           path,
           state,
         )
-      : sanitizeValue(json, field, path, state);
-  // The first line of the stack repeats the message.
-  const isStackSafe =
-    typeof stack !== 'string' ||
-    sanitizeText(stack, 'stack', `${path}.stack`, state) === stack;
-
+      : sanitizeValue(ownJson, field, path, state);
   if (state.destination === 'server') {
-    return safeJson;
+    return json;
   }
-  if (
-    safePrinted === printed &&
-    safeConsoleOnly === consoleOnly &&
-    safeJson === json &&
-    isStackSafe
-  ) {
-    return error;
+  const copy = Object.create(Error.prototype) as object;
+  const add = (values: object, enumerable: boolean) => {
+    for (const [key, value] of Object.entries(values)) {
+      if (value !== undefined && !Object.hasOwn(copy, key)) {
+        Object.defineProperty(copy, key, {
+          value: value as unknown,
+          enumerable,
+        });
+      }
+    }
+  };
+  if (ownJson === error) {
+    add(json as object, true);
+  } else {
+    add({ toJSON: () => json }, false);
   }
-  const isArgument = state.ancestors
-    .slice(0, -1)
-    .every((ancestor) => Array.isArray(ancestor));
-  if (isArgument) {
-    return safePrinted;
-  }
-  return safeJson === error
-    ? Object.fromEntries(Object.entries(error))
-    : safeJson;
+  add(fields, false);
+  return copy;
 }
 
 // The JSON of a Map or Set has no entries. Only the console shows them.
@@ -311,39 +300,31 @@ function sanitizeCollection(
     return {};
   }
   const entries: unknown[][] = [];
-  let isChanged = false;
   for (const entry of value as Iterable<unknown>) {
     if (state.nodes > MAX_NODES) {
-      isChanged = true;
       break;
     }
     const itemPath = `${path}[${entries.length}]`;
-    const items = value instanceof Map ? (entry as unknown[]) : [entry];
     const safeItems: unknown[] = [];
-    for (const item of items) {
+    for (const item of value instanceof Map ? (entry as unknown[]) : [entry]) {
       safeItems.push(sanitizeValue(item, field, itemPath, state));
     }
-    isChanged ||= safeItems.some((item, index) => item !== items[index]);
     entries.push(safeItems);
-  }
-  if (!isChanged) {
-    return value;
   }
   return value instanceof Map
     ? new Map(entries as [unknown, unknown][])
     : new Set(entries.map(([item]) => item));
 }
 
-// For a server the result is always a copy, made of what JSON would hold. The
-// request is written later, and the caller may have changed its object by then.
-// A local log is written at once, so what is clean is returned as it is.
+// The result is always a copy. The original can read differently the next time:
+// a getter or toJSON gives another value, or the caller changes the object
+// before the request is written.
 function sanitizeObject(
   value: object,
   field: string | undefined,
   path: string,
   state: IState,
 ): unknown {
-  const isServer = state.destination === 'server';
   if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
     return sanitizeBytes(value.byteLength, path, state);
   }
@@ -351,10 +332,10 @@ function sanitizeObject(
     return sanitizeArray(value, field, path, state);
   }
   if (value instanceof Date) {
-    return isServer ? new Date(value.getTime()) : value;
+    return new Date(value.getTime());
   }
   if (value instanceof RegExp) {
-    return isServer ? {} : value;
+    return new RegExp(value.source, value.flags);
   }
   if (value instanceof Error) {
     return sanitizeError(value, field, path, state);
@@ -366,8 +347,7 @@ function sanitizeObject(
   if (typeof toJSON === 'function') {
     const json: unknown = toJSON.call(value);
     if (json !== value) {
-      const safe = sanitizeValue(json, field, path, state);
-      return safe === json && !isServer ? value : safe;
+      return sanitizeValue(json, field, path, state);
     }
   }
   return sanitizeRecord(value as Record<string, unknown>, field, path, state);
@@ -424,9 +404,8 @@ function findPhraseTexts({ words }: IState): Set<number> {
 }
 
 /**
- * Returns `payload` with every private value masked, and what was found. For a
- * local log the same object comes back when there is nothing to mask. For a
- * server it is always a copy. The input is never changed.
+ * Returns a copy of `payload` with every private value masked, and what was
+ * found. Log the copy only. The input is never changed.
  */
 export function sanitizeLogPayload<T extends unknown[] | object>(
   payload: T,
