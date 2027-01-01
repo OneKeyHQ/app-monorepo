@@ -454,26 +454,28 @@ export function getTronRentalPayment({
   const tokenAddress = (
     isTestnet ? tronTokenAddressTestnet : tronTokenAddressMainnet
   )[symbol];
-  const decimals = tronTokenDecimals[symbol];
   const isPaidInTrx = tokenAddress === 'native';
+  const quote =
+    payType === ETronResourceRentalPayType.Token && !isSwapTrxEnabled
+      ? payTokenInfo?.payTxFeeAmount
+      : payTokenInfo?.totalAmount;
+  const decimals = tronTokenDecimals[symbol];
+  const maxAmount = new BigNumber(quote ?? NaN).shiftedBy(decimals ?? 0);
   if (
-    !payTokenInfo ||
     !tokenAddress ||
     decimals === undefined ||
-    isPaidInTrx !== (payType === ETronResourceRentalPayType.Native)
+    isPaidInTrx !== (payType === ETronResourceRentalPayType.Native) ||
+    !maxAmount.isFinite() ||
+    !maxAmount.gt(0)
   ) {
     throw new OneKeyLocalError(
       'The energy rental has no quote its payment can be checked against',
     );
   }
-  const quote =
-    payType === ETronResourceRentalPayType.Token && !isSwapTrxEnabled
-      ? payTokenInfo.payTxFeeAmount
-      : payTokenInfo.totalAmount;
   return {
     from,
     tokenAddress: isPaidInTrx ? undefined : tokenAddress,
-    maxAmount: new BigNumber(quote).shiftedBy(decimals).toFixed(),
+    maxAmount: maxAmount.toFixed(),
     recipients: isTestnet
       ? tronRentalRecipientsTestnet
       : tronRentalRecipientsMainnet,

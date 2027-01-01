@@ -387,19 +387,47 @@ describe('energy rental payment', () => {
     await refuses(tokenPayment('5000000'), rentalInfo('USDT'));
   });
 
-  it('orders nothing without a quote to hold the payment against', async () => {
+  it.each([
+    ['no quote', undefined],
+    ['a quote that is no number', { totalAmount: 'abc' }],
+    ['an unlimited quote', { totalAmount: 'Infinity' }],
+    ['a quote of nothing', { totalAmount: '0' }],
+  ])('orders nothing with %s', async (_name, change) => {
+    const info = rentalInfo('TRX');
+    const { result, signTransaction, sendProxyRequestWithTrxRes } = await rent(
+      trxPayment(),
+      {
+        ...info,
+        payTokenInfo: change &&
+          info.payTokenInfo && {
+            ...info.payTokenInfo,
+            ...change,
+          },
+      },
+    );
+    await expect(result).rejects.toBeInstanceOf(OneKeyLocalError);
+    expect(sendProxyRequestWithTrxRes).not.toHaveBeenCalled();
+    expect(signTransaction).not.toHaveBeenCalled();
+  });
+
+  it('orders nothing once the quote ran out while the account was read', async () => {
     const { vault, signTransaction, sendProxyRequestWithTrxRes } = makeVault({
       order: trxPayment(),
     });
+    let now = 100;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    jest.spyOn(vault, 'getAccountAddress').mockImplementation(async () => {
+      now = 200;
+      return sender;
+    });
+
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [{ uuid: 'u1', encodedTx: trxPayment() } as never],
-        tronResourceRentalInfo: {
-          ...rentalInfo('TRX'),
-          payTokenInfo: undefined,
-        },
+        tronResourceRentalInfo: rentalInfo('TRX'),
+        reviewQuoteValidUntil: 150,
       }),
-    ).rejects.toBeInstanceOf(OneKeyLocalError);
+    ).resolves.toEqual({ reviewQuoteExpiredBeforeSubmit: true });
     expect(sendProxyRequestWithTrxRes).not.toHaveBeenCalled();
     expect(signTransaction).not.toHaveBeenCalled();
   });

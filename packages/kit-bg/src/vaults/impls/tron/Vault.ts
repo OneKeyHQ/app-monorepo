@@ -1936,10 +1936,6 @@ export default class Vault extends VaultBase {
       return { preActionsOutcome: 'unknown' as const };
     }
 
-    if (isReviewQuoteExpired()) {
-      return { reviewQuoteExpiredBeforeSubmit: true };
-    }
-
     // Read before the order is placed: a rental without a quote to hold the
     // payment against is not ordered.
     const payment = getTronRentalPayment({
@@ -1947,6 +1943,10 @@ export default class Vault extends VaultBase {
       from: await this.getAccountAddress(),
       isTestnet: (await this.getNetwork()).isTestnet,
     });
+
+    if (isReviewQuoteExpired()) {
+      return { reviewQuoteExpiredBeforeSubmit: true };
+    }
 
     const rentalOrder = await this._createResourceRentalOrder({
       tronResourceRentalInfo,
