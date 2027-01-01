@@ -370,11 +370,14 @@ function AllNetworksManagerTrigger({
   );
   const hiddenCount =
     enabledNetworksCompatibleWithWalletId.length - MAX_DISPLAY_NETWORKS;
-  // On the home header (no chevron) the missing-address dot sits over the
-  // last chip's corner, which gives up its outline.
-  const dotOverLastChip =
+  const showCornerDot =
     hasNetworksWithoutAccount && !desktopHeader && hideChevron;
-  const lastChipCut = dotOverLastChip ? 'dot' : undefined;
+  // Android positions the dot on the padded home pill, outside the last
+  // chip. Cutting the chip there would leave a detached notch.
+  const lastChipCut =
+    showCornerDot && !(platformEnv.isNativeAndroid && homeHeaderPill)
+      ? 'dot'
+      : undefined;
   const missingCount = networkIdsWithoutAccount?.length ?? 0;
   // Hover or keyboard focus explains the trigger: which networks are on, and
   // the dot's meaning when some lack an address for this account.
@@ -483,7 +486,7 @@ function AllNetworksManagerTrigger({
           pointerEvents="none"
         />
       ) : null}
-      {dotOverLastChip ? (
+      {showCornerDot ? (
         <Stack
           position="absolute"
           right={2}

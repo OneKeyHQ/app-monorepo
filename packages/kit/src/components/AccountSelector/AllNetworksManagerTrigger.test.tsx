@@ -7,6 +7,7 @@ import * as React from 'react';
 import { render } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { AllNetworksManagerTrigger } from './AllNetworksManagerTrigger';
 
@@ -97,6 +98,7 @@ jest.mock('react-intl', () => ({
 // (avatar, animation) this suite does not need.
 jest.mock('./AccountSelectorTrigger/AccountSelectorTriggerBase', () => ({
   DESKTOP_HEADER_TRIGGER_PROPS: {},
+  HOME_HEADER_PILL_TRIGGER_PROPS: { plain: {} },
   DESKTOP_HEADER_TRIGGER_SHAPE: {},
   DesktopHeaderHitArea: () => null,
   handleDesktopHeaderKeyDown: jest.fn(),
@@ -324,6 +326,35 @@ describe('AllNetworksManagerTrigger', () => {
     );
 
     expect(container.querySelector('[data-bg="$caution10"]')).not.toBeNull();
+  });
+
+  it('keeps the Android home count whole when the warning dot is outside it', () => {
+    const android = jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    try {
+      mockCompatQueries({
+        walletReady: true,
+        accountReady: true,
+        networkIdsWithoutAccount: ['evm--56'],
+      });
+      const { container } = render(
+        <AllNetworksManagerTrigger
+          num={0}
+          hideChevron
+          homeHeaderPill="plain"
+        />,
+      );
+
+      expect(container.textContent).toContain('+1');
+      expect(container.querySelector('[data-bg="$caution10"]')).not.toBeNull();
+      // Only the two overlapping logos need cutouts.
+      expect(
+        Array.from(container.querySelectorAll('div')).filter(
+          (node) => node.style.maskImage,
+        ),
+      ).toHaveLength(2);
+    } finally {
+      android.restore();
+    }
   });
 
   it('keeps the placeholder until the wallet-scoped query resolves', () => {
