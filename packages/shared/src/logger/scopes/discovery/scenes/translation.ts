@@ -1,4 +1,3 @@
-import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type {
   ETranslateDisplayMode,
   ETranslateEngine,
@@ -6,6 +5,7 @@ import type {
 
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
+import { getDappUrlForLog } from '../dappLogText';
 
 export class TranslationScene extends BaseScene {
   @LogToServer()
@@ -20,7 +20,7 @@ export class TranslationScene extends BaseScene {
   }) {
     return {
       ...params,
-      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
+      dappDomain: getDappUrlForLog(params.dappDomain),
     };
   }
 }

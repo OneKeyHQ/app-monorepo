@@ -1,8 +1,8 @@
-import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type { IWebTab } from '@onekeyhq/shared/types/discovery';
 
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
+import { getDappTitleForLog, getDappUrlForLog } from '../dappLogText';
 
 export type IBrowserToolbarAction =
   | 'back'
@@ -33,7 +33,7 @@ export type IBrowserToolbarAction =
 function sanitizeOpenPage<T extends { dappName: string; dappDomain: string }>(
   params: T,
 ): T {
-  const dappDomain = uriUtils.sanitizeUrlForTelemetry(params.dappDomain);
+  const dappDomain = getDappUrlForLog(params.dappDomain);
   return { ...params, dappDomain, dappName: dappDomain };
 }
 
@@ -43,10 +43,8 @@ export class BrowserScene extends BaseScene {
     return JSON.stringify(
       tabs.map((tab) => ({
         ...tab,
-        url: tab.url ? uriUtils.sanitizeUrlForTelemetry(tab.url) : tab.url,
-        title: tab.title
-          ? uriUtils.sanitizeTextForTelemetry(tab.title, tab.url)
-          : tab.title,
+        url: tab.url ? getDappUrlForLog(tab.url) : tab.url,
+        title: tab.title ? getDappTitleForLog(tab.title, tab.url) : tab.title,
       })),
     );
   }
@@ -58,7 +56,7 @@ export class BrowserScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public logRejectUrl(url: string) {
-    return uriUtils.sanitizeUrlForTelemetry(url);
+    return getDappUrlForLog(url);
   }
 
   @LogToServer()

@@ -1,3 +1,4 @@
+import { LogPrivacyError } from '../privacyGuard';
 import { NO_LOG_OUTPUT } from '../types';
 
 import type { BaseScene } from './baseScene';
@@ -114,7 +115,11 @@ function createDecorator(decoratorArgs: IMethodDecoratorMetadata) {
         return result;
       } catch (error) {
         cleanupContext();
-        if (decoratorArgs.enqueueImmediately) {
+        // LogPrivacyError is thrown in tests only, and must fail them.
+        if (
+          decoratorArgs.enqueueImmediately ||
+          error instanceof LogPrivacyError
+        ) {
           throw error;
         }
         if (!(decoratorArgs.devOnly && process.env.NODE_ENV === 'production')) {

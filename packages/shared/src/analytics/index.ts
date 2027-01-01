@@ -7,6 +7,7 @@ import {
 
 import appGlobals from '../appGlobals';
 import { OneKeyLocalError } from '../errors';
+import { guardLogPayload, guardLogText } from '../logger/privacyGuard';
 import platformEnv from '../platformEnv';
 import { headerPlatform } from '../request/InterceptorConsts';
 
@@ -120,7 +121,13 @@ export class Analytics {
     return this.request;
   }
 
-  trackEvent(eventName: string, eventProps?: Record<string, any>) {
+  trackEvent(eventName: string, rawEventProps?: Record<string, any>) {
+    const eventProps = rawEventProps
+      ? guardLogPayload(rawEventProps, {
+          destination: 'server',
+          event: eventName,
+        })
+      : undefined;
     if (eventProps?.pageName) {
       this.basicInfo.pageName = eventProps.pageName;
     }
@@ -145,8 +152,14 @@ export class Analytics {
 
   async trackEventAsync(
     eventName: string,
-    eventProps?: Record<string, any>,
+    rawEventProps?: Record<string, any>,
   ): Promise<void> {
+    const eventProps = rawEventProps
+      ? guardLogPayload(rawEventProps, {
+          destination: 'server',
+          event: eventName,
+        })
+      : undefined;
     if (eventProps?.pageName) {
       this.basicInfo.pageName = eventProps.pageName;
     }
@@ -191,13 +204,17 @@ export class Analytics {
           );
         }
 
-        return {
-          ...deviceInfo,
-          tier,
-          platform: headerPlatform,
-          appBuildNumber: platformEnv.buildNumber,
-          appVersion: platformEnv.version,
-        };
+        // On the web it holds the URL of the page that linked here.
+        return guardLogPayload(
+          {
+            ...deviceInfo,
+            tier,
+            platform: headerPlatform,
+            appBuildNumber: platformEnv.buildNumber,
+            appVersion: platformEnv.version,
+          },
+          { destination: 'server', event: 'deviceInfo', silent: true },
+        );
       })();
       this.deviceInfoPromise = deviceInfoPromise;
     }
@@ -241,7 +258,10 @@ export class Analytics {
       // eslint-disable-next-line unicorn/prefer-global-this
       'location' in window
     ) {
-      event.currentUrl = getPageRoute(globalThis.location);
+      event.currentUrl = guardLogText(
+        getPageRoute(globalThis.location),
+        'server',
+      );
     }
     const axios = await this.lazyAxios();
     await axios.post(TRACK_EVENT_PATH, {
@@ -280,7 +300,11 @@ export class Analytics {
     });
   }
 
-  public updateUserProfile(attributes: IAnalyticsUserProfile) {
+  public updateUserProfile(rawAttributes: IAnalyticsUserProfile) {
+    const attributes = guardLogPayload(rawAttributes, {
+      destination: 'server',
+      event: 'updateUserProfile',
+    });
     if (this.instanceId && this.baseURL) {
       void this.requestUserProfile(attributes).catch(() => {
         // Best-effort fire-and-forget analytics must not surface unhandled rejections.
@@ -291,8 +315,12 @@ export class Analytics {
   }
 
   async updateUserProfileAsync(
-    attributes: IAnalyticsUserProfile,
+    rawAttributes: IAnalyticsUserProfile,
   ): Promise<void> {
+    const attributes = guardLogPayload(rawAttributes, {
+      destination: 'server',
+      event: 'updateUserProfile',
+    });
     if (!this.instanceId || !this.baseURL) {
       throw new OneKeyLocalError('Analytics is not initialized');
     }

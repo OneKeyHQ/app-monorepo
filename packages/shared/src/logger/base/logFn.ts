@@ -3,6 +3,7 @@ import { OneKeyLocalError } from '../../errors';
 import platformEnv from '../../platformEnv';
 import { getLoggerExtension } from '../extensions';
 import { loggerConfig } from '../loggerConfig';
+import { guardLogPayload } from '../privacyGuard';
 import { loggerRuntime } from '../runtime/loggerRuntime';
 import { stringifyFunc } from '../stringifyFunc';
 
@@ -20,7 +21,6 @@ export type ILogEntry = {
     lastDuration: number;
   };
   timestamp: () => string;
-  rawArgs: unknown[];
 };
 
 // ---------------------------------------------------------------------------
@@ -75,10 +75,19 @@ function processEntry(entry: ILogEntry) {
   // Lazy message: only computed when a local/console handler needs it.
   // stringifyFunc is expensive (stableStringify + depth check + error conversion).
   let _msg: string | undefined;
+  let _safeArgs: unknown[] | undefined;
+  const getSafeArgs = () => {
+    _safeArgs ??= guardLogPayload(entry.args, {
+      destination: 'local',
+      event: entry.methodName,
+      silent: true,
+    });
+    return _safeArgs;
+  };
   const getMsg = () => {
     if (_msg !== undefined) return _msg;
     const prefix = `${entry.scopeName} => ${entry.sceneName} => ${entry.methodName} : `;
-    const rawMsg = stringifyFunc(...entry.args);
+    const rawMsg = stringifyFunc(...getSafeArgs());
     _msg = `${prefix} ${rawMsg}`;
     if (process.env.NODE_ENV !== 'production' && platformEnv.isNative) {
       _msg = _msg.replace(/"/g, "'");
@@ -143,7 +152,7 @@ function processEntry(entry: ILogEntry) {
     console.log(
       `%c${entry.timestamp()} ###${prefix}`,
       shouldHighlight ? 'color: red; font-weight: bold;' : '',
-      ...entry.rawArgs,
+      ...getSafeArgs(),
     );
   }
 
@@ -154,6 +163,16 @@ function processEntry(entry: ILogEntry) {
 }
 
 export const logFn = (entry: ILogEntry) => {
+  if (process.env.NODE_ENV !== 'production') {
+    // Reported here, where the stack still leads to the log call. The values
+    // are masked where they leave: in processEntry and in Analytics.
+    guardLogPayload(entry.args, {
+      destination: entry.metadataList.some(({ type }) => type === 'server')
+        ? 'server'
+        : 'local',
+      event: entry.methodName,
+    });
+  }
   if (entry.metadataList.some((metadata) => metadata.enqueueImmediately)) {
     // Process-level flags may be committed only after this handoff succeeds.
     // Do not defer it to a timer that a React runtime reload can discard.

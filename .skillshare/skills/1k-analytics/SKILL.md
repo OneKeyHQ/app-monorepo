@@ -36,11 +36,16 @@ import { LogToServer } from '../../../base/decorators';
 
 export class MyScene extends BaseScene {
   @LogToServer()
-  public myEventName(params: { key: string; value: string }) {
-    return params;
+  public myEventName(params: { tokenSymbol: string; networkId: string }) {
+    const { tokenSymbol, networkId } = params;
+    return { tokenSymbol, networkId };
   }
 }
 ```
+
+List every field. `return params` also sends whatever a caller adds later, such
+as an address or typed text. The [privacy guard](../../../packages/shared/src/logger/privacyGuard/index.ts)
+fails tests that log private values.
 
 ### 2. Register scene in scope index
 

@@ -9,6 +9,7 @@ import {
 } from 'react';
 import type { ComponentType, ErrorInfo, ReactNode } from 'react';
 
+import { guardLogText } from '@onekeyhq/shared/src/logger/privacyGuard';
 import {
   LogLevel,
   NativeLogger,
@@ -216,7 +217,10 @@ function LazyLoad<T = Record<string, unknown>>(
           loadingPromise = undefined;
           NativeLogger.write(
             LogLevel.Error,
-            `[LazyLoad] FAILED: ${err?.message || err}\n${err?.stack?.slice(0, 300) || ''}`,
+            guardLogText(
+              `[LazyLoad] FAILED: ${err?.message || err}\n${err?.stack?.slice(0, 300) || ''}`,
+              'local',
+            ),
           );
           throw err;
         });
