@@ -1,14 +1,18 @@
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 
 import { useIsFocused } from '@react-navigation/native';
+import { View } from 'react-native';
 
 import { AppPager } from '@onekeyhq/kit/src/components/AppPager';
 import type {
   IAppPagerRef,
   IAppPagerTabBarProps,
 } from '@onekeyhq/kit/src/components/AppPager/types';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { EHomeWalletTab } from '@onekeyhq/shared/types/wallet';
 
+import type { ViewInstance } from 'react-native';
 import type { CollapsiblePagerViewProps } from 'react-native-pager-view';
 
 export type IHomeNativePagerProps = {
@@ -46,6 +50,25 @@ export function HomeNativePager({
   onTabChange,
 }: IHomeNativePagerProps) {
   const isRouteFocused = useIsFocused();
+  const headerRef = useRef<ViewInstance>(null);
+  const [headerHeight, setHeaderHeight] = useState(0);
+
+  // The web pager normally measures in the next frame. On desktop the banner
+  // and the sticky tabs need to move in the same paint when accounts change.
+  useLayoutEffect(() => {
+    const node = headerRef.current as unknown as HTMLElement | null;
+    if (!node) return undefined;
+    const measure = () => {
+      const height = node.offsetHeight;
+      if (height > 0) setHeaderHeight(height);
+    };
+    measure();
+    // An explicit height replaces the pager's observer for child-only changes.
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [renderHeader]);
+
   return (
     <AppPager
       ref={ref}
@@ -55,7 +78,12 @@ export function HomeNativePager({
         children: tab.component,
       }))}
       initialTabName={initialTabName}
-      renderHeader={renderHeader}
+      webHeaderHeight={platformEnv.isDesktop ? headerHeight : undefined}
+      renderHeader={
+        platformEnv.isDesktop
+          ? () => <View ref={headerRef}>{renderHeader()}</View>
+          : renderHeader
+      }
       renderSubHeader={renderSubHeader}
       renderTabBar={renderTabBar}
       nativeTabBar={nativeTabBar}
