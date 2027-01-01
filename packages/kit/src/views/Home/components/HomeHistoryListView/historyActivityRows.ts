@@ -631,23 +631,44 @@ function buildHistoryActivityRowUnchecked({
   if (operation) {
     title = formatMockMessage(intl, operation);
   }
-  // Keep the state on each receipt even when its section header scrolls
-  // away. Do not lend a warning row a positive amount or a confirmation label.
   if (receiveHistory) {
+    // A receipt has one presentation regardless of the section it is in.
+    // Amount segments are rendered instead of plain text on native.
     const pending = status === EDecodedTxStatus.Pending;
     const risky =
       badges.some(({ key }) => key === 'risk' || key === 'kyt') ||
       action.assetTransfer?.receives.some(
         (asset) => !asset.isNative && !new BigNumber(asset.price ?? 0).gt(0),
       );
-    if (pending) title = label(ETranslations.global_confirming);
-    else if (!risky && status === EDecodedTxStatus.Confirmed) {
-      title = label(ETranslations.prime_payment_confirmed__label);
-    }
-    if (pending || risky) {
+    if (pending) {
+      const confirming = label(ETranslations.global_confirming);
+      // The full state is also present on the section header. Keep the
+      // single-line status readable beside amounts on compact phones.
+      title =
+        confirming.length > 16
+          ? label(ETranslations.global_pending)
+          : confirming;
+      amounts = amounts.map((amount) =>
+        amount.tone === 'positive'
+          ? {
+              ...amount,
+              tone: 'primary',
+              text: amount.text.replace(/^\+/, ''),
+              textSegments: amount.textSegments?.map((part, index) =>
+                index === 0
+                  ? { ...part, text: part.text.replace(/^\+/, '') }
+                  : part,
+              ),
+            }
+          : amount,
+      );
+    } else if (risky) {
+      title = label(ETranslations.global_receive);
       amounts = amounts.map((amount) =>
         amount.tone === 'positive' ? { ...amount, tone: 'primary' } : amount,
       );
+    } else if (status === EDecodedTxStatus.Confirmed) {
+      title = label(ETranslations.prime_payment_confirmed__label);
     }
   }
   const time = decodedTx.updatedAt ?? decodedTx.createdAt;
@@ -656,7 +677,7 @@ function buildHistoryActivityRowUnchecked({
   const timeText =
     time && (receiveHistory || tableLayout || !shortAddress)
       ? formatTime(new Date(time), {
-          hideSeconds: true,
+          hideSeconds: !receiveHistory,
           hideMilliseconds: true,
         })
       : '';

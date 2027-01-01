@@ -51,7 +51,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { getVendorProfile } from '@onekeyhq/shared/src/hardware/config/vendorProfile';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { ETranslations, ETranslationsMock } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
@@ -81,6 +81,7 @@ import { WalletLocalSecretEnvelopeStatus } from '../../../components/AccountSele
 import AddressTypeSelector from '../../../components/AddressTypeSelector/AddressTypeSelector';
 import { HighlightAddress } from '../../../components/HighlightAddress';
 import { FormatHyperlinkText } from '../../../components/HyperlinkText';
+import { ListItem } from '../../../components/ListItem';
 import {
   getCurrentWalletLocalSecretEnvelopeIssue,
   getWalletLocalSecretEnvelopeCredentialId,
@@ -116,6 +117,7 @@ import { useReceivePrivacySetup } from '../hooks/useReceivePrivacySetup';
 import { ReceiveTestIDs } from '../testIDs';
 import { EAddressState } from '../types';
 import { getManualAddressVerificationPath } from '../utils/manualVerificationPathUtils';
+import { receiptMessage } from '../utils/receiveHistoryMessages';
 import { resolveReceiveNetworkSwitchable } from '../utils/receiveNetworkSwitchUtils';
 import {
   buildReceiveTitleLogo,
@@ -2365,11 +2367,12 @@ function ReceiveToken() {
   }, [banner?.href, banner?.mode]);
 
   // Follow the resolved QR account, including address type changes and
-  // fixed-destination deposits. A forced display is not device verification.
+  // fixed-destination deposits. Manual and skipped checks also reveal a QR.
   const historyToken = switchEntry === 'network' ? undefined : token;
   const showHistory =
     shouldShowQRCode &&
-    (!isHardwareWallet || addressState === EAddressState.Verified) &&
+    shouldShowAddress &&
+    !isVerifying &&
     !isBtcUsedAddressVerifyMode &&
     !isSwitchPending &&
     !!currentAccount?.id &&
@@ -2491,66 +2494,47 @@ function ReceiveToken() {
               {renderQrCodeCell()}
               {shouldShowAddress ? renderAddressCell() : null}
               {showHistory ? (
-                <Button
-                  testID={ReceiveTestIDs.HistoryButton}
-                  variant="tertiary"
-                  minHeight="$11"
-                  mx="$0"
-                  my="$0"
-                  px="$3"
-                  childrenAsText={false}
-                  disabled={isSwitchResolving || isPreparingShare}
-                  onPress={() => {
-                    if (isSwitchResolvingRef.current || isVerifyingRef.current)
-                      return;
-                    navigation.push(EModalReceiveRoutes.ReceiveHistory, {
-                      accountId: currentAccount.id,
-                      networkId,
-                      address: displayAddress,
-                      networkName: networkDisplayName,
-                      isUtxo: vaultSettings.isUtxo,
-                      addressType: vaultSettings.mergeDeriveAssetsEnabled
-                        ? deriveTypeLabel
-                        : undefined,
-                      tokenIdOnNetwork: historyToken?.isNative
-                        ? ''
-                        : historyToken?.address,
-                      symbol: historyToken?.symbol,
-                    });
-                  }}
-                >
-                  <XStack flex={1} alignItems="center" gap="$2">
-                    <Icon
-                      name="ClockTimeHistoryOutline"
-                      size="$5"
-                      color="$iconSubdued"
-                    />
-                    <SizableText size="$bodyMdMedium">
-                      {intl.formatMessage({ id: ETranslations.global_history })}
-                    </SizableText>
-                    <SizableText
-                      flex={1}
-                      textAlign="right"
-                      numberOfLines={1}
-                      size="$bodyMd"
-                      color="$textSubdued"
-                    >
-                      {historyToken?.symbol
-                        ? intl.formatMessage(
-                            { id: ETranslations.receive_token__title },
-                            { token: historyToken.symbol },
-                          )
-                        : intl.formatMessage({
-                            id: ETranslations.global_receive,
-                          })}
-                    </SizableText>
-                    <Icon
-                      name="ChevronRightSmallOutline"
-                      size="$5"
-                      color="$iconSubdued"
-                    />
-                  </XStack>
-                </Button>
+                <ReceiveCardCell>
+                  <ListItem
+                    testID={ReceiveTestIDs.HistoryButton}
+                    icon="ClockTimeHistoryOutline"
+                    iconProps={{ size: '$5', color: '$iconSubdued' }}
+                    title={receiptMessage(
+                      intl,
+                      ETranslationsMock.receive_history__title,
+                    )}
+                    titleProps={{ size: '$bodyMdMedium', numberOfLines: 2 }}
+                    drillIn
+                    mx="$0"
+                    px="$4"
+                    py="$2.5"
+                    minHeight="$11"
+                    borderRadius="$2.5"
+                    nativePressableStyle={{ flexShrink: 0, minHeight: 44 }}
+                    disabled={isSwitchResolving || isPreparingShare}
+                    onPress={() => {
+                      if (
+                        isSwitchResolvingRef.current ||
+                        isVerifyingRef.current
+                      )
+                        return;
+                      navigation.push(EModalReceiveRoutes.ReceiveHistory, {
+                        accountId: currentAccount.id,
+                        networkId,
+                        address: displayAddress,
+                        networkName: networkDisplayName,
+                        isUtxo: vaultSettings.isUtxo,
+                        addressType: vaultSettings.mergeDeriveAssetsEnabled
+                          ? deriveTypeLabel
+                          : undefined,
+                        tokenIdOnNetwork: historyToken?.isNative
+                          ? ''
+                          : historyToken?.address,
+                        symbol: historyToken?.symbol,
+                      });
+                    }}
+                  />
+                </ReceiveCardCell>
               ) : null}
             </ReceiveCard>
           ) : null}

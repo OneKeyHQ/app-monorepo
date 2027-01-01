@@ -1,6 +1,13 @@
 export enum ETranslationsMock {
   mock_do_not_delete_this_key = 'mock',
 
+  receive_history__title = 'Receive history',
+  receive_history_empty__title = 'No recent payments found',
+  receive_history_empty__desc = 'New transfers can take a moment to appear. Check the token and network the payer used, or view your address on the block explorer.',
+  receive_history_failed__msg = "Couldn't load. We can't tell yet if the payment arrived.",
+  receive_history_stale__msg = 'Update failed. Showing the last results.',
+  receive_history_address_scope__desc = 'The list includes all addresses in this account. The block explorer shows only the current address.',
+
   // ----------------------------------------------
   v4_migration_input_v4_password = 'Enter v4 password',
   v4_migration_input_v4_password_desc = 'Your v5 password has been changed, please enter your v4 password to continue',

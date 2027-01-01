@@ -79,6 +79,7 @@ export type IUseHistoryListLoadMoreParams = {
   // (BTC/LTC etc.) and uses `indexedAccountId` instead of `accountId`.
   mergeDerive?: boolean;
   indexedAccountId?: string;
+  onLoadMoreError?: () => void;
   // Forwarded `addressMap` from each load-more response. The first-page
   // caller writes addressMap into the shared historyList context directly;
   // without this callback, load-more rows would render without server-side
@@ -102,6 +103,7 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
     mergeDerive,
     indexedAccountId,
     onAddressMap,
+    onLoadMoreError,
   } = params;
 
   const [appendedTxs, setAppendedTxs] = useState<IAccountHistoryTx[]>([]);
@@ -301,7 +303,10 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
         },
       );
       const r = await Promise.race([fetchPromise, timeoutPromise]);
-      if (r === SOFT_TIMEOUT_SENTINEL) return;
+      if (r === SOFT_TIMEOUT_SENTINEL) {
+        if (generation === generationRef.current) onLoadMoreError?.();
+        return;
+      }
       // reset() / onFirstPageResponse ran while we were awaiting — discard this
       // response, its data belongs to a stale generation and would clobber the
       // newly-mounted state.
@@ -352,6 +357,7 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
         setAppendedTxs(nextAppendedTxs);
       }
     } catch (error) {
+      if (generation === generationRef.current) onLoadMoreError?.();
       console.error('History loadMore failed:', error);
     } finally {
       if (softTimeoutTimer) {
@@ -378,6 +384,7 @@ export function useHistoryListLoadMore(params: IUseHistoryListLoadMoreParams) {
     mergeDerive,
     indexedAccountId,
     onAddressMap,
+    onLoadMoreError,
   ]);
 
   // If onEndReached fired before we were ready (or while a request was in

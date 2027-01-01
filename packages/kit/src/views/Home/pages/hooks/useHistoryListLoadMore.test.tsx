@@ -455,6 +455,7 @@ describe('useHistoryListLoadMore', () => {
 
   it('clears the spinner via the soft timeout when the proxy round-trip hangs', async () => {
     jest.useFakeTimers();
+    const onLoadMoreError = jest.fn();
     try {
       const fetchMock = getFetchMock();
       // A request that never settles — simulates a hung UI<->background bridge
@@ -464,6 +465,7 @@ describe('useHistoryListLoadMore', () => {
       const { result } = renderHook(() =>
         useHistoryListLoadMore({
           enabled: true,
+          onLoadMoreError,
           accountId: 'account-1',
           networkId: 'evm--1',
         }),
@@ -490,6 +492,7 @@ describe('useHistoryListLoadMore', () => {
         jest.advanceTimersByTime(10 * 60 * 1000);
       });
       expect(result.current.isLoadingMore).toBe(false);
+      expect(onLoadMoreError).toHaveBeenCalledTimes(1);
 
       // The in-flight lock is released too, so a fresh load-more can issue a
       // new fetch rather than bail on the (otherwise stuck) lock.

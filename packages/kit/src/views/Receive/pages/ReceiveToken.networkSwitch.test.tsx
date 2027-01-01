@@ -47,6 +47,7 @@ type IMockEnableDialog = {
   onClose?: (extra?: { flag?: string }) => void;
   onConfirm?: (params: { preventClose: () => void }) => void | Promise<void>;
 };
+const mockConfirm = jest.fn<void, [{ onConfirm: () => void }]>();
 const mockDialogShow = jest.fn<void, [IMockEnableDialog]>();
 const mockGetLocalWalletAccountSupport = jest.fn<
   Promise<ILocalWalletAccountSupport>,
@@ -261,15 +262,25 @@ jest.mock('@onekeyhq/components', () => {
   const Footer = ({
     children,
     onConfirm,
+    onCancel,
+    cancelButtonProps,
     confirmButtonProps,
   }: {
     children?: ReactNode;
     onConfirm?: () => void;
+    onCancel?: () => void;
+    cancelButtonProps?: { testID?: string };
     confirmButtonProps?: { testID?: string; disabled?: boolean };
   }) =>
     React.createElement(
       'div',
       null,
+      onCancel
+        ? React.createElement('button', {
+            'data-testid': cancelButtonProps?.testID,
+            onClick: onCancel,
+          })
+        : null,
       onConfirm
         ? React.createElement('button', {
             'data-testid': confirmButtonProps?.testID,
@@ -282,7 +293,7 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Button: Box,
     Dialog: {
-      confirm: jest.fn(),
+      confirm: (params: { onConfirm: () => void }) => mockConfirm(params),
       show: (params: IMockEnableDialog) => mockDialogShow(params),
     },
     Empty: () => React.createElement('span', { 'data-testid': 'empty' }),
@@ -399,7 +410,9 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
 
 jest.mock('@onekeyhq/shared/src/locale', () => ({
   ETranslations: new Proxy({}, { get: (_target, key: string) => key }),
-  ETranslationsMock: new Proxy({}, { get: (_target, key: string) => key }),
+  ETranslationsMock: jest.requireActual<
+    typeof import('@onekeyhq/shared/src/locale/enum/translationsMock')
+  >('@onekeyhq/shared/src/locale/enum/translationsMock').ETranslationsMock,
 }));
 
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
@@ -557,6 +570,34 @@ jest.mock(
   }),
 );
 
+jest.mock('../../../components/ListItem', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  return {
+    ListItem: (props: {
+      testID: string;
+      title: string;
+      icon: string;
+      drillIn: boolean;
+      disabled: boolean;
+      onPress: () => void;
+      nativePressableStyle?: { flexShrink: number };
+      minHeight: string;
+    }) =>
+      React.createElement(
+        'button',
+        {
+          'data-testid': props.testID,
+          disabled: props.disabled,
+          onClick: props.onPress,
+          'data-icon': props.icon,
+          'data-arrow': props.drillIn,
+          'data-height': props.minHeight,
+          'data-shrink': props.nativePressableStyle?.flexShrink,
+        },
+        props.title,
+      ),
+  };
+});
 jest.mock('../../../components/HighlightAddress', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
@@ -659,7 +700,16 @@ jest.mock('../../../hooks/useAccountData', () => {
     },
   };
   const deriveInfo = { label: 'Default' };
-  const wallets: Record<string, { id: string; type: string }> = {};
+  const wallets: Record<
+    string,
+    { id: string; type: string; associatedDeviceInfo?: { vendor: string } }
+  > = {
+    'hw-manual': {
+      id: 'hw-manual',
+      type: 'hw',
+      associatedDeviceInfo: { vendor: 'keystone' },
+    },
+  };
   const run = () => undefined;
   return {
     useAccountData: ({
@@ -941,6 +991,7 @@ describe('ReceiveToken network switch', () => {
     });
     mockReceivePreferences = { addressForms: {} };
     mockDialogShow.mockReset();
+    mockConfirm.mockReset();
     mockGetLocalWalletAccountSupport.mockReset();
     mockGetLocalWalletAccountSupport.mockResolvedValue('supported');
     mockEnableLocalWalletAccount.mockReset();
@@ -2174,6 +2225,46 @@ describe('ReceiveToken network switch', () => {
       });
     });
   });
+
+  it('renders a single card row with a non-collapsing native target', async () => {
+    mockRouteParams = buildParams('hd');
+    const { findByTestId } = render(<ReceiveToken />);
+    const button = await findByTestId('receive-history-button');
+    expect(button.dataset.icon).toBe('ClockTimeHistoryOutline');
+    expect(button.dataset.arrow).toBe('true');
+    expect(button.dataset.height).toBe('$11');
+    expect(button.dataset.shrink).toBe('0');
+    expect(button.textContent).toBe('Receive history');
+  });
+
+  it.each(['skip', 'manual'])(
+    'lets the user check history only after revealing a hardware QR (%s)',
+    async (mode) => {
+      mockRouteParams = buildParams(
+        'hw',
+        mode === 'manual' ? { walletId: 'hw-manual' } : {},
+      );
+      const { findByTestId, queryByTestId, getByTestId } = render(
+        <ReceiveToken />,
+      );
+      const button = await findByTestId(
+        mode === 'skip'
+          ? 'receive-skip-verify-button'
+          : 'receive-verify-on-device-button',
+      );
+      expect(queryByTestId('receive-history-button')).toBeNull();
+      fireEvent.click(button);
+      expect(mockConfirm).toHaveBeenCalled();
+      expect(queryByTestId('receive-history-button')).toBeNull();
+      act(() => mockConfirm.mock.calls[0][0].onConfirm());
+      await findByTestId('qr-value');
+      fireEvent.click(getByTestId('receive-history-button'));
+      expect(mockPush).toHaveBeenCalledWith(
+        'ReceiveHistory',
+        expect.objectContaining({ accountId: 'hw-1--evm1' }),
+      );
+    },
+  );
 
   it('opens history for the QR network, account and contract after switching', async () => {
     mockRouteParams = buildParams('hd');
