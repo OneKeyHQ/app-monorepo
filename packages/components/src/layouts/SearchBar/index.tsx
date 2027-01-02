@@ -36,6 +36,21 @@ export function SearchBar({
   const compositionLock = useImeCompositionLock();
   const searchTextRef = useRef('');
   const inputRef = useRef<IInputRef | null>(null);
+  const lastUncontrolledChangeTextRef = useRef<string | undefined>(undefined);
+  const pendingCompositionEchoRef = useRef<string | null>(null);
+  const compositionEchoTimerRef = useRef<
+    ReturnType<typeof setTimeout> | undefined
+  >(undefined);
+
+  const clearPendingCompositionEcho = useCallback(() => {
+    pendingCompositionEchoRef.current = null;
+    if (compositionEchoTimerRef.current !== undefined) {
+      clearTimeout(compositionEchoTimerRef.current);
+      compositionEchoTimerRef.current = undefined;
+    }
+  }, []);
+
+  useEffect(() => clearPendingCompositionEcho, [clearPendingCompositionEcho]);
 
   const resolvedAutoFocusDelayMs = autoFocus ? DEFAULT_DELAY_MS : undefined;
   const shouldDelayAutoFocus =
@@ -58,6 +73,9 @@ export function SearchBar({
 
   const onChangeTextCallback = useCallback(
     (text: string) => {
+      if (controlledValue === undefined) {
+        lastUncontrolledChangeTextRef.current = text;
+      }
       onChangeText?.(text);
       if (platformEnv.isNative) {
         onSearchTextChange?.(text.replaceAll(NATIVE_COMPOSITION_SPACE, ''));
@@ -89,6 +107,14 @@ export function SearchBar({
     (text: string) => {
       // Only update internal state if not controlled
       if (controlledValue === undefined) {
+        if (pendingCompositionEchoRef.current !== null) {
+          const expectedEcho = pendingCompositionEchoRef.current;
+          clearPendingCompositionEcho();
+          if (text === expectedEcho) {
+            setInternalValue(text);
+            return;
+          }
+        }
         setInternalValue(text);
         if (!text) {
           onChangeTextDebounced('');
@@ -99,12 +125,23 @@ export function SearchBar({
         onChangeTextCallback(text);
       }
     },
-    [controlledValue, onChangeTextCallback, onChangeTextDebounced],
+    [
+      clearPendingCompositionEcho,
+      controlledValue,
+      onChangeTextCallback,
+      onChangeTextDebounced,
+    ],
   );
 
   const handleClearValue = useCallback(() => {
+    clearPendingCompositionEcho();
     handleChange('');
-  }, [handleChange]);
+  }, [clearPendingCompositionEcho, handleChange]);
+
+  const handleCompositionStart = useCallback(() => {
+    clearPendingCompositionEcho();
+    compositionLock.start();
+  }, [clearPendingCompositionEcho, compositionLock]);
 
   const handleCompositionEnd = useCallback(
     (e: CompositionEvent) => {
@@ -119,12 +156,24 @@ export function SearchBar({
       compositionLock.end();
       searchTextRef.current = finalValue;
       if (controlledValue === undefined) {
+        // Deduplicate an immediate same-turn echo input with the exact same
+        // committed text so uncontrolled callers do not fire callbacks twice.
+        clearPendingCompositionEcho();
+        pendingCompositionEchoRef.current = finalValue;
+        compositionEchoTimerRef.current = setTimeout(() => {
+          pendingCompositionEchoRef.current = null;
+          compositionEchoTimerRef.current = undefined;
+        }, 0);
         setInternalValue(finalValue);
-        onChangeText?.(finalValue);
+        if (lastUncontrolledChangeTextRef.current !== finalValue) {
+          lastUncontrolledChangeTextRef.current = finalValue;
+          onChangeText?.(finalValue);
+        }
       }
       onSearchTextChange?.(finalValue);
     },
     [
+      clearPendingCompositionEcho,
       compositionLock,
       controlledValue,
       onChangeText,
@@ -193,7 +242,7 @@ export function SearchBar({
         !rest.addOns?.length && {
           addOns: clearAddOns,
         })}
-      onCompositionStart={compositionLock.start}
+      onCompositionStart={handleCompositionStart}
       onCompositionEnd={handleCompositionEnd}
       onSubmitEditing={handleSubmitEditing}
       {...(!platformEnv.isNative

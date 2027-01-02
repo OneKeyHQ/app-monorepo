@@ -194,4 +194,164 @@ describe('SearchBar IME composition handling', () => {
       expect(onSearchTextChange).toHaveBeenLastCalledWith('');
     },
   );
+
+  it.each([0, 300])(
+    'deduplicates same-turn echo input after compositionend commit in uncontrolled SearchBar (debounce=%dms)',
+    (debounceInterval) => {
+      const onChangeText = jest.fn();
+      const onSearchTextChange = jest.fn();
+
+      render(
+        <SearchBar
+          debounceInterval={debounceInterval}
+          onChangeText={onChangeText}
+          onSearchTextChange={onSearchTextChange}
+        />,
+      );
+
+      const input = screen.getByRole('textbox', { name: 'SearchBar' });
+
+      fireEvent.compositionStart(input);
+      fireEvent.change(input, { target: { value: 'zhong' } });
+      fireEvent.compositionEnd(input, { target: { value: '中' } });
+      // Same-turn echo input with the exact committed text.
+      fireEvent.change(input, { target: { value: '中' } });
+
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+
+      expect((input as HTMLInputElement).value).toBe('中');
+      expect(onChangeText.mock.calls).toEqual([['中']]);
+      expect(onSearchTextChange.mock.calls).toEqual([['中']]);
+    },
+  );
+
+  it.each([0, 300])(
+    'deduplicates same-turn echo input after compositionend cancel in uncontrolled SearchBar (debounce=%dms)',
+    (debounceInterval) => {
+      const onChangeText = jest.fn();
+      const onSearchTextChange = jest.fn();
+
+      render(
+        <SearchBar
+          debounceInterval={debounceInterval}
+          onChangeText={onChangeText}
+          onSearchTextChange={onSearchTextChange}
+        />,
+      );
+
+      const input = screen.getByRole('textbox', { name: 'SearchBar' });
+
+      fireEvent.compositionStart(input);
+      fireEvent.change(input, { target: { value: 'zhong' } });
+      fireEvent.compositionEnd(input, { target: { value: '' } });
+      // Same-turn echo input with empty string after cancel.
+      fireEvent.change(input, { target: { value: '' } });
+
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+
+      expect((input as HTMLInputElement).value).toBe('');
+      expect(onChangeText.mock.calls).toEqual([['']]);
+      expect(onSearchTextChange.mock.calls).toEqual([['']]);
+    },
+  );
+
+  it.each([
+    [0, true],
+    [0, false],
+    [300, true],
+    [300, false],
+  ])(
+    'avoids duplicate onChangeText while firing onSearchTextChange once when onChangeText already emitted finalValue during composition (debounce=%dms, trailingEcho=%s)',
+    (debounceInterval, withTrailingEcho) => {
+      const onChangeText = jest.fn();
+      const onSearchTextChange = jest.fn();
+
+      render(
+        <SearchBar
+          debounceInterval={debounceInterval}
+          onChangeText={onChangeText}
+          onSearchTextChange={onSearchTextChange}
+        />,
+      );
+
+      const input = screen.getByRole('textbox', { name: 'SearchBar' });
+
+      fireEvent.compositionStart(input);
+      fireEvent.change(input, { target: { value: '中' } });
+
+      // Debounce elapses while composition is still active: onChangeText emits
+      // "中", while onSearchTextChange stays suppressed during composition.
+      act(() => {
+        jest.advanceTimersByTime(debounceInterval + 50);
+      });
+      expect(onChangeText.mock.calls).toEqual([['中']]);
+      expect(onSearchTextChange).not.toHaveBeenCalled();
+
+      fireEvent.compositionEnd(input, { target: { value: '中' } });
+      if (withTrailingEcho) {
+        fireEvent.change(input, { target: { value: '中' } });
+      }
+
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+
+      expect((input as HTMLInputElement).value).toBe('中');
+      expect(onChangeText.mock.calls).toEqual([['中']]);
+      expect(onSearchTextChange.mock.calls).toEqual([['中']]);
+    },
+  );
+
+  it.each([0, 300])(
+    'invalidates echo dedup immediately on different input or new compositionStart (debounce=%dms)',
+    (debounceInterval) => {
+      const onChangeText = jest.fn();
+      const onSearchTextChange = jest.fn();
+
+      render(
+        <SearchBar
+          debounceInterval={debounceInterval}
+          onChangeText={onChangeText}
+          onSearchTextChange={onSearchTextChange}
+        />,
+      );
+
+      const input = screen.getByRole('textbox', { name: 'SearchBar' });
+
+      // Different same-turn input propagates normally.
+      fireEvent.compositionStart(input);
+      fireEvent.change(input, { target: { value: 'zhong' } });
+      fireEvent.compositionEnd(input, { target: { value: '中' } });
+      fireEvent.change(input, { target: { value: '中文' } });
+
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+      expect((input as HTMLInputElement).value).toBe('中文');
+      expect(onChangeText.mock.calls).toEqual([['中'], ['中文']]);
+      expect(onSearchTextChange.mock.calls).toEqual([['中'], ['中文']]);
+
+      // New compositionStart immediately clears any pending echo marker so a
+      // subsequent same-value composition commits cleanly.
+      onChangeText.mockClear();
+      onSearchTextChange.mockClear();
+      fireEvent.compositionStart(input);
+      fireEvent.change(input, { target: { value: '中' } });
+      fireEvent.compositionEnd(input, { target: { value: '中' } });
+      fireEvent.compositionStart(input);
+      fireEvent.change(input, { target: { value: '中' } });
+      fireEvent.compositionEnd(input, { target: { value: '中' } });
+
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+      expect((input as HTMLInputElement).value).toBe('中');
+      expect(onChangeText.mock.calls).toEqual([['中']]);
+      expect(onSearchTextChange.mock.calls).toEqual([['中'], ['中']]);
+    },
+  );
 });
