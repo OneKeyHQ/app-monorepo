@@ -215,8 +215,6 @@ export const defaultEffectiveFeePayer = 'user' as IGasPayer;
 // `effectiveFeePayerAtom` is the authoritative "who pays the fee" signal the
 // UI renders from (sponsor badges, free copy, fee hiding). It mirrors the
 // server's `payer` field with narrow overrides:
-//   - `'megafuel'` when the server calls the fee sponsorable and would leave
-//     it to the user otherwise,
 //   - `'user'` when a custom RPC is active (all sponsors disabled),
 //   - `'user'` when the server indicates `'gasAccount'` while gas account is
 //     temporarily disabled after a fallback (the gas-account path only;

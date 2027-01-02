@@ -28,7 +28,7 @@ import { EEarlierBroadcastAttempt } from '../../types';
 import { encodeTronContractCallData } from './bulkSendUtils';
 import VaultTron from './Vault';
 
-import type { IApproveInfo } from '../../types';
+import type { IApproveInfo, ITransferInfo } from '../../types';
 import type { Types } from 'tronweb';
 
 // Importing the vault pulls in the localDb singleton, whose constructor opens
@@ -269,7 +269,13 @@ function makeVault({
   // What a send does with a tx: sign it once it is built
   const sign = async (encodedTx: unknown) =>
     vault.signTransaction({ unsignedTx: { encodedTx } } as never);
-  return { vault, sign, signTransaction, sendProxyRequestWithTrxRes };
+  return {
+    vault,
+    sign,
+    signTransaction,
+    sendProxyRequest,
+    sendProxyRequestWithTrxRes,
+  };
 }
 
 beforeEach(() => {
@@ -898,6 +904,92 @@ describe('transfer', () => {
       expect(signTransaction).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('transfer with a memo', () => {
+  const transfer = (
+    isNative: boolean,
+    memo: Partial<ITransferInfo>,
+  ): ITransferInfo => ({
+    from: sender,
+    to: payee,
+    amount: '1.5',
+    tokenInfo: isNative
+      ? { address: '', decimals: 6, isNative, name: 'TRX', symbol: 'TRX' }
+      : {
+          address: USDT,
+          decimals: 6,
+          isNative,
+          name: 'Tether USD',
+          symbol: 'USDT',
+        },
+    ...memo,
+  });
+  // The first build, and the one after an energy rental was paid
+  type IBuild = (
+    vault: VaultTron,
+    transfersInfo: ITransferInfo[],
+  ) => Promise<unknown>;
+  const builds: [string, IBuild][] = [
+    [
+      'build',
+      (vault, transfersInfo) => vault.buildEncodedTx({ transfersInfo }),
+    ],
+    [
+      'rebuild after a rental',
+      (vault, transfersInfo) =>
+        vault._updateTxAfterResourceRental({
+          encodedTx: {} as never,
+          tronResourceRentalInfo: {
+            isResourceRentalEnabled: true,
+            isResourceRentalNeeded: true,
+          } as ITronResourceRentalInfo,
+          transfersInfo,
+        }),
+    ],
+  ];
+
+  describe.each(builds)('%s', (_build, build) => {
+    describe.each([
+      ['TRX', true],
+      ['USDT', false],
+    ])('of %s', (symbol, isNative) => {
+      it.each<[string, Partial<ITransferInfo>]>([
+        ['a memo', { memo: '12345' }],
+        ['an opReturn', { opReturn: '=:e:0xabc' }],
+      ])('refuses %s before any request', async (_name, memo) => {
+        const { vault, sendProxyRequest } = makeVault();
+        await expect(
+          build(vault, [transfer(isNative, memo)]),
+        ).rejects.toMatchObject({
+          className: 'OneKeyLocalError',
+          key: 'swap_provider_requires_memo__msg',
+          info: { symbol },
+        });
+        expect(sendProxyRequest).not.toHaveBeenCalled();
+      });
+
+      it.each<[string, Partial<ITransferInfo>]>([
+        ['none', {}],
+        ['an undefined one', { memo: undefined, opReturn: undefined }],
+        ['an empty one', { memo: '', opReturn: '' }],
+      ])('goes on with %s', async (_name, memo) => {
+        const { vault, sendProxyRequest } = makeVault();
+        await expect(
+          build(vault, [transfer(isNative, memo)]),
+        ).resolves.toHaveProperty('txID');
+        expect(sendProxyRequest).toHaveBeenCalled();
+      });
+    });
+
+    it('refuses a batch with a memo on one transfer', async () => {
+      const { vault, sendProxyRequest } = makeVault();
+      await expect(
+        build(vault, [transfer(false, {}), transfer(false, { memo: '12345' })]),
+      ).rejects.toMatchObject({ key: 'swap_provider_requires_memo__msg' });
+      expect(sendProxyRequest).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('swap call', () => {

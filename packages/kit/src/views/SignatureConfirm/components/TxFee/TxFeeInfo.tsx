@@ -669,6 +669,17 @@ function TxFeeInfo(props: IProps) {
           return staleResult;
         }
 
+        // Megafuel is not available on TRON: the user pays the real fee there,
+        // so the estimate is read as one that names no such sponsor.
+        if (networkUtils.isTronNetworkByNetworkId(networkId)) {
+          r.megafuelEligible = undefined;
+          r.payer = r.payer === 'megafuel' ? 'user' : r.payer;
+          r.gas = r.gas?.map((gas) => ({
+            ...gas,
+            gasPrice: gas.originalGasPrice ?? gas.gasPrice,
+          }));
+        }
+
         const customRpcInfo =
           r.megafuelEligible || r.gasAccountEligible || r.payer === 'gasAccount'
             ? await backgroundApiProxy.serviceCustomRpc.getCustomRpcForNetwork(

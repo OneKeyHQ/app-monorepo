@@ -5,18 +5,22 @@ yarn jest packages/kit/src/views/SignatureConfirm/components/TxFee/TxFeeInfo.ren
 The fee, the energy rental and the confirm button of the page, over its real
 state and the TRON vault: what the page offers is what the send orders.
 */
-import type { PropsWithChildren, ReactNode } from 'react';
+import { type PropsWithChildren, type ReactNode, useLayoutEffect } from 'react';
 
 import { act, cleanup, render, screen } from '@testing-library/react';
 
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
-import { withSignatureConfirmProvider } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
+import {
+  useSignatureConfirmActions,
+  withSignatureConfirmProvider,
+} from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import VaultTron from '@onekeyhq/kit-bg/src/vaults/impls/tron/Vault';
 import type { IPreActionsBeforeSendingParams } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type {
   IEstimateGasResp,
   IFeesInfoUnit,
+  ITronResourceRentalInfo,
 } from '@onekeyhq/shared/types/fee';
 
 import { TxConfirmState } from '../../pages/TxConfirm/TxConfirmState';
@@ -25,7 +29,10 @@ import ResourceRental from '../SignatureConfirmExtraInfo/ExtraInfoTron/ResourceR
 
 import TxFeeInfo from './TxFeeInfo';
 
-type IFooterActions = { onConfirm: () => Promise<void> };
+type IFooterActions = {
+  onConfirm: () => Promise<void>;
+  confirmButtonProps: { disabled?: boolean };
+};
 type IEstimate = IFeesInfoUnit &
   Pick<IEstimateGasResp, 'payer' | 'megafuelEligible'>;
 
@@ -61,6 +68,18 @@ jest.mock('@onekeyhq/components', () => {
       HeightAnimator: Box,
       Content: Box,
     }),
+    NumberSizeableText: ({
+      children,
+      formatterOptions,
+    }: {
+      children?: ReactNode;
+      formatterOptions?: { tokenSymbol?: string };
+    }) =>
+      formatterOptions?.tokenSymbol ? (
+        <span data-testid="token-amount">
+          {children} {formatterOptions.tokenSymbol}
+        </span>
+      ) : null,
     Page: {
       Footer: Box,
       FooterActions: (props: IFooterActions) => {
@@ -200,7 +219,9 @@ jest.mock('./TxFeeSelectorTrigger', () => ({
 }));
 
 const accountId = "hd-1--m/44'/195'/0'/0/0";
-const networkId = 'tron--0x2b6653dc';
+const tron = 'tron--0x2b6653dc';
+const ethereum = 'evm--1';
+const usdt = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';
 const unsignedTxs = [{ uuid: 'u1', encodedTx: {} } as IUnsignedTxPro];
 
 // 5 TRX for the energy of this tx
@@ -229,33 +250,111 @@ const estimate = {
     },
   ],
 } as unknown as IEstimate;
-const sponsored = {
-  ...estimate,
+// The same energy for 3 USDT, next to a fee of 1 TRX for the tx itself
+const tokenEstimate = (balance: string) =>
+  ({
+    ...estimate,
+    common: { ...estimate.common, baseFee: '1' },
+    feeTron: [
+      {
+        ...estimate.feeTron?.[0],
+        payWithUSDT: true,
+        balances: { [usdt]: balance },
+        tokenPrices: { [usdt]: '1' },
+        info: {
+          orderPrice: 3,
+          pledgeMinute: 5,
+          payCoinAmt: 3,
+          payCoinCode: 'USDT',
+        },
+      },
+    ],
+  }) as unknown as IEstimate;
+// 21,000 gas at 5 gwei, with the price set to zero by the sponsor
+const evmEstimate = {
+  common: {
+    feeDecimals: 9,
+    feeSymbol: 'Gwei',
+    nativeDecimals: 18,
+    nativeSymbol: 'ETH',
+    nativeTokenPrice: 1,
+  },
+  gas: [
+    {
+      gasPrice: '0',
+      originalGasPrice: '5',
+      gasLimit: '21000',
+      gasLimitForDisplay: '21000',
+    },
+  ],
+} as unknown as IEstimate;
+const sponsorable = (response: IEstimate): IEstimate => ({
+  ...response,
   megafuelEligible: { sponsorable: true, sponsorName: 'OneKey' },
-};
+});
 
-const Page = withSignatureConfirmProvider(() => (
-  <TxConfirmState unsignedTxs={unsignedTxs}>
-    <TxFeeInfo accountId={accountId} networkId={networkId} />
-    <ResourceRental />
-    <TxConfirmActions
-      accountId={accountId}
-      networkId={networkId}
-      securityCheckConfirmation="none"
-      securityCheckAcknowledgementKey="tx-1"
-    />
-  </TxConfirmState>
-));
+// What the page is handed by its other parts: the decoded tx and the balance
+function PageState({ balance }: { balance: string }) {
+  const { updateDecodedTxsInit, updateNativeTokenInfo } =
+    useSignatureConfirmActions().current;
+  useLayoutEffect(() => {
+    updateDecodedTxsInit(true);
+    updateNativeTokenInfo({
+      isLoading: false,
+      balance,
+      logoURI: '',
+      info: undefined,
+    });
+  }, [balance, updateDecodedTxsInit, updateNativeTokenInfo]);
+  return null;
+}
 
-// Opens the page on an estimate, confirms, and returns what was ordered
-async function confirmWith(response: IEstimate) {
+const Page = withSignatureConfirmProvider(
+  ({ networkId, balance }: { networkId: string; balance: string }) => (
+    <TxConfirmState unsignedTxs={unsignedTxs}>
+      <PageState balance={balance} />
+      <TxFeeInfo accountId={accountId} networkId={networkId} />
+      <ResourceRental />
+      <TxConfirmActions
+        accountId={accountId}
+        networkId={networkId}
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+      />
+    </TxConfirmState>
+  ),
+);
+
+// Opens the page on an estimate and returns what it shows
+async function open(
+  response: IEstimate,
+  { networkId = tron, balance = '100' } = {},
+) {
+  mockEstimateFee.mockResolvedValue(response);
+  render(<Page networkId={networkId} balance={balance} />);
+  await act(async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+  });
+  return {
+    isFree: screen.queryByText(/zero_network_fee/) !== null,
+    // The fee without the rental comes first, struck through
+    fee: screen.queryAllByTestId('token-amount').at(-1)?.textContent,
+    offersRental: screen.queryByText(/energy_rental_title/) !== null,
+    canConfirm: !mockFooter?.confirmButtonProps.disabled,
+  };
+}
+
+// Confirms the open page and returns what was ordered, and at which price
+async function confirm() {
   // The order is as far as a rental gets here
   const order = jest.fn(async (_params: { body: { url: string } }) => {
     throw new OneKeyLocalError('no order');
   });
   const vault = Object.assign(Object.create(VaultTron.prototype) as VaultTron, {
     accountId,
-    networkId,
+    networkId: tron,
     getNetwork: async () => ({ isTestnet: false }),
     getAccountAddress: async () => 'TSender',
     _isRentalSettledByEarlierAttempts: async () => false,
@@ -266,23 +365,17 @@ async function confirmWith(response: IEstimate) {
   mockPreActions.mockImplementation((params) =>
     vault.preActionsBeforeSending(params as IPreActionsBeforeSendingParams),
   );
-  mockEstimateFee.mockResolvedValue(response);
-
-  render(<Page />);
-  await act(async () => {
-    await new Promise((resolve) => {
-      setTimeout(resolve, 50);
-    });
-  });
-  const page = {
-    isFree: screen.queryByText(/zero_network_fee/) !== null,
-    offersRental: screen.queryByText(/energy_rental_title/) !== null,
-  };
   await act(async () => {
     await mockFooter?.onConfirm().catch(() => undefined);
   });
   expect(mockPreActions).toHaveBeenCalledTimes(1);
-  return { ...page, orders: order.mock.calls.map(([{ body }]) => body.url) };
+  const { tronResourceRentalInfo } = mockPreActions.mock.calls[0][0] as {
+    tronResourceRentalInfo?: ITronResourceRentalInfo;
+  };
+  return {
+    orders: order.mock.calls.map(([{ body }]) => body.url),
+    price: tronResourceRentalInfo?.payTokenInfo?.payTxFeeAmount,
+  };
 }
 
 describe('energy rental of a TRON send', () => {
@@ -299,31 +392,83 @@ describe('energy rental of a TRON send', () => {
     jest.restoreAllMocks();
   });
 
-  it.each<[string, IEstimate]>([
-    ['no payer', sponsored],
-    ['the user as payer', { ...sponsored, payer: 'user' }],
-    ['megafuel as payer', { ...sponsored, payer: 'megafuel' }],
-  ])(
-    'orders nothing for a sponsorable fee with %s',
-    async (_name, response) => {
-      await expect(confirmWith(response)).resolves.toEqual({
-        isFree: true,
-        offersRental: false,
-        orders: [],
+  describe.each<[string, (response: IEstimate) => IEstimate]>([
+    ['without a sponsor', (response) => response],
+    ['marked as sponsorable', sponsorable],
+  ])('%s', (_sponsor, mark) => {
+    describe.each<[string, Pick<IEstimate, 'payer'>]>([
+      ['no payer', {}],
+      ['the user as payer', { payer: 'user' }],
+      ['megafuel as payer', { payer: 'megafuel' }],
+    ])('with %s', (_payer, payer) => {
+      it('shows the price of the rental and orders it at that price', async () => {
+        await expect(open({ ...mark(estimate), ...payer })).resolves.toEqual({
+          isFree: false,
+          fee: '5 TRX',
+          offersRental: true,
+          canConfirm: true,
+        });
+        await expect(confirm()).resolves.toEqual({
+          orders: ['/api/v1/order/create'],
+          price: '5',
+        });
       });
-      // and the send goes on without it
-      expect(mockSend).toHaveBeenCalledTimes(1);
-    },
-  );
 
-  it.each<[string, IEstimate]>([
-    ['no payer', estimate],
-    ['the user as payer', { ...estimate, payer: 'user' }],
-  ])('orders the rental it offers with %s', async (_name, response) => {
-    await expect(confirmWith(response)).resolves.toEqual({
-      isFree: false,
-      offersRental: true,
-      orders: ['/api/v1/order/create'],
+      it.each([
+        ['enough TRX', '5', true],
+        ['too little TRX', '4.9', false],
+      ])('follows the balance with %s', async (_name, balance, canConfirm) => {
+        await expect(
+          open({ ...mark(estimate), ...payer }, { balance }),
+        ).resolves.toMatchObject({ canConfirm });
+      });
+
+      it.each([
+        ['enough USDT and no TRX', '3', true],
+        ['too little USDT', '2.9', false],
+      ])(
+        'follows the balance of a token rental with %s',
+        async (_name, tokenBalance, canConfirm) => {
+          await expect(
+            open(
+              { ...mark(tokenEstimate(tokenBalance)), ...payer },
+              { balance: '0' },
+            ),
+          ).resolves.toEqual({
+            isFree: false,
+            fee: '3 USDT',
+            offersRental: true,
+            canConfirm,
+          });
+          await expect(confirm()).resolves.toEqual({
+            orders: ['/api/v1/order/create'],
+            price: '3',
+          });
+        },
+      );
+    });
+  });
+});
+
+describe('sponsorable fee of an EVM send', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it.each<[string, Pick<IEstimate, 'payer'>]>([
+    ['no payer', {}],
+    ['the user as payer', { payer: 'user' }],
+    ['megafuel as payer', { payer: 'megafuel' }],
+  ])('stays free with %s', async (_name, payer) => {
+    await expect(
+      open(
+        { ...sponsorable(evmEstimate), ...payer },
+        { networkId: ethereum, balance: '0' },
+      ),
+    ).resolves.toMatchObject({
+      isFree: true,
+      offersRental: false,
+      canConfirm: true,
     });
   });
 });
