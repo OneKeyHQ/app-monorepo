@@ -1,7 +1,9 @@
 import BigNumber from 'bignumber.js';
 
 import type { IEncodedTxBtc } from '@onekeyhq/core/src/chains/btc/types';
+import type { IEncodedTxSui } from '@onekeyhq/core/src/chains/sui/types';
 import type { IEncodedTx } from '@onekeyhq/core/src/types';
+import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import type {
@@ -19,6 +21,7 @@ import {
   type IKeylessMigrationTargetRecipient,
   type IKeylessNonDirectHoldingsSummary,
 } from '@onekeyhq/shared/types/keylessMigration';
+import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 
 export {
   computeRequiredEmergencyNativeGasAmount,
@@ -64,14 +67,14 @@ export function readBtcSweepAmounts(
   }
   const sum = (rows: { value: string }[]) =>
     rows.reduce((total, row) => total.plus(row.value), new BigNumber(0));
+  const fee = sum(inputs).minus(sum(outputs));
+  if (!fee.isFinite() || !fee.gt(0))
+    throw new OneKeyLocalError('Invalid migration fee amount');
   return {
     maxSendAmount: new BigNumber(payments[0].value)
       .shiftedBy(-item.decimals)
       .toFixed(),
-    feeNative: sum(inputs)
-      .minus(sum(outputs))
-      .shiftedBy(-item.decimals)
-      .toFixed(),
+    feeNative: fee.shiftedBy(-item.decimals).toFixed(),
   };
 }
 
@@ -429,6 +432,103 @@ export function estimateNativeFeeFromUnit(
     throw new OneKeyLocalError('Invalid migration fee amount');
   }
   return new BigNumber(totalNative).toFixed();
+}
+
+// Use the vault's instruction parser for the final priority price and limit.
+// The display calculator rounds fractional lamports up to whole base units.
+export function splNetworkFee(
+  feeInfo: IFeeInfoUnit,
+  params: IEstimateFeeParams | undefined,
+  final: boolean,
+) {
+  const sol = params?.estimateFeeParamsSol;
+  const limit = new BigNumber(sol?.computeUnitLimit ?? '');
+  const base = new BigNumber(sol?.baseFee ?? '');
+  const price = new BigNumber(
+    (final ? sol?.computeUnitPriceInTx : feeInfo.feeSol?.computeUnitPrice) ??
+      '',
+  );
+  if (
+    sol?.computeUnitPriceDecimals !== 6 ||
+    feeInfo.common.nativeDecimals !== presetNetworksMap.sol.decimals ||
+    !limit.isInteger() ||
+    !limit.gt(0) ||
+    !base.isInteger() ||
+    !base.gt(0) ||
+    !price.isInteger() ||
+    price.isNegative()
+  )
+    throw new OneKeyLocalError('Missing migration gas quote');
+  return estimateNativeFeeFromUnit(
+    { common: feeInfo.common, feeSol: { computeUnitPrice: price.toFixed() } },
+    undefined,
+    params,
+  );
+}
+
+export async function suiNetworkFee(
+  estimate: string,
+  quote: IFeeInfoUnit['feeBudget'],
+  finalTx?: IEncodedTx,
+) {
+  const budget = new BigNumber(quote?.budget ?? '');
+  const price = new BigNumber(quote?.gasPrice ?? '');
+  if (
+    !budget.isInteger() ||
+    !budget.gt(0) ||
+    !price.isInteger() ||
+    !price.gt(0)
+  )
+    throw new OneKeyLocalError('Missing migration gas quote');
+  if (finalTx !== undefined) {
+    const { Transaction } = await import('@mysten/sui/transactions');
+    const { gasData } = Transaction.from(
+      (finalTx as IEncodedTxSui).rawTx,
+    ).getData();
+    if (!budget.eq(gasData.budget ?? '') || !price.eq(gasData.price ?? ''))
+      throw new OneKeyLocalError('Review the new network fee.');
+  }
+  // The estimate accounts for rebates. The signer can spend the full budget.
+  return BigNumber.max(
+    estimate,
+    budget.shiftedBy(-presetNetworksMap.sui.decimals),
+  ).toFixed();
+}
+
+export async function nearTokenDeposit(encodedTx: IEncodedTx) {
+  const { deserializeTransaction } =
+    await import('../../vaults/impls/near/utils');
+  if (typeof encodedTx !== 'string')
+    throw new OneKeyLocalError('Invalid migration transaction');
+  const { actions } = deserializeTransaction(encodedTx);
+  let deposit = new BigNumber(0);
+  for (const action of actions) {
+    if (action.enum !== 'functionCall' || !action.functionCall)
+      throw new OneKeyLocalError('Invalid migration transaction');
+    // Include the smallest unit on ft_transfer as well as storage_deposit.
+    deposit = deposit.plus(action.functionCall.deposit.toString());
+  }
+  if (!deposit.isInteger() || !deposit.gt(0))
+    throw new OneKeyLocalError('Invalid migration transaction');
+  return deposit.shiftedBy(-presetNetworksMap.near.decimals);
+}
+
+export function tonTokenDeposit(decoded: IDecodedTx) {
+  // A Jetton transfer attaches native value even if some is later refunded.
+  let deposit = new BigNumber(0);
+  for (const action of decoded.actions) {
+    for (const send of action.assetTransfer?.sends ?? []) {
+      if (send.isNative) {
+        const amount = new BigNumber(send.amount ?? '');
+        if (!amount.isFinite() || !amount.gt(0))
+          throw new OneKeyLocalError('Invalid migration transaction');
+        deposit = deposit.plus(amount);
+      }
+    }
+  }
+  if (!deposit.gt(0))
+    throw new OneKeyLocalError('Invalid migration transaction');
+  return deposit;
 }
 
 /**

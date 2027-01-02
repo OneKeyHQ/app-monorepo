@@ -103,6 +103,7 @@ export function confirmNativeReview(
 type IAttempt = {
   uuid: string;
   source: IAsset;
+  coveredBalances?: string[];
   sequence?: number;
   uncertain: boolean;
   protection?: IProtectedBroadcast;
@@ -234,20 +235,24 @@ export class MigrationSession {
 
   completePriorSweeps(coins: IAsset[], evidence: IAsset) {
     // Keep the original payment separate from this target and its fresh balance.
+    const completed: IAsset[] = [];
     for (const coin of coins) {
       if (!this.completed(coin)) {
-        this.history.set(coin.id, {
+        const row = {
           ...evidence,
           id: coin.id,
           sourceWalletId: coin.sourceWalletId,
           sourceAccountId: coin.sourceAccountId,
           sourceAccountName: coin.sourceAccountName,
           sourceAddress: coin.sourceAddress,
-        });
+        };
+        this.history.set(coin.id, row);
+        completed.push(row);
         this.retained.delete(coin.id);
         this.attempts.delete(coin.id);
       }
     }
+    return completed;
   }
 
   // Explicit retry or native review only. Never infer rejection from a missing txid, a
@@ -313,6 +318,7 @@ export class MigrationSession {
         attempt.uuid,
         item,
         attempt.sequence,
+        attempt.coveredBalances,
       );
     }
     if (isMigrationSubmitted(item)) {
@@ -454,6 +460,7 @@ export function createMigrationHistory() {
       plan.targetIndexedAccountId ?? '',
     ].join('|');
   return {
+    broadcasts,
     freshSessions,
     keep(
       plan: IKeylessMigrationPlan,
@@ -463,8 +470,30 @@ export function createMigrationHistory() {
         session.keepRetainedChains(plan);
       byTarget.set(key(plan), { sessions, previewSignOnly });
     },
-    restore(plan: IFlowPlan): IFlowHistory {
-      return byTarget.get(key(plan)) ?? { sessions: freshSessions() };
+    restore(plan: IKeylessMigrationPlan): IFlowHistory {
+      const saved = byTarget.get(key(plan));
+      if (!saved) return { sessions: freshSessions() };
+      const { live } = saved.sessions;
+      for (const coin of plan.items.filter(
+        (row) => row.isNative && live.completed(row),
+      )) {
+        // Row IDs are stable across scans. Reopen only the native row.
+        // The source-wide broadcast and its receipt still gate the review.
+        const old = live.history.get(coin.id);
+        const latest = broadcasts.latestSweep(coin)?.token;
+        if (
+          broadcasts.hasNewNativeBalance(coin) ||
+          (latest && latest.txid !== old?.txid)
+        ) {
+          live.history.delete(coin.id);
+          if (
+            live.fundingDebit(coin)?.last.isNative &&
+            broadcasts.confirmedSweep(coin)
+          )
+            live.refreshBalance(coin, false);
+        }
+      }
+      return saved;
     },
     clear: () => byTarget.clear(),
   };

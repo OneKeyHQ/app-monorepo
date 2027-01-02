@@ -36,7 +36,15 @@ import {
   type IOnramperTransactionStatus,
 } from '@onekeyhq/shared/types/fiatCrypto';
 
+import { checkKeylessActive } from '../utils/keylessSunset';
+
 import ServiceBase from './ServiceBase';
+
+const BLOCKED_KEYLESS_BUY = {
+  url: '',
+  build: false,
+  blockedByKeylessSunset: true,
+} as const;
 
 // Wallet-side Onramper transaction lookup (OK-64602): one POST looks up to
 // LOOKUP_MAX_IDS_PER_REQUEST ids (the backend forwards them to Onramper's
@@ -184,20 +192,43 @@ class ServiceFiatCrypto extends ServiceBase {
   // and is bound to the caller's IP (see WIDGET_URL_SIGNATURE_VERSION).
   private async fetchWidgetUrl(
     params: IGenerateWidgetUrl,
-  ): Promise<IGenerateWidgetUrlResponse> {
+    isKeylessBuy: boolean,
+  ): Promise<IGenerateWidgetUrlResponse & { blockedByKeylessSunset?: true }> {
     const client = await this.getClient(EServiceEndpointEnum.Wallet);
+    // Address resolution and client initialization may have crossed a phase change.
+    if (
+      isKeylessBuy &&
+      !(await checkKeylessActive(this.backgroundApi.serviceSetting))
+    ) {
+      return BLOCKED_KEYLESS_BUY;
+    }
     const resp = await client.get<{
       data: IGenerateWidgetUrlResponse;
     }>('/wallet/v1/fiat-pay/url', {
       params: { ...params, signatureVersion: WIDGET_URL_SIGNATURE_VERSION },
     });
+    if (
+      isKeylessBuy &&
+      !(await checkKeylessActive(this.backgroundApi.serviceSetting))
+    ) {
+      return BLOCKED_KEYLESS_BUY;
+    }
     return resp.data.data;
   }
 
   private async resolveWidgetUrlParams(
     params: IGenerateWidgetUrlWithAccountId,
-  ): Promise<IGenerateWidgetUrl> {
+  ) {
     const { accountId, networkId, tokenAddress, type } = params;
+    const isKeylessBuy =
+      type === 'buy' &&
+      accountUtils.isKeylessAccount({ accountId: accountId ?? '' });
+    if (
+      isKeylessBuy &&
+      !(await checkKeylessActive(this.backgroundApi.serviceSetting))
+    ) {
+      return;
+    }
     let address: string | undefined;
     if (accountId) {
       try {
@@ -210,21 +241,24 @@ class ServiceFiatCrypto extends ServiceBase {
         console.error('generateWidgetUrl', e);
       }
     }
-    return { networkId, tokenAddress, type, address };
+    return { widget: { networkId, tokenAddress, type, address }, isKeylessBuy };
   }
 
   @backgroundMethod()
-  public async generateWidgetUrl(
-    params: IGenerateWidgetUrlWithAccountId,
-  ): Promise<IGenerateWidgetUrlResponse> {
-    return this.fetchWidgetUrl(await this.resolveWidgetUrlParams(params));
+  public async generateWidgetUrl(params: IGenerateWidgetUrlWithAccountId) {
+    const resolved = await this.resolveWidgetUrlParams(params);
+    if (!resolved) return BLOCKED_KEYLESS_BUY;
+    return this.fetchWidgetUrl(resolved.widget, resolved.isKeylessBuy);
   }
 
   // Token support is read off the same endpoint (`build`). Only that flag is
   // cached; the signed URL the probe came with is dropped, never opened.
   _isTokenSupported = memoizee(
-    async (params: IGenerateWidgetUrl): Promise<boolean> => {
-      const res = await this.fetchWidgetUrl(params);
+    async (
+      params: IGenerateWidgetUrl,
+      isKeylessBuy: boolean,
+    ): Promise<boolean> => {
+      const res = await this.fetchWidgetUrl(params, isKeylessBuy);
       return Boolean(res.url && res.build);
     },
     {
@@ -341,7 +375,9 @@ class ServiceFiatCrypto extends ServiceBase {
   public async isTokenSupported(
     params: IGetTokensListParams & { tokenAddress: string },
   ): Promise<boolean> {
-    return this._isTokenSupported(await this.resolveWidgetUrlParams(params));
+    const resolved = await this.resolveWidgetUrlParams(params);
+    if (!resolved) return false;
+    return this._isTokenSupported(resolved.widget, resolved.isKeylessBuy);
   }
 
   // Mint an Onramper Headless SDK session via the OneKey backend. The backend

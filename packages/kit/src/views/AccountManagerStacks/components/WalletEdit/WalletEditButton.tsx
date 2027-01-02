@@ -12,10 +12,10 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
+import { getKeylessTransferAssetsLabel } from '@onekeyhq/kit/src/components/KeylessWallet/keylessSunsetNotice';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import {
   useKeylessWallet,
-  useKeylessWalletIsSunset,
-  useKeylessWalletRecoveryIsEnabled,
   useVerifyKeylessPinChecking,
 } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
@@ -26,7 +26,6 @@ import {
   useActiveAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { shouldShowMnemonicBackupEntryForWallet } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
-import { getKeylessTransferAssetsLabel } from '@onekeyhq/kit/src/views/KeylessMigration/keylessSunsetCopy';
 import { useOpenKeylessMigration } from '@onekeyhq/kit/src/views/KeylessMigration/useOpenKeylessMigration';
 import { useWalletBoundReferralCode } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
@@ -75,8 +74,7 @@ function WalletEditButtonView({
   } = useActiveAccount({ num: num ?? 0 });
   const isKeyless = useMemo(() => wallet?.isKeyless, [wallet]);
   const [devSettings] = useDevSettingsPersistAtom();
-  const isKeylessSunset = useKeylessWalletIsSunset();
-  const isKeylessRecoveryEnabled = useKeylessWalletRecoveryIsEnabled();
+  const { isSunset, canRecover } = useKeylessSunset();
 
   const { isPrimeAvailable } = usePrimeAvailable();
   const { isPrimeActive, isPrimeSubscriptionActive } = useOneKeyAuth();
@@ -164,9 +162,9 @@ function WalletEditButtonView({
     accountUtils.isHwWallet({ walletId: wallet.id }),
   );
 
-  const showKeylessPinActions = Boolean(isKeyless && isKeylessRecoveryEnabled);
-  const showKeylessCloudSyncAction = Boolean(isKeyless && !isKeylessSunset);
-  const showKeylessMigrationAction = Boolean(isKeyless && isKeylessSunset);
+  const showKeylessPinActions = Boolean(isKeyless && canRecover);
+  const showKeylessCloudSyncAction = Boolean(isKeyless && !isSunset);
+  const showKeylessMigrationAction = Boolean(isKeyless && isSunset);
 
   const navigation = useAppNavigation();
   const { openKeylessMigration } = useOpenKeylessMigration();

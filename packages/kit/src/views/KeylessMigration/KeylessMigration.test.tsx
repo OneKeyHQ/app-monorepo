@@ -16,8 +16,8 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import {
-  useKeylessWalletCreationIsEnabled,
-  useKeylessWalletRecoveryIsEnabled,
+  useKeylessSunset,
+  useKeylessSunsetNotice,
 } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { getListedNetworkMap } from '@onekeyhq/shared/src/config/networkIds';
 import { PrimeLoginDialogCancelError } from '@onekeyhq/shared/src/errors';
@@ -120,6 +120,7 @@ const mockState = {
   sunsetPhase: EKeylessSunsetPhase.RecoveryOnly as
     | EKeylessSunsetPhase
     | 'remote',
+  sunsetTimestamp: undefined as number | undefined,
   activeWalletId: 'hd-keyless-1',
   wallets: [] as Array<{
     id: string;
@@ -727,12 +728,6 @@ jest.mock('@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth', () => ({
   }),
 }));
 
-jest.mock('@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet', () =>
-  jest.requireActual<
-    typeof import('@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset')
-  >('@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset'),
-);
-
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   useActiveAccount: () => ({
     activeAccount: {
@@ -785,7 +780,17 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
       },
     },
   ],
-  useSettingsPersistAtom: () => [{ currencyInfo: { symbol: '$' } }],
+  useSettingsPersistAtom: () => [
+    {
+      currencyInfo: { symbol: '$' },
+      keylessSunsetConfig: mockState.sunsetTimestamp
+        ? {
+            phase: EKeylessSunsetPhase.RecoveryOnly,
+            sunsetTimestamp: mockState.sunsetTimestamp,
+          }
+        : undefined,
+    },
+  ],
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/keyless', () => ({
@@ -1028,6 +1033,7 @@ describe('KeylessMigration UI flows', () => {
     mockState.forceSignOnly = false;
     mockState.developerMode = true;
     mockState.sunsetPhase = EKeylessSunsetPhase.RecoveryOnly;
+    mockState.sunsetTimestamp = undefined;
     mockState.activeWalletId = 'hd-keyless-1';
     mockState.wallets = [];
     mockState.accountOptionsByWalletId = {};
@@ -1080,23 +1086,78 @@ describe('KeylessMigration UI flows', () => {
       mockState.sunsetPhase = phase;
       const view = render(<KeylessSunsetHomeBanner />);
       expect(view.getByText(title)).toBeTruthy();
-      const gates = renderHook(() => ({
-        create: useKeylessWalletCreationIsEnabled(),
-        recover: useKeylessWalletRecoveryIsEnabled(),
-      }));
-      expect(gates.result.current).toEqual({
-        create: false,
-        recover: canRecover,
+      expect(view.getByTestId('keyless-sunset-home-banner-cta')).toBeTruthy();
+      const gates = renderHook(useKeylessSunset);
+      expect(gates.result.current).toMatchObject({
+        canCreate: false,
+        canRecover,
       });
       mockState.developerMode = false;
       gates.rerender({});
-      expect(gates.result.current).toEqual({ create: true, recover: true });
+      expect(gates.result.current).toMatchObject({
+        canCreate: true,
+        canRecover: true,
+      });
       mockState.developerMode = true;
       mockState.sunsetPhase = 'remote';
       gates.rerender({});
-      expect(gates.result.current).toEqual({ create: true, recover: true });
+      expect(gates.result.current).toMatchObject({
+        canCreate: true,
+        canRecover: true,
+      });
     },
   );
+
+  it('refreshes the migration countdown at the day boundary and on resume', () => {
+    jest.useFakeTimers();
+    try {
+      mockState.sunsetPhase = 'remote';
+      mockState.sunsetTimestamp = Date.now() + 2 * 86_400_000 + 1000;
+      const view = render(<KeylessSunsetHomeBanner />);
+      expect(view.getByText(/3 天后下线/)).toBeTruthy();
+      act(() => jest.advanceTimersByTime(1000));
+      expect(view.getByText(/2 天后下线/)).toBeTruthy();
+      act(() => {
+        mockAppStateListeners.forEach((listener) => listener('background'));
+        jest.setSystemTime(Date.now() + 86_400_000);
+        mockAppStateListeners.forEach((listener) => listener('active'));
+      });
+      expect(view.getByText(/1 天后下线/)).toBeTruthy();
+      expect(view.getByTestId('keyless-sunset-home-banner-cta')).toBeTruthy();
+      expect(jest.getTimerCount()).toBe(1);
+      view.unmount();
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('replaces the countdown on a new deadline and stops at zero or when switching wallets', () => {
+    jest.useFakeTimers();
+    try {
+      mockState.sunsetPhase = 'remote';
+      mockState.sunsetTimestamp = Date.now() + 2 * 86_400_000;
+      const { result, rerender } = renderHook(
+        (walletId: string) => useKeylessSunsetNotice(walletId),
+        { initialProps: 'hd-keyless-1' },
+      );
+      expect(result.current?.title).toContain('2 天后下线');
+      mockState.sunsetTimestamp = Date.now() + 1000;
+      rerender('hd-keyless-1');
+      expect(result.current?.title).toContain('1 天后下线');
+      expect(jest.getTimerCount()).toBe(1);
+      rerender('hd-1');
+      expect(result.current).toBeUndefined();
+      expect(jest.getTimerCount()).toBe(0);
+      rerender('hd-keyless-1');
+      act(() => jest.advanceTimersByTime(1000));
+      expect(result.current?.title).toContain('0 天后下线');
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('opens the migration from the Keyless banner without requesting subsidy login before asset selection', async () => {
     const { getByTestId } = render(<KeylessSunsetHomeBanner />);
     expect(getByTestId('keyless-sunset-home-banner')).toBeTruthy();
@@ -1108,7 +1169,34 @@ describe('KeylessMigration UI flows', () => {
     expect(mockIsPrimeLoggedIn).not.toHaveBeenCalled();
     expect(mockLoginOneKeyId).not.toHaveBeenCalled();
     expect(mockPushModal).toHaveBeenCalledTimes(1);
+    expect(mockPushModal).toHaveBeenCalledWith('AccountManagerStacks', {
+      screen: 'KeylessMigrationSourceAccounts',
+      params: { sourceWalletId: mockState.activeWalletId },
+    });
   });
+
+  it.each([EKeylessMigrationPhase.Executing, EKeylessMigrationPhase.Paused])(
+    'resumes the active wallet’s %s plan from the banner',
+    async (phase) => {
+      const params = {
+        planId: 'plan-1',
+        sourceWalletId: mockState.activeWalletId,
+        targetWalletId: 'hd-2',
+        targetIndexedAccountId: 'hd-2--0',
+        signOnly: false,
+        includeNativeGasSweep: true,
+      };
+      mockState.progress = { ...mockState.progress, phase, ...params };
+      const view = render(<KeylessSunsetHomeBanner />);
+      await act(async () => {
+        fireEvent.press(view.getByTestId('keyless-sunset-home-banner-cta'));
+      });
+      expect(mockPushModal).toHaveBeenCalledWith('AccountManagerStacks', {
+        screen: 'KeylessMigrationProgress',
+        params,
+      });
+    },
+  );
 
   it('allows multi-selecting source Keyless accounts in Step 1 and pushes selected IDs to Step 2', async () => {
     mockState.locale = 'en-US';
@@ -9259,6 +9347,7 @@ describe('KeylessMigration UI flows', () => {
         targetIndexedAccountId: 'hd-2--1',
         networkIds: ['evm--1', 'sol--101'],
         excludedItemIds: ['previous-asset'],
+        skipAutoCreateMissingAccounts: true,
       };
       const [token, native] = createPreviewPlan().chains[0].items;
       const failed = {
@@ -9321,6 +9410,7 @@ describe('KeylessMigration UI flows', () => {
           networkIds: ['sol--101'],
           fullNetworkIds: ['evm--1', 'sol--101'],
           scanRemainingOnly: true,
+          skipAutoCreateMissingAccounts: true,
         }),
       );
       expect(mockReplace.mock.calls[0][1]).not.toHaveProperty(

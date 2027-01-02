@@ -13,7 +13,6 @@ import { useCopyAddressWithDeriveType } from '@onekeyhq/kit/src/hooks/useCopyAcc
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
-import { shouldBlockBotWalletCopyAddress } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
 import type {
   IDBAccount,
   IDBIndexedAccount,
@@ -59,22 +58,14 @@ export function AccountCopyButton({
 
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
 
-  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
-    useBotWalletDeactivatedStatus({
-      walletId: wallet?.id,
-    });
-  const isCopyBlocked = shouldBlockBotWalletCopyAddress({
-    isBotWallet,
-    isBotWalletDeactivated,
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: wallet?.id,
   });
+  const isCopyBlocked = !!blockReason;
 
   const handleCopyAddress = useCallback(async () => {
-    if (isCopyBlocked) {
-      if (isKeylessSunsetWallet) {
-        showBotWalletDisabledToast('copyAddress', { isKeylessSunset: true });
-      } else {
-        showBotWalletDisabledToast('copyAddress');
-      }
+    if (blockReason) {
+      showBotWalletDisabledToast('copyAddress', blockReason);
       return;
     }
     if (
@@ -173,8 +164,7 @@ export function AccountCopyButton({
     indexedAccount?.id,
     copyAddressWithDeriveType,
     activeAccount?.deriveInfoItems,
-    isCopyBlocked,
-    isKeylessSunsetWallet,
+    blockReason,
   ]);
 
   return (

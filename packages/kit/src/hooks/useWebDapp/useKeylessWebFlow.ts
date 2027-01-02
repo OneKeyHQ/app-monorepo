@@ -283,10 +283,14 @@ function clearAutoConnectHashParamsIfNeeded() {
   clearAutoConnectHashParams();
 }
 
-export function useKeylessWebAutoConnectHashCleanup() {
+export function useKeylessWebAutoConnectHashCleanup(isSunset: boolean) {
   useEffect(() => {
     clearAutoConnectHashParamsIfNeeded();
-  }, []);
+    // An extension login may still be pending when the phase changes.
+    if (platformEnv.isWebDappMode && isSunset) {
+      keylessWebPendingLoginCache.clearKeylessPendingLogin();
+    }
+  }, [isSunset]);
 }
 
 function readActivePendingLogin(): IKeylessPendingLogin | undefined {
@@ -347,10 +351,10 @@ export function useKeylessWebConnectAlert() {
 
       isConnectingRef.current = true;
       try {
-        await connectToWalletForKeylessSilently(
-          connectionInfo,
-          provider ? { provider, nonce } : undefined,
-        );
+        await connectToWalletForKeylessSilently(connectionInfo, {
+          provider,
+          nonce,
+        });
       } finally {
         isConnectingRef.current = false;
       }

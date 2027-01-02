@@ -165,6 +165,12 @@ import { TestAccountsDevSetting } from './TestAccountsDevSetting';
 import { useDevSettingsRecentItems } from './useDevSettingsRecentItems';
 
 // The Earn phone design's phases, as PHONE-BUILD-PLAN numbers them
+const KEYLESS_PHASE_OPTIONS = [
+  { label: '跟随服务器', value: 'remote' },
+  { label: '强制正常使用', value: EKeylessSunsetPhase.Active },
+  { label: '强制过渡期', value: EKeylessSunsetPhase.RecoveryOnly },
+  { label: '强制完全下线期', value: EKeylessSunsetPhase.Retired },
+];
 const KEYLESS_PHASE_DESCRIPTIONS: Record<EKeylessSunsetPhase, string> = {
   [EKeylessSunsetPhase.Active]: '正常使用 · 可新建和恢复',
   [EKeylessSunsetPhase.RecoveryOnly]: '过渡期 · 可恢复，不可新建',
@@ -3148,21 +3154,7 @@ const BaseDevSettingsSection = () => {
                         <Select
                           title="Keyless 下线阶段"
                           placeholder="跟随服务器"
-                          items={[
-                            { label: '跟随服务器', value: 'remote' },
-                            {
-                              label: '强制正常使用',
-                              value: EKeylessSunsetPhase.Active,
-                            },
-                            {
-                              label: '强制过渡期',
-                              value: EKeylessSunsetPhase.RecoveryOnly,
-                            },
-                            {
-                              label: '强制完全下线期',
-                              value: EKeylessSunsetPhase.Retired,
-                            },
-                          ]}
+                          items={KEYLESS_PHASE_OPTIONS}
                         />
                       </SectionFieldItem>
 

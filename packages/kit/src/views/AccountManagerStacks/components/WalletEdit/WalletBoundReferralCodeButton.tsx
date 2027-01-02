@@ -89,11 +89,10 @@ function WalletBoundReferralCodeButtonView({
       !accountUtils.isHwHiddenWallet({
         wallet,
       }));
-  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
-    useBotWalletDeactivatedStatus({
-      walletId: wallet?.id,
-    });
-  const isReferralBlocked = isBotWallet && isBotWalletDeactivated;
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: wallet?.id,
+  });
+  const isReferralBlocked = !!blockReason;
 
   const {
     result: referralCodeButtonState,
@@ -141,12 +140,8 @@ function WalletBoundReferralCodeButtonView({
       isOpeningRef.current = true;
       try {
         await runAfterActionListClose(close, () => {
-          if (isReferralBlocked) {
-            if (isKeylessSunsetWallet) {
-              showBotWalletDisabledToast('referral', { isKeylessSunset: true });
-            } else {
-              showBotWalletDisabledToast('referral');
-            }
+          if (blockReason) {
+            showBotWalletDisabledToast('referral', blockReason);
             return;
           }
           if (!shouldBoundReferralCode) {
@@ -166,8 +161,7 @@ function WalletBoundReferralCodeButtonView({
       }
     },
     [
-      isKeylessSunsetWallet,
-      isReferralBlocked,
+      blockReason,
       shouldBoundReferralCode,
       wallet,
       bindWalletInviteCode,

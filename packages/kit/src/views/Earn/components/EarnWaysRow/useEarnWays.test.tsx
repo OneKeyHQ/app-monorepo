@@ -2,6 +2,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { getFundingTxKey } from '@onekeyhq/kit/src/views/Borrow/pages/BorrowEModeNeedAction/useEModeFundingTx';
+import { assert } from '@onekeyhq/shared/src/utils/assertUtils';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 
 import {
@@ -39,6 +40,7 @@ const mockPending: { swapHistoryPendingList: unknown[] } = {
   swapHistoryPendingList: [],
 };
 let mockFocused = true;
+let mockBlockReason: 'keylessSunset' | 'bot' | undefined;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -57,8 +59,9 @@ jest.mock('@onekeyhq/kit/src/hooks/useUserWalletProfile', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus', () => ({
   useBotWalletDeactivatedStatus: () => ({
-    isBotWallet: false,
-    isBotWalletDeactivated: false,
+    isBotWallet: mockBlockReason === 'bot',
+    isBotWalletDeactivated: mockBlockReason === 'bot',
+    blockReason: mockBlockReason,
   }),
 }));
 const mockActiveAccount = {
@@ -203,6 +206,7 @@ function getSwapParams() {
 
 beforeEach(() => {
   mockFocused = true;
+  mockBlockReason = undefined;
   mockReadHistory.mockReset();
   mockPending.swapHistoryPendingList = [];
   mockPush.mockReset();
@@ -244,6 +248,47 @@ it('lists own balances, then Card and Another wallet, with the first picked', as
   expect(result.current.networkNames['evm--8453']).toBe('Base');
   // Ways from what is held: the row picks, the form has one button
   expect(result.current.secondary).toBeUndefined();
+});
+
+it.each(['keylessSunset', 'bot'] as const)(
+  'removes every funding option and ignores previous actions when blocked by %s',
+  async (reason) => {
+    const { result, rerender } = renderWays();
+    await waitFor(() => expect(result.current.ways).toHaveLength(4));
+    const { runWay, ways } = result.current;
+    assert(runWay, 'Expected a funding action before blocking the account');
+    mockBlockReason = reason;
+    rerender(props());
+    expect(result.current.ways).toEqual([]);
+    expect(result.current.visible).toBe(false);
+    expect(result.current.active).toBe(false);
+    expect(result.current.button).toBeUndefined();
+    expect(result.current.secondary).toBeUndefined();
+    await act(async () => {
+      for (const way of ways) await runWay(way.key);
+    });
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(mockBuy).not.toHaveBeenCalled();
+  },
+);
+
+it('cancels Receive when Keyless sunset starts during the wallet check', async () => {
+  const pending = Promise.withResolvers<boolean>();
+  mockEnvelope.mockReturnValueOnce(pending.promise);
+  const { result, rerender } = renderWays();
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  const { runWay } = result.current;
+  assert(runWay, 'Expected a Receive action before sunset');
+  const press = runWay('receive');
+  await waitFor(() => expect(mockEnvelope).toHaveBeenCalledTimes(1));
+  mockBlockReason = 'keylessSunset';
+  rerender(props());
+  await act(async () => {
+    pending.resolve(false);
+    await press;
+  });
+  expect(mockPush).not.toHaveBeenCalled();
+  expect(result.current.phase).toBe('idle');
 });
 
 it('renames the button after the pick', async () => {

@@ -25,6 +25,7 @@ import {
   YStack,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
+import { getKeylessSunsetDisabledToastText } from '@onekeyhq/kit/src/components/KeylessWallet/keylessSunsetNotice';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
   EHardwareUiStateAction,
@@ -81,6 +82,7 @@ import { WalletLocalSecretEnvelopeStatus } from '../../../components/AccountSele
 import AddressTypeSelector from '../../../components/AddressTypeSelector/AddressTypeSelector';
 import { HighlightAddress } from '../../../components/HighlightAddress';
 import { FormatHyperlinkText } from '../../../components/HyperlinkText';
+import { useKeylessSunset } from '../../../components/KeylessWallet/useKeylessSunset';
 import {
   getCurrentWalletLocalSecretEnvelopeIssue,
   getWalletLocalSecretEnvelopeCredentialId,
@@ -100,6 +102,7 @@ import {
   canDeriveTypesCollapse,
   useDeriveTypesCollapseState,
 } from '../../../hooks/useDeriveTypesCollapseState';
+import { useIsMounted } from '../../../hooks/useIsMounted';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
 import { useWalletBanner } from '../../../hooks/useWalletBanner';
 import { ReceiveCard, ReceiveCardCell } from '../components/ReceiveCard';
@@ -155,15 +158,49 @@ type ILocalWalletAddressRead = {
 };
 
 function ReceiveToken() {
+  const { params } =
+    useRoute<
+      RouteProp<IModalReceiveParamList, EModalReceiveRoutes.ReceiveToken>
+    >();
+  const { walletId, accountId, indexedAccountId } = params;
+  const { isSunset } = useKeylessSunset();
+  const intl = useIntl();
+
+  // Direct routes (including Earn and Borrow) need not target the active wallet.
+  if (
+    isSunset &&
+    (accountUtils.isKeylessWallet({ walletId }) ||
+      (accountId && accountUtils.isKeylessAccount({ accountId })) ||
+      (indexedAccountId &&
+        accountUtils.isKeylessAccount({ accountId: indexedAccountId })))
+  ) {
+    return (
+      <Page testID={ReceiveTestIDs.ReceiveTokenPage}>
+        <Page.Header
+          title={intl.formatMessage({ id: ETranslations.global_receive })}
+        />
+        <Page.Body px="$5" py="$5">
+          <SizableText size="$bodyMd" color="$textSubdued" textAlign="center">
+            {getKeylessSunsetDisabledToastText('receive', intl.locale)}
+          </SizableText>
+        </Page.Body>
+      </Page>
+    );
+  }
+  return <ReceiveTokenContent routeParams={params} />;
+}
+
+function ReceiveTokenContent({
+  routeParams,
+}: {
+  routeParams: IModalReceiveParamList[EModalReceiveRoutes.ReceiveToken];
+}) {
   useDebugComponentRemountLog({
     name: 'ReceiveToken9971',
   });
   const intl = useIntl();
   const navigation = useAppNavigation();
-  const route =
-    useRoute<
-      RouteProp<IModalReceiveParamList, EModalReceiveRoutes.ReceiveToken>
-    >();
+  const isMounted = useIsMounted();
 
   const {
     networkId: routeNetworkId,
@@ -186,7 +223,7 @@ function ReceiveToken() {
     allAggregateTokenList: routeAllAggregateTokenList,
     showDoneButton,
     amount: routeAmount,
-  } = route.params;
+  } = routeParams;
 
   // The route only seeds the page. Everything the QR code, the hardware
   // verification and the share image derive from lives in page state so an
@@ -759,6 +796,7 @@ function ReceiveToken() {
   }, [network?.logoURI]);
 
   const handleCopyAddress = useCallback(() => {
+    if (!isMounted.current) return;
     const issue =
       getCurrentWalletLocalSecretEnvelopeIssue(lseCredentialId) ??
       walletLocalSecretEnvelopeIssue;
@@ -785,6 +823,7 @@ function ReceiveToken() {
     currentDeriveInfo,
     displayAddress,
     isLseCheckPending,
+    isMounted,
     lseCredentialId,
     network?.name,
     vaultSettings?.mergeDeriveAssetsEnabled,
@@ -1404,15 +1443,16 @@ function ReceiveToken() {
   const [isPreparingShare, setIsPreparingShare] = useState(false);
 
   const handleSharePress = useCallback(async () => {
-    if (isAddressBlocked) return;
+    if (!isMounted.current || isAddressBlocked) return;
     if (!shareData || isPreparingShare) return;
     setIsPreparingShare(true);
     let presetImage = '';
     try {
       presetImage = (await shareGeneratorRef.current?.generate()) ?? '';
     } finally {
-      setIsPreparingShare(false);
+      if (isMounted.current) setIsPreparingShare(false);
     }
+    if (!isMounted.current) return;
     const currentLse = latestReceiveLse.current;
     if (
       currentLse.accountId !== effectiveAccountId ||
@@ -1437,6 +1477,7 @@ function ReceiveToken() {
   }, [
     effectiveAccountId,
     isAddressBlocked,
+    isMounted,
     isPreparingShare,
     lseCredentialId,
     networkId,

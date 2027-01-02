@@ -1,15 +1,8 @@
-import { useKeylessWalletIsSunset } from '../../components/KeylessWallet/useKeylessWallet';
+import { useKeylessSunset } from '../../components/KeylessWallet/useKeylessSunset';
 import { useKeylessWebAutoConnectHashCleanup } from '../../hooks/useWebDapp/useKeylessWebFlow';
 
-function KeylessWebAutoConnectHashCleanupRunner() {
-  useKeylessWebAutoConnectHashCleanup();
-  return null;
-}
-
 export function KeylessWebAutoConnectHashCleanupContainer() {
-  const isKeylessSunset = useKeylessWalletIsSunset();
-  if (isKeylessSunset) {
-    return null;
-  }
-  return <KeylessWebAutoConnectHashCleanupRunner />;
+  const { isSunset } = useKeylessSunset();
+  useKeylessWebAutoConnectHashCleanup(isSunset);
+  return null;
 }

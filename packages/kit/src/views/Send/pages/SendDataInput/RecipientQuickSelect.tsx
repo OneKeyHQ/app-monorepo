@@ -38,7 +38,7 @@ import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountAvatar } from '@onekeyhq/kit/src/components/AccountAvatar';
 import { addressTypeTooltipMap } from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelectorItem';
-import { useKeylessWalletIsSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { TOKEN_ROW_CONTAINER_STYLE } from '@onekeyhq/kit/src/components/TokenListView/tokenListRowLayout';
 import { WalletAvatar } from '@onekeyhq/kit/src/components/WalletAvatar';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -450,7 +450,7 @@ function AccountRecipients({
 }: IAccountRecipientsProps) {
   const intl = useIntl();
   const nativeListTheme = useRecipientNativeListTheme();
-  const isKeylessSunset = useKeylessWalletIsSunset();
+  const { isSunset: isKeylessSunset } = useKeylessSunset();
 
   // Single IPC call — all wallet/account aggregation happens in background.
   // useDeferredValue lets React yield to events (close button) mid-render.

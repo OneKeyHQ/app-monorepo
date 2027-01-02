@@ -28,6 +28,7 @@ import {
   useActiveAccount,
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { blockIfKeylessSunset } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { PeriodSection } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/PeriodSectionV2';
 import { ProtectionSection } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/ProtectionSectionV2';
 import {
@@ -957,7 +958,17 @@ const ProtocolDetailsPage = () => {
       buttonProps: {
         disabled: !earnAccount?.accountAddress || item?.disabled,
         display: item ? undefined : 'none',
-        onPress: () => {
+        onPress: async () => {
+          if (
+            await blockIfKeylessSunset(
+              {
+                walletId: earnAccount?.walletId,
+                accountId: earnAccount?.accountId,
+              },
+              'receive',
+            )
+          )
+            return;
           appNavigation.pushModal(EModalRoutes.ReceiveModal, {
             screen: EModalReceiveRoutes.ReceiveToken,
             params: {

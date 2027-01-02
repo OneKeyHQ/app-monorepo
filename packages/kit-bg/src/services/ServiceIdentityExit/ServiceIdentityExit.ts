@@ -26,7 +26,10 @@ import type {
   IIdentityExitReceipt,
 } from '@onekeyhq/shared/types/prime/identityExitTypes';
 import { EPrimeAuthSessionSource } from '@onekeyhq/shared/types/prime/primeTypes';
-import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
+import {
+  EKeylessSunsetPhase,
+  EReasonForNeedPassword,
+} from '@onekeyhq/shared/types/setting';
 
 import { devSettingsPersistAtom } from '../../states/jotai/atoms/devSettings';
 import { primePersistAtom } from '../../states/jotai/atoms/prime';
@@ -71,6 +74,10 @@ const REMOTE_DEVICE_LOGOUT_TOMBSTONE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const IDENTITY_EXIT_RECOVERY_SWEEP_OPERATION_ID = 'identityExit:recoverySweep';
 
 type IReadyIdentityExitPlan = Extract<IIdentityExitPlan, { status: 'ready' }>;
+
+type IKeylessRemovalTarget =
+  | { identity: IKeylessWalletRemovalIdentity }
+  | { fingerprint: IMalformedKeylessWalletFingerprint };
 
 type IStoredStandardIdentityExitPlan = {
   kind: 'standard';
@@ -297,8 +304,13 @@ function isAccountDeletionTransportOutcomeUnknown(error: unknown): boolean {
 }
 
 function storeIdentityExitPlan(storedPlan: IStoredIdentityExitPlan): void {
-  const { planId, expiresAt } = storedPlan.publicPlan;
-  planRegistry.set(planId, storedPlan);
+  const { publicPlan } = storedPlan;
+  const { planId, expiresAt } = publicPlan;
+  // The UI and background may share a heap. Keep the original warning private.
+  planRegistry.set(planId, {
+    ...storedPlan,
+    publicPlan: { ...publicPlan, confirmation: { ...publicPlan.confirmation } },
+  });
   const expiryTimer = setTimeout(
     () => {
       const currentPlan = planRegistry.get(planId);
@@ -960,6 +972,19 @@ class ServiceIdentityExit extends ServiceBase {
     };
   }
 
+  private async isKeylessRecoveryRetired(): Promise<boolean> {
+    const { phase } =
+      await this.backgroundApi.serviceSetting.getEffectiveKeylessSunsetConfig();
+    return phase === EKeylessSunsetPhase.Retired;
+  }
+
+  private async prepareKeylessRemovalConfirmation() {
+    return {
+      type: 'keylessRemovalAcknowledgement' as const,
+      expectedKeylessRetired: await this.isKeylessRecoveryRetired(),
+    };
+  }
+
   private async prepareMalformedKeylessRecoveryUnderLock(
     intent: IMalformedKeylessRecoveryIntent,
   ): Promise<IIdentityExitPlan> {
@@ -1001,7 +1026,7 @@ class ServiceIdentityExit extends ServiceBase {
         nextProvider: intent.nextProvider,
         oneKeyIdWillBeLoggedOut: shouldLogoutOneKeyId,
       },
-      confirmation: { type: 'keylessRemovalAcknowledgement' },
+      confirmation: await this.prepareKeylessRemovalConfirmation(),
     };
     storeIdentityExitPlan({
       kind: 'malformedKeylessRecovery',
@@ -1143,7 +1168,7 @@ class ServiceIdentityExit extends ServiceBase {
               type: 'recoverMalformedKeyless',
               oneKeyIdWillBeLoggedOut: false,
             },
-      confirmation: { type: 'keylessRemovalAcknowledgement' },
+      confirmation: await this.prepareKeylessRemovalConfirmation(),
     };
     const target = {
       logoutOneKeyId: false as const,
@@ -1245,7 +1270,10 @@ class ServiceIdentityExit extends ServiceBase {
           planId,
           expiresAt: Date.now() + IDENTITY_EXIT_PLAN_TTL_MS,
           presentation: policy.presentation,
-          confirmation: policy.confirmation,
+          confirmation:
+            policy.confirmation.type === 'keylessRemovalAcknowledgement'
+              ? await this.prepareKeylessRemovalConfirmation()
+              : policy.confirmation,
         };
         storeIdentityExitPlan({
           kind: 'standard',
@@ -3143,6 +3171,96 @@ class ServiceIdentityExit extends ServiceBase {
     });
   }
 
+  private async removeConfirmedKeylessWallet(
+    journal: IIdentityExitJournalEntry,
+    wallet: IKeylessRemovalTarget,
+    expectedKeylessRetired: boolean,
+  ): Promise<boolean> {
+    const authorization = {
+      operationId: journal.operationId,
+      lifecycleRevision: journal.expectedLifecycleRevision,
+    };
+    if ('identity' in wallet) {
+      const params = { ...authorization, expectedIdentity: wallet.identity };
+      return this.backgroundApi.serviceAccount.removeKeylessWalletWithCapability(
+        {
+          ...params,
+          expectedKeylessRetired,
+          capability: createKeylessWalletRemovalCapability(params),
+        },
+      );
+    }
+    const params = {
+      ...authorization,
+      expectedFingerprint: wallet.fingerprint,
+    };
+    return this.backgroundApi.serviceAccount.removeMalformedKeylessWalletWithCapability(
+      {
+        ...params,
+        expectedKeylessRetired,
+        capability: createMalformedKeylessWalletRemovalCapability(params),
+      },
+    );
+  }
+
+  private async startConfirmedIdentityExit(
+    journal: IIdentityExitJournalEntry,
+    confirmation: IReadyIdentityExitPlan['confirmation'],
+    wallet: IKeylessRemovalTarget | undefined,
+  ): Promise<Extract<IIdentityExitReceipt, { status: 'blocked' }> | undefined> {
+    const removal = journal.target.removeKeyless ? wallet : undefined;
+    if (journal.target.removeKeyless && !removal) {
+      return {
+        status: 'blocked',
+        code: 'STATE_CHANGED',
+        message: 'The expected Keyless wallet is no longer available.',
+      };
+    }
+    const confirmedRetired =
+      confirmation.type === 'keylessRemovalAcknowledgement' &&
+      confirmation.expectedKeylessRetired === true;
+    const blocked = {
+      status: 'blocked',
+      code: 'STATE_CHANGED',
+      reason: 'keylessRecoveryRetired',
+      message:
+        'Keyless cloud recovery has retired. Reopen the dialog and confirm removal again.',
+    } as const;
+    if (
+      removal &&
+      (await this.isKeylessRecoveryRetired()) &&
+      !confirmedRetired
+    ) {
+      return blocked;
+    }
+
+    markIdentityRecoveryPending(journal.operationId);
+    await this.persistIdentityExitJournalEntry(journal);
+    if (!removal) return undefined;
+
+    // Both the journal write and the final wallet read can outlive the warning.
+    // Only a completed parent deletion may advance this journal to walletRemoved.
+    const warningExpired =
+      !confirmedRetired && (await this.isKeylessRecoveryRetired());
+    if (!warningExpired) {
+      const walletRemoved = await this.removeConfirmedKeylessWallet(
+        journal,
+        removal,
+        confirmedRetired,
+      );
+      if (walletRemoved) return undefined;
+    }
+    const journalRemoved =
+      await this.removeIdentityExitJournalEntryWithOutcomeCheck(journal);
+    if (!journalRemoved) {
+      throw new OneKeyLocalError(
+        'The Keyless removal journal changed before it could be abandoned.',
+      );
+    }
+    markIdentityRecoveryReady(journal.operationId);
+    return blocked;
+  }
+
   private async runMalformedKeylessRecovery(
     storedPlan: IStoredMalformedKeylessRecoveryPlan,
   ): Promise<IIdentityExitReceipt> {
@@ -3192,23 +3310,13 @@ class ServiceIdentityExit extends ServiceBase {
           storedPlan,
           snapshot,
         });
-        markIdentityRecoveryPending(storedPlan.operationId);
-        await this.persistIdentityExitJournalEntry(journal);
-
-        const expectedFingerprint = snapshot.keyless.fingerprint;
-        const capability = createMalformedKeylessWalletRemovalCapability({
-          expectedFingerprint,
-          operationId: storedPlan.operationId,
-          lifecycleRevision: snapshot.lifecycleRevision,
-        });
-        await this.backgroundApi.serviceAccount.removeMalformedKeylessWalletWithCapability(
-          {
-            capability,
-            expectedFingerprint,
-            operationId: storedPlan.operationId,
-            lifecycleRevision: snapshot.lifecycleRevision,
-          },
+        const blocked = await this.startConfirmedIdentityExit(
+          journal,
+          storedPlan.publicPlan.confirmation,
+          snapshot.keyless,
         );
+        if (blocked) return blocked;
+
         journal = {
           ...journal,
           status: 'walletRemoved',
@@ -3317,40 +3425,13 @@ class ServiceIdentityExit extends ServiceBase {
           storedPlan,
           snapshot,
         });
-        markIdentityRecoveryPending(storedPlan.operationId);
-        await this.persistIdentityExitJournalEntry(journal);
+        const blocked = await this.startConfirmedIdentityExit(
+          journal,
+          storedPlan.publicPlan.confirmation,
+          snapshot.keyless,
+        );
+        if (blocked) return blocked;
 
-        if (snapshot.keyless.type === 'valid') {
-          const expectedIdentity = snapshot.keyless.identity;
-          const capability = createKeylessWalletRemovalCapability({
-            expectedIdentity,
-            operationId: storedPlan.operationId,
-            lifecycleRevision: snapshot.lifecycleRevision,
-          });
-          await this.backgroundApi.serviceAccount.removeKeylessWalletWithCapability(
-            {
-              capability,
-              expectedIdentity,
-              operationId: storedPlan.operationId,
-              lifecycleRevision: snapshot.lifecycleRevision,
-            },
-          );
-        } else {
-          const expectedFingerprint = snapshot.keyless.fingerprint;
-          const capability = createMalformedKeylessWalletRemovalCapability({
-            expectedFingerprint,
-            operationId: storedPlan.operationId,
-            lifecycleRevision: snapshot.lifecycleRevision,
-          });
-          await this.backgroundApi.serviceAccount.removeMalformedKeylessWalletWithCapability(
-            {
-              capability,
-              expectedFingerprint,
-              operationId: storedPlan.operationId,
-              lifecycleRevision: snapshot.lifecycleRevision,
-            },
-          );
-        }
         journal = {
           ...journal,
           status: 'walletRemoved',
@@ -3511,37 +3592,23 @@ class ServiceIdentityExit extends ServiceBase {
         }
 
         let journal = this.buildJournalEntry({ storedPlan, snapshot });
-        markIdentityRecoveryPending(storedPlan.operationId);
-        await this.persistIdentityExitJournalEntry(journal);
+        const blocked = await this.startConfirmedIdentityExit(
+          journal,
+          storedPlan.publicPlan.confirmation,
+          snapshot.keyless.type === 'present'
+            ? {
+                identity: {
+                  walletId: snapshot.keyless.walletId,
+                  keylessOwnerId: snapshot.keyless.ownerId,
+                  keylessProvider: snapshot.keyless.provider,
+                  socialUserIdHash: snapshot.keyless.socialUserIdHash,
+                },
+              }
+            : undefined,
+        );
+        if (blocked) return blocked;
 
         if (storedPlan.target.removeKeyless) {
-          if (snapshot.keyless.type !== 'present') {
-            return {
-              status: 'blocked',
-              code: 'STATE_CHANGED',
-              // TODO: i18n
-              message: 'The expected Keyless wallet is no longer available.',
-            };
-          }
-          const expectedIdentity: IKeylessWalletRemovalIdentity = {
-            walletId: snapshot.keyless.walletId,
-            keylessOwnerId: snapshot.keyless.ownerId,
-            keylessProvider: snapshot.keyless.provider,
-            socialUserIdHash: snapshot.keyless.socialUserIdHash,
-          };
-          const capability = createKeylessWalletRemovalCapability({
-            expectedIdentity,
-            operationId: storedPlan.operationId,
-            lifecycleRevision: snapshot.lifecycleRevision,
-          });
-          await this.backgroundApi.serviceAccount.removeKeylessWalletWithCapability(
-            {
-              capability,
-              expectedIdentity,
-              operationId: storedPlan.operationId,
-              lifecycleRevision: snapshot.lifecycleRevision,
-            },
-          );
           journal = {
             ...journal,
             status: 'walletRemoved',

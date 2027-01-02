@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { useCallback, useMemo } from 'react';
+import { useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -12,7 +12,6 @@ import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accoun
 import { useTokenListStateAtom } from '@onekeyhq/kit/src/states/jotai/contexts/tokenList';
 import { useHomeTokenListSnapshot } from '@onekeyhq/kit/src/states/jotai/contexts/tokenList/cells';
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
-import { shouldBlockBotWalletReceive } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
 import { WALLET_TYPE_WATCHING } from '@onekeyhq/shared/src/consts/dbConsts';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IWalletActionBaseParams } from '@onekeyhq/shared/src/logger/scopes/wallet/scenes/walletActions';
@@ -64,20 +63,12 @@ function WalletActionReceive({
     map,
   } = useHomeTokenListSnapshot();
   const [tokenListState] = useTokenListStateAtom();
-  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
-    useBotWalletDeactivatedStatus({
-      walletId: wallet?.id,
-    });
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: wallet?.id,
+  });
 
-  const isReceiveDisabled = useMemo(() => {
-    if (wallet?.type === WALLET_TYPE_WATCHING) {
-      return true;
-    }
-    return shouldBlockBotWalletReceive({
-      isBotWallet,
-      isBotWalletDeactivated,
-    });
-  }, [wallet?.type, isBotWallet, isBotWalletDeactivated]);
+  const isReceiveDisabled =
+    wallet?.type === WALLET_TYPE_WATCHING || !!blockReason;
 
   const { handleOnReceive } = useReceiveToken({
     accountId: account?.id ?? '',
@@ -95,17 +86,8 @@ function WalletActionReceive({
 
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
   const handleReceiveOnPress = useCallback(async () => {
-    if (
-      shouldBlockBotWalletReceive({
-        isBotWallet,
-        isBotWalletDeactivated,
-      })
-    ) {
-      if (isKeylessSunsetWallet) {
-        showBotWalletDisabledToast('receive', { isKeylessSunset: true });
-      } else {
-        showBotWalletDisabledToast('receive');
-      }
+    if (blockReason) {
+      showBotWalletDisabledToast('receive', blockReason);
       return;
     }
 
@@ -150,9 +132,7 @@ function WalletActionReceive({
     wallet?.type,
     network?.id,
     network?.isAllNetworks,
-    isBotWallet,
-    isBotWalletDeactivated,
-    isKeylessSunsetWallet,
+    blockReason,
     source,
     variant,
     isSoftwareWalletOnlyUser,
@@ -165,7 +145,7 @@ function WalletActionReceive({
   if (renderTrigger) {
     return renderTrigger({
       disabled: customization?.disabled ?? isReceiveDisabled,
-      allowPressWhenDisabled: isBotWalletDeactivated,
+      allowPressWhenDisabled: !!blockReason,
       onPress: handleReceiveOnPress,
     });
   }
@@ -173,7 +153,7 @@ function WalletActionReceive({
   return (
     <RawActions.Receive
       disabled={customization?.disabled ?? isReceiveDisabled}
-      allowPressWhenDisabled={isBotWalletDeactivated}
+      allowPressWhenDisabled={!!blockReason}
       highlighted={Boolean(highlighted && !isReceiveDisabled)}
       onPress={handleReceiveOnPress}
       label={

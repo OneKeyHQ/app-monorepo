@@ -3,38 +3,19 @@ import {
   cloneElement,
   isValidElement,
   useCallback,
-  useRef,
   useState,
 } from 'react';
 import type { ComponentProps, ReactElement, ReactNode } from 'react';
 
 import { Switch } from '@onekeyhq/components';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
-import appStorage from '@onekeyhq/shared/src/storage/appStorage';
-import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorage';
 
 import { SectionFieldItem } from './SectionFieldItem';
 import { SectionPressItem } from './SectionPressItem';
 
-const storageKey = EAppSyncStorageKeys.onekey_dev_settings_recent_items;
 const limit = 5;
-
-function loadRecentIds(): string[] {
-  try {
-    const raw = appStorage.syncStorage.getString(storageKey);
-    const ids: unknown = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(ids)) {
-      return [
-        ...new Set(
-          ids.filter((id): id is string => typeof id === 'string' && !!id),
-        ),
-      ].slice(0, limit);
-    }
-  } catch {
-    // Settings remain usable with malformed or unavailable local storage.
-  }
-  return [];
-}
+// Keep only row IDs for the lifetime of this UI runtime, across page visits.
+let recentIds: string[] = [];
 
 type IPress = ComponentProps<typeof SectionPressItem>;
 type IField = ComponentProps<typeof SectionFieldItem>;
@@ -46,26 +27,18 @@ function recentTestId(testID?: string) {
 // Inspect only the rows declared in the currently available sections. Reuse the
 // live elements, including their validation and visibility rules, on each render.
 export function useDevSettingsRecentItems(children: ReactNode) {
-  const [ids, setIds] = useState(loadRecentIds);
-  const current = useRef(ids);
+  const [ids, setIds] = useState(recentIds);
   // Uncontrolled switches otherwise keep two independent values in the
   // original section and the recent shortcut. Never persist these values.
   const [localValues, setLocalValues] = useState<Record<string, boolean>>({});
   const record = useCallback((id: string) => {
-    if (current.current[0] === id) return;
-    const next = [id, ...current.current.filter((key) => key !== id)].slice(
-      0,
-      limit,
-    );
-    current.current = next;
-    setIds(next);
-    try {
-      void appStorage.syncStorage
-        .set(storageKey, JSON.stringify(next))
-        ?.catch(() => undefined);
-    } catch {
-      // A storage failure must never prevent the original action.
+    if (recentIds[0] !== id) {
+      recentIds = [id, ...recentIds.filter((key) => key !== id)].slice(
+        0,
+        limit,
+      );
     }
+    setIds(recentIds);
   }, []);
 
   const available = new Map<string, ReactElement>();

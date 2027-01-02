@@ -22,7 +22,7 @@ import {
   useMedia,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { useKeylessWalletCreationIsEnabled } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
 import { WalletAvatar } from '@onekeyhq/kit/src/components/WalletAvatar/WalletAvatar';
@@ -265,7 +265,10 @@ function AppDataSection({
 
   const intl = useIntl();
   const navigation = useAppNavigation();
-  const isKeylessWalletEnabled = useKeylessWalletCreationIsEnabled();
+  const { isSunset, canCreate: isKeylessWalletEnabled } = useKeylessSunset();
+  // The chooser and migration dialogs can outlive a change of phase.
+  const keylessEnabledRef = useRef(isKeylessWalletEnabled);
+  keylessEnabledRef.current = isKeylessWalletEnabled;
   const { loginOneKeyId } = useOneKeyAuth();
 
   // Fetch keyless wallet existence + info in one call to avoid loading flash
@@ -285,7 +288,7 @@ function AppDataSection({
     ]);
 
   const kwExists = isKeylessWalletEnabled && !!keylessWalletResult?.exists;
-  const keylessWallet = keylessWalletResult?.wallet;
+  const keylessWallet = kwExists ? keylessWalletResult?.wallet : undefined;
   const hardwareKey = useHardwareCloudSyncKey();
   const hardwareSource = hardwareKey.source;
   const canEnableSync = isKeylessWalletEnabled || hardwareKey.supported;
@@ -294,11 +297,14 @@ function AppDataSection({
 
   // Scenario derivation (7 states, priority: 4 > 5 > 3 > 7 > 2 > 6 > 1)
   // Scenarios 1/2/5/6 depend on kwExists, so skip them while loading to avoid flash
+  // Hardware shares the Keyless toggle. Ignore a stale software flag while
+  // background sunset cleanup is still pending.
+  const isKwSyncEnabled =
+    !!config.isCloudSyncEnabledKeyless && (!isSunset || !!hardwareSource);
   const hasConflictingCloudSyncModes =
-    !!config.isCloudSyncEnabled && !!config.isCloudSyncEnabledKeyless;
+    !!config.isCloudSyncEnabled && isKwSyncEnabled;
   const isActiveIdUser =
     !!config.isCloudSyncEnabled && !hasConflictingCloudSyncModes; // Scenario 4
-  const isKwSyncEnabled = !!config.isCloudSyncEnabledKeyless;
   const isKwRemovedWhileSyncOn = !kwLoading && isKwSyncEnabled && !hasSyncKey; // Scenario 5
   const isActiveKwUser =
     !kwLoading && isKwSyncEnabled && !isKwRemovedWhileSyncOn; // Scenario 3
@@ -324,8 +330,10 @@ function AppDataSection({
     !isKwSyncEnabled &&
     canEnableSync &&
     // A supported hardware key can enable sync without an existing wallet.
-    (hasSyncKey || (hardwareKey.supported && !hasUsedKeylessSyncBefore)); // Scenario 2
+    (hasSyncKey ||
+      (hardwareKey.supported && (isSunset || !hasUsedKeylessSyncBefore))); // Scenario 2
   const isFormerKwUserNoKw =
+    !isSunset &&
     !kwLoading &&
     !isActiveIdUser &&
     !isKwSyncEnabled &&
@@ -419,7 +427,7 @@ function AppDataSection({
 
   // Navigate to KW creation flow (Scenario 1)
   const handleCreateKeylessWallet = useCallback(() => {
-    if (!isKeylessWalletEnabled) return;
+    if (!keylessEnabledRef.current) return;
     const onboardingParams = {
       screen: EOnboardingV2Routes.OnboardingV2,
       params: {
@@ -443,7 +451,7 @@ function AppDataSection({
     }
 
     navigation.navigate(ERootRoutes.Onboarding, onboardingParams);
-  }, [isKeylessWalletEnabled, navigation]);
+  }, [navigation]);
 
   // Migrate ID → Keyless (Scenario 4 "Switch Now")
   const handleMigrateToKeyless = useCallback(async () => {
@@ -463,6 +471,7 @@ function AppDataSection({
           id: ETranslations.create_and_switch__action,
         }),
         onConfirm: async () => {
+          if (!keylessEnabledRef.current) return;
           await backgroundApiProxy.serviceKeylessCloudSync.setPendingAutoEnableCloudSyncKeyless(
             true,
           );
@@ -529,7 +538,7 @@ function AppDataSection({
       }
       if (choice !== 'keyless') return;
     }
-    if (!isKeylessWalletEnabled) return;
+    if (!keylessEnabledRef.current) return;
     if (!kwExists) {
       await backgroundApiProxy.serviceKeylessCloudSync.setPendingAutoEnableCloudSyncKeyless(
         true,
@@ -538,7 +547,9 @@ function AppDataSection({
       return;
     }
     if (hardwareSource) {
-      await backgroundApiProxy.serviceKeylessCloudSync.selectKeylessCloudSyncKey();
+      const selected =
+        await backgroundApiProxy.serviceKeylessCloudSync.selectKeylessCloudSyncKey();
+      if (!selected || !keylessEnabledRef.current) return;
     }
     await handleToggleKeylessSync(true);
   }, [

@@ -6,8 +6,6 @@ import { fireEvent, render, within } from '@testing-library/react';
 
 import { Switch } from '@onekeyhq/components';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorage';
 
 import { SectionFieldItem } from './SectionFieldItem';
 import { SectionPressItem } from './SectionPressItem';
@@ -123,57 +121,49 @@ function Settings({ gallery = true, open = mockOpen, searching = false } = {}) {
 describe('Dev Mode recent items', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockSet.mockReset();
-    mockGet.mockReset();
   });
 
   it('records presses and applied changes, moves repeats to the top, and reuses the current handlers', () => {
     const view = render(<Settings />);
     const all = within(view.getByTestId('all'));
     const recent = within(view.getByTestId('recent'));
+    const recentActions = () =>
+      recent
+        .getAllByRole('button', { name: /^(Gallery|Phase)$/ })
+        .map((item) => item.textContent);
     fireEvent.click(all.getByText('Device-only info'));
-    expect(mockSet).not.toHaveBeenCalled();
+    expect(recent.queryByText('Device-only info')).toBeNull();
     fireEvent.click(all.getByText('Gallery'));
     fireEvent.click(all.getByText('Phase'));
     expect(mockChange).toHaveBeenCalledWith('changed');
-    expect(
-      recent.getAllByRole('button').map((item) => item.textContent),
-    ).toEqual(['Phase', 'Gallery']);
+    expect(recentActions()).toEqual(['Phase', 'Gallery']);
     expect(view.getAllByTestId('gallery')).toHaveLength(1);
     const nextOpen = jest.fn();
     view.rerender(<Settings open={nextOpen} />);
     fireEvent.click(recent.getByText('Gallery'));
     expect(mockOpen).toHaveBeenCalledTimes(1);
     expect(nextOpen).toHaveBeenCalledTimes(1);
-    expect(
-      recent.getAllByRole('button').map((item) => item.textContent),
-    ).toEqual(['Gallery', 'Phase']);
+    expect(recentActions()).toEqual(['Gallery', 'Phase']);
     expect(all.getByText('Gallery')).toBeTruthy();
-    expect(mockSet).toHaveBeenLastCalledWith(
-      EAppSyncStorageKeys.onekey_dev_settings_recent_items,
-      expect.any(String),
-    );
-    const raw = String(mockSet.mock.calls.at(-1)?.[1]);
-    expect(raw).not.toContain('changed');
-    expect(raw).not.toContain('Device-only info');
     view.unmount();
-    mockGet.mockReturnValue(raw);
     const restored = render(<Settings gallery={false} />);
     const top = within(restored.getByTestId('recent'));
     expect(top.queryByText('Gallery')).toBeNull();
     expect(top.getByText('Phase')).toBeTruthy();
     expect(mockChange).toHaveBeenCalledTimes(1);
+    expect(mockGet).not.toHaveBeenCalled();
+    expect(mockSet).not.toHaveBeenCalled();
   });
 
   it('records actions while searching and keeps only five unique entries across visits', () => {
-    mockGet.mockReturnValue('{invalid');
     const view = render(<Settings searching />);
     for (let i = 0; i < 6; i += 1)
       fireEvent.click(view.getByText(`Panel ${i}`));
     expect(view.getByTestId('recent').children).toHaveLength(0);
-    view.rerender(<Settings />);
+    view.unmount();
+    const next = render(<Settings />);
     expect(
-      within(view.getByTestId('recent'))
+      within(next.getByTestId('recent'))
         .getAllByRole('button')
         .map((item) => item.textContent),
     ).toEqual(['Panel 5', 'Panel 4', 'Panel 3', 'Panel 2', 'Panel 1']);
@@ -192,20 +182,5 @@ describe('Dev Mode recent items', () => {
     expect(original().checked).toBe(false);
     expect(recent().checked).toBe(false);
     expect(mockChange.mock.calls).toEqual([[true], [false]]);
-  });
-
-  it('leaves the action usable even if local storage is unavailable', () => {
-    mockGet.mockImplementation(() => {
-      throw new OneKeyLocalError('unavailable');
-    });
-    mockSet.mockImplementation(() => {
-      throw new OneKeyLocalError('unavailable');
-    });
-    const view = render(<Settings />);
-    fireEvent.click(view.getByText('Gallery'));
-    expect(mockOpen).toHaveBeenCalledTimes(1);
-    expect(
-      within(view.getByTestId('recent')).getByText('Gallery'),
-    ).toBeTruthy();
   });
 });

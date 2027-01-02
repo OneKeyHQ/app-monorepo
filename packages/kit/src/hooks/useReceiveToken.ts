@@ -23,10 +23,9 @@ import type {
 } from '@onekeyhq/shared/types/token';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
-import { useKeylessWalletIsSunset } from '../components/KeylessWallet/useKeylessWallet';
+import { useKeylessSunset } from '../components/KeylessWallet/useKeylessSunset';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '../components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
-import { showKeylessSunsetDisabledToast } from '../utils/botWalletDisabledToast';
-import { buildReceiveNetworkSecondaryTab } from '../views/Receive/components/ReceiveNetworkList';
+import { showBotWalletDisabledToast } from '../utils/botWalletDisabledToast';
 
 import { useAccountData } from './useAccountData';
 
@@ -57,7 +56,7 @@ function useReceiveToken({
   localWalletAddressForm?: 'public' | 'private';
 }) {
   const intl = useIntl();
-  const isKeylessSunset = useKeylessWalletIsSunset();
+  const { isSunset: isKeylessSunset } = useKeylessSunset();
   const {
     vaultSettings,
     account: _account,
@@ -100,7 +99,7 @@ function useReceiveToken({
         isKeylessSunset &&
         (wallet?.isKeyless || accountUtils.isKeylessWallet({ walletId }))
       ) {
-        showKeylessSunsetDisabledToast('receive');
+        showBotWalletDisabledToast('receive', 'keylessSunset');
         return;
       }
       if (
@@ -233,40 +232,41 @@ function useReceiveToken({
 
         // Main Receive under All Networks gets the Tokens | Networks layout;
         // single-network scope and exchange deposits keep today's token list.
-        const secondaryTab =
+        const networkList =
           !exchangeSource && isAllNetworksMode
-            ? buildReceiveNetworkSecondaryTab({
-                intl,
-                walletId,
-                indexedAccountId,
-                accountId,
-                walletType: wallet?.type,
-                onSelectNetwork: ({
-                  network: selectedNetwork,
-                  accountId: selectedAccountId,
-                }: IReceiveNetworkSelection) => {
-                  navigation.push(EModalReceiveRoutes.ReceiveToken, {
-                    networkId: selectedNetwork.id,
-                    accountId: selectedAccountId,
-                    walletId,
-                    indexedAccountId,
-                    switchEntry: 'network',
-                    allowAddressTypeMenu: true,
-                    source: 'network',
-                    isAllNetworksMode,
-                  });
-                },
-                onSelectLightning: ({
-                  network: selectedNetwork,
-                  accountId: selectedAccountId,
-                }: IReceiveNetworkSelection) => {
-                  navigation.push(EModalReceiveRoutes.CreateInvoice, {
-                    networkId: selectedNetwork.id,
-                    accountId: selectedAccountId,
-                  });
-                },
-              })
+            ? await import('../views/Receive/components/ReceiveNetworkList')
             : undefined;
+        const secondaryTab = networkList?.buildReceiveNetworkSecondaryTab({
+          intl,
+          walletId,
+          indexedAccountId,
+          accountId,
+          walletType: wallet?.type,
+          onSelectNetwork: ({
+            network: selectedNetwork,
+            accountId: selectedAccountId,
+          }: IReceiveNetworkSelection) => {
+            navigation.push(EModalReceiveRoutes.ReceiveToken, {
+              networkId: selectedNetwork.id,
+              accountId: selectedAccountId,
+              walletId,
+              indexedAccountId,
+              switchEntry: 'network',
+              allowAddressTypeMenu: true,
+              source: 'network',
+              isAllNetworksMode,
+            });
+          },
+          onSelectLightning: ({
+            network: selectedNetwork,
+            accountId: selectedAccountId,
+          }: IReceiveNetworkSelection) => {
+            navigation.push(EModalReceiveRoutes.CreateInvoice, {
+              networkId: selectedNetwork.id,
+              accountId: selectedAccountId,
+            });
+          },
+        });
 
         const params = {
           allAggregateTokenMap,

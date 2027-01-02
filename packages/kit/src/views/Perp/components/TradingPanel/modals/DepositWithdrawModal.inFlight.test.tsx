@@ -308,8 +308,16 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     return mockBackground;
   },
 }));
+jest.mock('../../../hooks/useEnableTradingWithDepositFallback', () => ({}));
+jest.mock('./EnableTradingStepsDialog', () => ({}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore', () => ({
+  jotaiDefaultStore: { get: () => mockAccount.get() },
+}));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
-  perpsActiveAccountAtom: { get: async () => mockAccount.get() },
+  perpsActiveAccountAtom: {
+    atom: () => 'perps',
+    get: async () => mockAccount.get(),
+  },
   usePerpsActiveAccountAtom: () => mockAccount.use(),
   usePerpsAbstractionModeAtom: () => [undefined],
   usePerpsDepositTokensAtom: () => mockTokens.use(),

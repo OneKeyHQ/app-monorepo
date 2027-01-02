@@ -11,14 +11,31 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
+import { showBotWalletDisabledToast } from '../utils/botWalletDisabledToast';
+
 import { useReceiveToken } from './useReceiveToken';
 
 const mockPush = jest.fn();
 const mockPushModal = jest.fn();
+const mockIsSunset = jest.fn(() => false);
+const mockLoadNetworkList = jest.fn();
+const mockBuildNetworkTab = jest.fn(() => ({ label: 'Networks' }));
 let mockVaultSettings: {
   isSingleToken?: boolean;
   mergeDeriveAssetsEnabled?: boolean;
 } = {};
+
+// The recovery guard reads a non-persisted atom from the real Jotai store.
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/jotaiStorage', () => ({
+  globalJotaiStorageReadyHandler: { ready: Promise.resolve() },
+}));
+
+jest.mock('../components/KeylessWallet/useKeylessSunset', () => ({
+  useKeylessSunset: () => ({ isSunset: mockIsSunset() }),
+}));
+jest.mock('../utils/botWalletDisabledToast', () => ({
+  showBotWalletDisabledToast: jest.fn(),
+}));
 
 jest.mock(
   '@onekeyhq/shared/src/errors/utils/localSecretEnvelopeErrorData',
@@ -59,6 +76,8 @@ jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
   __esModule: true,
   default: {
     isOthersWallet: () => false,
+    isKeylessWallet: ({ walletId }: { walletId?: string }) =>
+      Boolean(walletId?.startsWith('hd-keyless-')),
     isHdWallet: ({ walletId }: { walletId?: string }) =>
       Boolean(walletId?.startsWith('hd-')),
     isImportedAccount: ({ accountId }: { accountId?: string }) =>
@@ -84,9 +103,10 @@ jest.mock('../background/instance/backgroundApiProxy', () => ({
   },
 }));
 
-jest.mock('../views/Receive/components/ReceiveNetworkList', () => ({
-  buildReceiveNetworkSecondaryTab: jest.fn(),
-}));
+jest.mock('../views/Receive/components/ReceiveNetworkList', () => {
+  mockLoadNetworkList();
+  return { buildReceiveNetworkSecondaryTab: mockBuildNetworkTab };
+});
 
 jest.mock('./useAccountData', () => ({
   useAccountData: () => ({
@@ -118,6 +138,24 @@ describe('useReceiveToken direct-to-QR switch opt-in', () => {
     mockPush.mockReset();
     mockPushModal.mockReset();
     mockVaultSettings = {};
+  });
+
+  it('blocks a sunset Keyless wallet before opening the receive selector', async () => {
+    mockIsSunset.mockReturnValueOnce(true);
+    const { result } = renderReceive({
+      walletId: 'hd-keyless-1',
+      accountId: 'hd-keyless-1--btc',
+      indexedAccountId: 'hd-keyless-1--0',
+    });
+    await act(async () => {
+      await result.current.handleOnReceive({ useSelector: true });
+    });
+    expect(showBotWalletDisabledToast).toHaveBeenCalledWith(
+      'receive',
+      'keylessSunset',
+    );
+    expect(mockPushModal).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it('forwards the opt-in on the multi-derive path under All Networks', async () => {
@@ -201,7 +239,29 @@ describe('useReceiveToken token list selection', () => {
   beforeEach(() => {
     mockPush.mockReset();
     mockPushModal.mockReset();
+    mockBuildNetworkTab.mockClear();
     mockVaultSettings = {};
+  });
+
+  it('loads the network tab only when the All Networks token list opens', async () => {
+    const single = renderReceive();
+    const all = renderReceive({ isAllNetworks: true });
+    await act(async () => {
+      await single.result.current.handleOnReceive({});
+      await all.result.current.handleOnReceive({ token: TOKEN });
+    });
+    expect(mockLoadNetworkList).not.toHaveBeenCalled();
+    expect(mockBuildNetworkTab).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await all.result.current.handleOnReceive({});
+    });
+    expect(mockLoadNetworkList).toHaveBeenCalledTimes(1);
+    expect(mockBuildNetworkTab).toHaveBeenCalledTimes(1);
+    expect(mockPushModal).toHaveBeenLastCalledWith('ReceiveModal', {
+      screen: 'ReceiveSelectToken',
+      params: expect.objectContaining({ secondaryTab: { label: 'Networks' } }),
+    });
   });
 
   it('leaves the group of a row picked without group context for the QR page to resolve', async () => {

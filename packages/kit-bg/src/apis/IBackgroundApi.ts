@@ -289,7 +289,7 @@ export interface IBackgroundApi extends IBackgroundApiBridge {
   serviceHyperliquidWallet: ServiceHyperliquidWallet;
   serviceHyperliquidSubscription: ServiceHyperliquidSubscription;
 
-  serviceKeylessWallet: ServiceKeylessWallet;
+  serviceKeylessWallet: ILazyServiceProxy<ServiceKeylessWallet>;
   serviceKeylessMigration: ILazyServiceProxy<ServiceKeylessMigration>;
 
   serviceIpTable: ServiceIpTable;

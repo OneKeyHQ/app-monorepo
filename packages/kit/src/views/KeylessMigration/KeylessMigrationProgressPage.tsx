@@ -53,6 +53,11 @@ type IPreviewRoute = RouteProp<
   EAccountManagerStacksRoutes.KeylessMigrationPreview
 >;
 
+type IScanRoute = RouteProp<
+  IAccountManagerStacksParamList,
+  EAccountManagerStacksRoutes.KeylessMigrationScanning
+>;
+
 type IReviewStep =
   | {
       nativeConfirmation: NonNullable<
@@ -459,6 +464,20 @@ export function KeylessMigrationProgressPage() {
         remainingCount={remainingNetworkIds?.length ?? 0}
         onScanRemaining={() => {
           if (!remainingNetworkIds?.length) return;
+          const scan = reactNavigation
+            .getState()
+            .routes.filter(
+              (item): item is IScanRoute =>
+                item.name ===
+                EAccountManagerStacksRoutes.KeylessMigrationScanning,
+            )
+            .findLast(
+              ({ params }) =>
+                params.sourceWalletId === sourceWalletId &&
+                params.targetWalletId === targetWalletId &&
+                (!params.targetIndexedAccountId ||
+                  params.targetIndexedAccountId === targetIndexedAccountId),
+            );
           navigation.replace(
             EAccountManagerStacksRoutes.KeylessMigrationScanning,
             {
@@ -467,6 +486,8 @@ export function KeylessMigrationProgressPage() {
               networkIds: remainingNetworkIds,
               fullNetworkIds: networkIds,
               scanRemainingOnly: true,
+              skipAutoCreateMissingAccounts:
+                scan?.params.skipAutoCreateMissingAccounts,
               targetWalletId,
               targetIndexedAccountId,
             },

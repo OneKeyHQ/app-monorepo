@@ -31,6 +31,10 @@ describe('moduleIdRegistry', () => {
   it.each([
     'packages/kit/src/components/AppUpdate/openDesktopUpdateDetails.ts',
     'packages/kit/src/components/AppUpdate/useDesktopUpdateHandoff.ts',
+    'packages/kit/src/components/KeylessWallet/keylessSunsetNotice.ts',
+    'packages/kit/src/views/KeylessMigration/KeylessMigrationExitPrevent.tsx',
+    'packages/kit/src/views/KeylessMigration/openKeylessMigration.ts',
+    'packages/kit-bg/src/services/ServiceKeylessMigration/ServiceKeylessMigration.ts',
     'packages/kit-bg/src/services/ServiceNotification/NotificationClickDelivery.ts',
     'packages/kit/src/components/StockTokenDividend/index.tsx',
     'packages/kit/src/components/StockTokenDividend/multiplierChange.ts',

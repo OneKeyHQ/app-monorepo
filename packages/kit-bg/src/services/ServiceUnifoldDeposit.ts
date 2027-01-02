@@ -19,6 +19,7 @@ import type { IApiClientResponse } from '@onekeyhq/shared/types/endpoint';
 import type { IHex } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid/types';
 import {
+  UNIFOLD_ERROR_CODE_FEATURE_DISABLED,
   UNIFOLD_ERROR_CODE_LOCAL_ACTIVATION_UNAVAILABLE,
   UNIFOLD_ERROR_CODE_LOCAL_INVALID_DEPOSIT_ADDRESS_RESPONSE,
   UNIFOLD_ERROR_CODE_LOCAL_RECIPIENT_MISMATCH,
@@ -41,6 +42,7 @@ import {
   perpsUnifoldActiveRecipientAtom,
   perpsUnifoldDepositTrackingAtom,
 } from '../states/jotai/atoms';
+import { checkKeylessActive } from '../utils/keylessSunset';
 
 import ServiceBase from './ServiceBase';
 import { invalidateUserAbstractionRawCache } from './ServiceHyperLiquid/userAbstractionCache';
@@ -480,8 +482,9 @@ export default class ServiceUnifoldDeposit extends ServiceBase {
   //
   // Missing state fails closed: an IPC caller cannot substitute its own
   // recipient when bg has no independent account identity to compare against.
-  private async assertRecipientIsActivePerpsAccount(recipientAddress: string) {
-    const { accountAddress } = await perpsUnifoldActiveRecipientAtom.get();
+  private async getActiveRecipientForDeposit(recipientAddress: string) {
+    const { accountAddress, isKeyless } =
+      await perpsUnifoldActiveRecipientAtom.get();
     if (
       !accountAddress ||
       accountAddress.toLowerCase() !== recipientAddress.toLowerCase()
@@ -489,6 +492,25 @@ export default class ServiceUnifoldDeposit extends ServiceBase {
       throw new OneKeyError({
         message: 'Unifold recipient is not the active perps account',
         code: UNIFOLD_ERROR_CODE_LOCAL_RECIPIENT_MISMATCH,
+        autoToast: false,
+      });
+    }
+    return { isKeyless };
+  }
+
+  private async assertRecipientIsActivePerpsAccount(recipientAddress: string) {
+    const { isKeyless } =
+      await this.getActiveRecipientForDeposit(recipientAddress);
+    // Pre-OTA snapshots have only the address. Until the background publishes
+    // the account type, an address alone cannot authorize a sunset deposit.
+    if (isKeyless === false) return;
+    const active = await checkKeylessActive(this.backgroundApi.serviceSetting);
+    // The same address can move to a regular wallet during the phase read.
+    const current = await this.getActiveRecipientForDeposit(recipientAddress);
+    if (current.isKeyless !== false && !active) {
+      throw new OneKeyError({
+        message: 'Keyless deposits are unavailable',
+        code: UNIFOLD_ERROR_CODE_FEATURE_DISABLED,
         autoToast: false,
       });
     }

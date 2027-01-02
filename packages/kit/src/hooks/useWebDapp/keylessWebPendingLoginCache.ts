@@ -6,6 +6,14 @@ import {
 } from '@onekeyhq/shared/src/keylessWallet/keylessWebTypes';
 
 let pendingLoginCache: IKeylessPendingLogin | undefined;
+let loginGeneration = 0;
+
+// Older extension alerts can omit the provider and have no pending login.
+// They still belong to the current login attempt, including its cancellation.
+function captureKeylessLoginGuard() {
+  const generation = loginGeneration;
+  return () => generation === loginGeneration;
+}
 
 function isExpiredPendingLogin(pendingLogin?: IKeylessPendingLogin) {
   if (!pendingLogin) {
@@ -23,6 +31,7 @@ function readKeylessPendingLogin(): IKeylessPendingLogin | undefined {
 }
 
 function writeKeylessPendingLogin(pendingLogin: IKeylessPendingLogin) {
+  loginGeneration += 1;
   pendingLoginCache = pendingLogin;
 }
 
@@ -72,10 +81,12 @@ function clearKeylessPendingLogin(options?: { nonce?: string }) {
   if (options?.nonce && pendingLogin?.nonce !== options.nonce) {
     return;
   }
+  loginGeneration += 1;
   pendingLoginCache = undefined;
 }
 
 const keylessWebPendingLoginCache = {
+  captureKeylessLoginGuard,
   readKeylessPendingLogin,
   writeKeylessPendingLogin,
   createKeylessPendingLogin,

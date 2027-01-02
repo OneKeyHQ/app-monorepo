@@ -45,6 +45,9 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 jest.mock(
   '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless',
   () => ({
+    ...jest.requireActual<
+      typeof import('@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless')
+    >('@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless'),
     tryOpenHeadlessBuy: (...args: unknown[]) => mockTryOpenHeadlessBuy(...args),
   }),
 );

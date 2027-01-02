@@ -2,18 +2,28 @@
 const util = require('node:util');
 
 const { defaults } = require('jest-config');
+
+const {
+  getWorktreeCacheSuffix,
+} = require('./development/scripts/worktree-cache');
+
 const exec = util.promisify(require('node:child_process').exec);
 
 module.exports = async () => {
   const { stdout } = await exec('yarn config get cacheFolder');
   const cacheDirectory = stdout.trim().replace('\n', '');
+  const isCI = Boolean(process.env.CI);
+  const suffix = getWorktreeCacheSuffix(__dirname, isCI);
+  const htmlReport = isCI || process.env.JEST_HTML_REPORTER === '1';
   return {
     // https://jestjs.io/docs/configuration#maxconcurrency-number
     maxConcurrency: 1,
     maxWorkers: 1,
     // Recycle workers after heavy suites so V8 coverage + module graphs do not
     // accumulate indefinitely across long sharded CI runs on 16 GB runners.
-    workerIdleMemoryLimit: '1536MB',
+    workerIdleMemoryLimit: isCI
+      ? '1536MB'
+      : process.env.JEST_WORKER_IDLE_MEMORY_LIMIT || '1024MB',
     // @swc/jest, react-native, jest-expo, jest-expo/web,
     preset: 'jest-expo/web', // require *.web.ts, do not require *.native.ts
     coverageProvider: 'v8',
@@ -36,7 +46,7 @@ module.exports = async () => {
         functions: 10,
       },
     },
-    cacheDirectory: `${cacheDirectory}/.app-mono-jest-cache`,
+    cacheDirectory: `${cacheDirectory}/.app-mono-jest-cache${suffix}`,
     setupFilesAfterEnv: [
       './jest-setup.js',
       './node_modules/react-native-gesture-handler/jestSetup.js',
@@ -136,15 +146,15 @@ module.exports = async () => {
         },
       ],
     },
-    reporters: [
-      'default',
-      [
-        './node_modules/jest-html-reporter',
-        {
-          'pageTitle': 'Jest UnitTest Report',
-        },
-      ],
-    ],
+    reporters: htmlReport
+      ? [
+          'default',
+          [
+            './node_modules/jest-html-reporter',
+            { pageTitle: 'Jest UnitTest Report' },
+          ],
+        ]
+      : ['default'],
     modulePathIgnorePatterns: [
       '<rootDir>/.claude/worktrees/',
       // Disposable repo clones created by the render-baseline e2e harness

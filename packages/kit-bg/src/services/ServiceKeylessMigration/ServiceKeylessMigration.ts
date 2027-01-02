@@ -13,7 +13,10 @@ import {
   IMPL_ADA,
   IMPL_APTOS,
   IMPL_DOT,
+  IMPL_NEAR,
+  IMPL_STELLAR,
   IMPL_SUI,
+  IMPL_TON,
   IMPL_ZCASH,
 } from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -84,10 +87,14 @@ import {
   extractDefaultFeeInfoUnit,
   flattenChainPlans,
   isUtxoMigrationNetwork,
+  nearTokenDeposit,
   prepareMigrationChains,
   readBtcSweepAmounts,
+  splNetworkFee,
+  suiNetworkFee,
   sumTotalFiatValue,
   summarizeProgressCounts,
+  tonTokenDeposit,
 } from './keylessMigrationHelpers';
 import {
   type IMigrationFeeQuote,
@@ -121,8 +128,13 @@ import {
   reviewNativeAmount,
   snapshotAsset,
   snapshotPlan,
+  subsidyExpiration,
 } from './migrationSession';
-import { reviewSweepSources } from './migrationSweepChecks';
+import {
+  getPostSweepHold,
+  reviewSweepSources,
+  verifyRescannedBalance,
+} from './migrationSweepChecks';
 
 import type {
   IDBAccount,
@@ -191,8 +203,17 @@ function getScanDeriveLabel(
 
 // Keep coverage in the background only. Network IDs alone cannot tell which
 // accounts were already checked, including successful scans with zero balance.
+type IHoldingsEntry = Pick<
+  IScanAccountEntry,
+  'networkId' | 'accountId' | 'indexedAccountId' | 'address'
+>;
+
 type IStoredMigrationScan = IKeylessMigrationScanResult & {
-  entries: Map<string, { networkId: string; completed: boolean }>;
+  entries: Map<
+    string,
+    | { networkId: string; completed: false }
+    | (IHoldingsEntry & { completed: true })
+  >;
   filteredByEntry: Map<string, IKeylessMigrationFilteredToken[]>;
 };
 
@@ -325,6 +346,23 @@ function isBtcMaxSweep(item: IKeylessMigrationAssetItem) {
   return item.isNativeMaxSweep && isUtxoMigrationNetwork(item.networkId);
 }
 
+function nativeFeeSession(
+  state: IStoredMigrationPlanState | undefined,
+  session: ReturnType<typeof sessionFor>,
+  item: IKeylessMigrationAssetItem,
+) {
+  // A standalone native review has no retained-token scope. Its subsequent
+  // quote refresh still has to verify a previously swept source.
+  if (
+    state?.nativeScope?.excludedItemIds ||
+    (state?.plan.isFeeEstimated &&
+      item.isNative &&
+      item.isNativeMaxSweep &&
+      session.broadcasts.confirmedSweep(item))
+  )
+    return session;
+}
+
 function setNativeQuoteBalance(
   item: IKeylessMigrationAssetItem,
   balance: BigNumber,
@@ -385,11 +423,39 @@ function isSolanaToken(item: IKeylessMigrationAssetItem) {
   );
 }
 
+function hasTokenDeposit(item: IKeylessMigrationAssetItem) {
+  const impl = networkUtils.getNetworkImpl(item);
+  return !item.isNative && (impl === IMPL_NEAR || impl === IMPL_TON);
+}
+
 function migrationFeeFiat(amount: string, feeInfo?: IFeeInfoUnit) {
   const fiat = new BigNumber(amount).times(
     feeInfo?.common.nativeTokenPrice ?? 0,
   );
   return fiat.isFinite() && fiat.gt(0) ? fiat.toFixed() : undefined;
+}
+
+// The user's approval and the sponsor's fresh quote have different payers.
+// Use the quote that will be sent to ServiceSend, never the display estimate.
+function migrationSponsorLimit(
+  item: IKeylessMigrationAssetItem,
+  quote: IMigrationFeeQuote,
+) {
+  if (quote.item.payer !== 'gasAccount') return undefined;
+  const sponsor = quote.gasAccountUiState?.gasAccountQuote;
+  const limit = new BigNumber(sponsor?.maxFee ?? '');
+  if (
+    !sponsor?.quoteId?.trim() ||
+    sponsor.quoteId !== quote.item.gasAccountQuote?.quoteId ||
+    quote.gasAccountUiState?.selectedPayer !== 'gasAccount' ||
+    (subsidyExpiration(quote.item) ?? 0) <= Date.now() ||
+    !limit.isFinite() ||
+    !limit.gt(0)
+  ) {
+    item.failureReason = 'subsidy';
+    throw new OneKeyLocalError('Invalid migration subsidy quote');
+  }
+  return limit;
 }
 
 async function withSlowOperationWatchdog<T>(
@@ -2428,7 +2494,6 @@ export default class ServiceKeylessMigration extends ServiceBase {
       }
 
       const accountGroups: IScanAccountEntry[][] = [];
-      const accountEntries: IScanAccountEntry[] = [];
 
       const entriesByIndexedAccountId = new Map<string, IScanAccountEntry[]>();
       const missingByNetwork = new Map<string, IMissingNetworkDeriveTarget>();
@@ -2755,13 +2820,6 @@ export default class ServiceKeylessMigration extends ServiceBase {
             return true;
           },
         );
-        // Early stops skip the separate non-direct holdings check. Keep its
-        // original coverage when completing the balance scan.
-        accountEntries.push(
-          ...(scanMode === 'remaining' && prevScan
-            ? candidates
-            : entriesForAccount),
-        );
         if (entriesForAccount.length > 0) {
           accountGroups.push(entriesForAccount);
           scanTotalCount += entriesForAccount.length;
@@ -2869,6 +2927,16 @@ export default class ServiceKeylessMigration extends ServiceBase {
               autoToast: false,
             });
           }
+          const native = discoveredAssets.find((asset) => asset.isNative);
+          if (native) {
+            await verifyRescannedBalance(
+              this.backgroundApi,
+              this.migrationHistory.broadcasts,
+              native,
+              controller.signal,
+            );
+            if (controller.signal.aborted || stopPartialRequested) return;
+          }
           // Only replace a previous balance after the whole entry succeeds.
           // Stopping or failing a retry keeps the last known assets intact.
           if (discoveredAssets.length) {
@@ -2913,6 +2981,9 @@ export default class ServiceKeylessMigration extends ServiceBase {
             }
             entries.set(entryKey, {
               networkId: entry.networkId,
+              accountId: entry.accountId,
+              indexedAccountId: entry.indexedAccountId,
+              address: entry.address,
               completed: true,
             });
             progressState.attempted += 1;
@@ -2960,7 +3031,14 @@ export default class ServiceKeylessMigration extends ServiceBase {
       const currentNonDirectHoldings = isPartial
         ? createEmptyNonDirectHoldingsSummary()
         : await this.scanNonDirectHoldings({
-            accountEntries,
+            // Early stops skip this check. The remaining request omits
+            // finished networks, including accounts with no token balance.
+            accountEntries:
+              scanMode === 'remaining' && previous
+                ? Array.from(entries.values()).flatMap((entry) =>
+                    entry.completed ? [entry] : [],
+                  )
+                : accountGroups.flat(),
             isCancelled: () =>
               controller.signal.aborted || stopPartialRequested,
           });
@@ -3114,12 +3192,7 @@ export default class ServiceKeylessMigration extends ServiceBase {
   }
 
   private async scanNonDirectHoldings(params: {
-    accountEntries: Array<{
-      indexedAccountId?: string;
-      accountId: string;
-      networkId: string;
-      address: string;
-    }>;
+    accountEntries: IHoldingsEntry[];
     isCancelled?: () => boolean;
   }): Promise<IKeylessNonDirectHoldingsSummary> {
     const summary = createEmptyNonDirectHoldingsSummary();
@@ -3871,41 +3944,61 @@ export default class ServiceKeylessMigration extends ServiceBase {
     item: IKeylessMigrationAssetItem,
     unsignedTx: IUnsignedTxPro,
     feeInfo: IFeeInfoUnit | undefined,
-  ) {
+    stage: 'estimate' | 'final' = 'estimate',
+  ): Promise<{
+    feeNative: string;
+    maxSendAmount?: string;
+    fixedFeeNative?: string;
+  }> {
     if (
-      networkUtils.isEvmNetwork({ networkId: item.networkId }) &&
-      !feeInfo?.gas &&
-      !feeInfo?.gasEIP1559
+      !feeInfo ||
+      (networkUtils.isEvmNetwork(item) && !feeInfo.gas && !feeInfo.gasEIP1559)
     ) {
       throw new OneKeyLocalError('Missing migration gas quote');
     }
-    // For SPL, only an explicit '0' means no account creation is needed.
-    const rent = isSolanaToken(item)
-      ? unsignedTx.solanaCreateTokenAccountRent
-      : '0';
-    const rawRent = rent === '0' ? undefined : new BigNumber(rent ?? '');
-    if (rawRent && (!rawRent.isFinite() || !rawRent.gt(0))) return undefined;
-    const solana = feeInfo?.feeSol
+    if (isBtcMaxSweep(item)) {
+      // The vault selects inputs at feeRate. Its updated outputs include
+      // rounding and change that the optional server feeValue may omit.
+      return readBtcSweepAmounts(item, unsignedTx.encodedTx);
+    }
+    const impl = networkUtils.getNetworkImpl(item);
+    // Passing feeInfo to ServiceSend would overwrite the decoded fee.
+    const decode = () =>
+      this.backgroundApi.serviceSend.buildDecodedTx({
+        accountId: item.sourceAccountId,
+        networkId: item.networkId,
+        unsignedTx,
+      });
+    if (stage === 'final' && impl === IMPL_STELLAR) {
+      // Rebuilding XDR can refresh both inclusion and Soroban resource fees.
+      const fee = new BigNumber((await decode()).totalFeeInNative ?? '');
+      if (!fee.isFinite() || !fee.gt(0))
+        throw new OneKeyLocalError('Invalid migration fee amount');
+      return { feeNative: fee.toFixed() };
+    }
+    // A sponsor can quote a base fee alone. The final SPL instructions
+    // still carry a priority price that must fit the sponsor's limit.
+    const inspectSolana =
+      !!feeInfo.feeSol || (isSolanaToken(item) && stage === 'final');
+    const solana = inspectSolana
       ? await this.backgroundApi.serviceGas.buildEstimateFeeParams({
           accountId: item.sourceAccountId,
           networkId: item.networkId,
           encodedTx: unsignedTx.encodedTx,
         })
       : undefined;
-    const baseFeeNative = estimateNativeFeeFromUnit(
-      feeInfo,
-      unsignedTx.txSize,
-      solana?.estimateFeeParams,
-    );
-    const impl = nativeSweepImpl(item);
-    if (impl === IMPL_ADA || impl === IMPL_ZCASH) {
+    const baseFeeNative =
+      isSolanaToken(item) && inspectSolana
+        ? splNetworkFee(feeInfo, solana?.estimateFeeParams, stage === 'final')
+        : estimateNativeFeeFromUnit(
+            feeInfo,
+            unsignedTx.txSize,
+            solana?.estimateFeeParams,
+          );
+    if (item.isNativeMaxSweep && (impl === IMPL_ADA || impl === IMPL_ZCASH)) {
       // Max can leave change (ADA) or use only one pool (ZEC). Read the
       // actual output and fixed fee without overriding them with the quote.
-      const decoded = await this.backgroundApi.serviceSend.buildDecodedTx({
-        accountId: item.sourceAccountId,
-        networkId: item.networkId,
-        unsignedTx,
-      });
+      const decoded = await decode();
       const amount = new BigNumber(decoded.nativeAmount ?? '');
       const fee = new BigNumber(decoded.totalFeeInNative ?? '');
       if (
@@ -3918,27 +4011,34 @@ export default class ServiceKeylessMigration extends ServiceBase {
       return { feeNative: fee.toFixed(), maxSendAmount: amount.toFixed() };
     }
     if (impl === IMPL_SUI) {
-      // The display estimate can be lower than the budget signed in MIST.
-      const budget = new BigNumber(feeInfo?.feeBudget?.budget ?? '');
-      const price = new BigNumber(feeInfo?.feeBudget?.gasPrice ?? '');
-      if (
-        !budget.isInteger() ||
-        !budget.gt(0) ||
-        !price.isInteger() ||
-        !price.gt(0)
-      )
-        throw new OneKeyLocalError('Missing migration gas quote');
       return {
-        feeNative: BigNumber.max(
+        feeNative: await suiNetworkFee(
           baseFeeNative,
-          budget.shiftedBy(-presetNetworksMap.sui.decimals),
-        ).toFixed(),
+          feeInfo.feeBudget,
+          stage === 'final' ? unsignedTx.encodedTx : undefined,
+        ),
       };
     }
-    if (!rawRent) return { feeNative: baseFeeNative };
+    let fixed: BigNumber | undefined;
+    if (isSolanaToken(item)) {
+      // Only an explicit '0' means the recipient already has an ATA.
+      const rent = unsignedTx.solanaCreateTokenAccountRent;
+      if (rent !== '0') {
+        fixed = new BigNumber(rent ?? '');
+        if (!fixed.isFinite() || !fixed.gt(0)) {
+          item.failureReason = 'quote';
+          throw new OneKeyLocalError('Missing token account rent.');
+        }
+      }
+    } else if (!item.isNative && impl === IMPL_NEAR) {
+      fixed = await nearTokenDeposit(unsignedTx.encodedTx);
+    } else if (!item.isNative && impl === IMPL_TON) {
+      fixed = tonTokenDeposit(await decode());
+    }
+    if (!fixed) return { feeNative: baseFeeNative };
     return {
-      feeNative: new BigNumber(baseFeeNative).plus(rawRent).toFixed(),
-      fixedFeeNative: rawRent.toFixed(),
+      feeNative: new BigNumber(baseFeeNative).plus(fixed).toFixed(),
+      fixedFeeNative: fixed.toFixed(),
     };
   }
 
@@ -3952,6 +4052,7 @@ export default class ServiceKeylessMigration extends ServiceBase {
       refreshNonce?: boolean;
       nonceCache?: Map<string, Promise<number>>;
       nativeSession?: ReturnType<typeof sessionFor>;
+      signal?: AbortSignal;
       signOnly?: boolean;
     },
   ): Promise<IMigrationFeeQuote> {
@@ -3968,6 +4069,20 @@ export default class ServiceKeylessMigration extends ServiceBase {
       assertCurrentEstimate();
       const balance = await this.readMigrationNativeBalance(item);
       assertCurrentEstimate();
+      const held =
+        !options.signOnly &&
+        (await getPostSweepHold(
+          this.backgroundApi,
+          nativeSession.broadcasts,
+          item,
+          balance,
+          options.signal,
+        ));
+      assertCurrentEstimate();
+      if (held) {
+        Object.assign(item, held);
+        throw new OneKeyLocalError('Stale migration native balance');
+      }
       const available = options.signOnly
         ? nativeSession.available(item, balance.toFixed())
         : balance;
@@ -4037,6 +4152,8 @@ export default class ServiceKeylessMigration extends ServiceBase {
         if (
           feeResp?.payer === 'gasAccount' &&
           (!feeResp.gasAccountQuote?.quoteId ||
+            // A gas sponsor cannot cover a transfer's attached native value.
+            hasTokenDeposit(item) ||
             (isEvm && subsidyNonce === undefined))
         ) {
           throw new OneKeyLocalError('Unbound migration subsidy quote');
@@ -4066,9 +4183,13 @@ export default class ServiceKeylessMigration extends ServiceBase {
     const feeInfoUnit = extractDefaultFeeInfoUnit(feeResp, {
       sponsored: Boolean(quote),
     });
+    if (isSolanaToken(item) && !quote && !feeInfoUnit?.feeSol)
+      throw new OneKeyLocalError('Missing migration gas quote');
     // The BTC vault needs the rate to apply the approved fee during selection.
-    if (isBtcMaxSweep(item) && !feeInfoUnit?.feeUTXO?.feeRate) {
-      throw new OneKeyLocalError('Missing migration fee quote');
+    if (isBtcMaxSweep(item)) {
+      const rate = new BigNumber(feeInfoUnit?.feeUTXO?.feeRate ?? '');
+      if (!rate.isFinite() || !rate.gt(0))
+        throw new OneKeyLocalError('Missing migration fee quote');
     }
     // Use the network's APT precision even if the gas quote reports a different scale.
     if (feeInfoUnit && networkUtils.getNetworkImpl(item) === IMPL_APTOS) {
@@ -4087,14 +4208,9 @@ export default class ServiceKeylessMigration extends ServiceBase {
     assertCurrentEstimate();
     const fees = await this.getMigrationFeeAmount(item, pricedTx, feeInfoUnit);
     assertCurrentEstimate();
-    if (!fees) {
-      item.failureReason = 'quote';
-      throw new OneKeyLocalError('Missing token account rent.');
-    }
     const { feeNative, fixedFeeNative } = fees;
     if (fees.maxSendAmount && (nativeSession || options?.amount)) {
-      // Both the confirmation dialog and a reserved sweep must exclude
-      // ADA change and unselected ZEC pools from the approved debit.
+      // Exclude change and unselected pools from the approved debit.
       const debit = new BigNumber(fees.maxSendAmount).plus(feeNative);
       if (debit.gt(options?.amount ?? item.balanceParsed))
         throw new OneKeyLocalError(
@@ -4335,7 +4451,7 @@ export default class ServiceKeylessMigration extends ServiceBase {
           assertCurrentEstimate,
           {
             nonceCache,
-            nativeSession: approvedScope ? session : undefined,
+            nativeSession: nativeFeeSession(previousState, session, item),
             signOnly,
           },
         ),
@@ -4349,7 +4465,11 @@ export default class ServiceKeylessMigration extends ServiceBase {
     const fundingTargets = chainPlans.filter((chain) => {
       if (approvedScope) return false;
       if (fundingGroups) return fundingGroups.has(chain.groupKey);
-      if (!previousState?.hasPriorEstimate && !session.history.size)
+      if (
+        !previousState?.hasPriorEstimate &&
+        !session.history.size &&
+        !session.fundingDebit(chain.items[0])
+      )
         return false;
       if (refresh && !chain.items.some((item) => refresh.selected.has(item.id)))
         return false;
@@ -4806,7 +4926,8 @@ export default class ServiceKeylessMigration extends ServiceBase {
               assertActive,
               {
                 nonceCache,
-                nativeSession: approvedScope ? session : undefined,
+                nativeSession: nativeFeeSession(state, session, item),
+                signal: controller.signal,
                 signOnly,
               },
             );
@@ -5165,27 +5286,24 @@ export default class ServiceKeylessMigration extends ServiceBase {
             assertCurrent,
           );
       assertCurrent();
-      const native = params.risksOnly
-        ? session.makeReview(sources.allowed, [], assets)
-        : await prepareNativeTransfers({
-            session,
-            selected: sources.allowed,
-            signal: checking.signal,
-            serviceSend: this.backgroundApi.serviceSend,
-            assets,
+      const native = await prepareNativeTransfers({
+        session,
+        selected: sources.allowed,
+        signal: checking.signal,
+        api: this.backgroundApi,
+        risksOnly: params.risksOnly,
+        assets,
+        assertCurrent,
+        readNativeBalance: (item) => this.readMigrationNativeBalance(item),
+        prepare: (item, confirmedBalance) =>
+          this.prepareNativeSweep(item, {
             assertCurrent,
-            readNativeBalance: (item) => this.readMigrationNativeBalance(item),
-            prepare: (item, confirmedBalance) =>
-              this.prepareNativeSweep(item, {
-                assertCurrent,
-                confirmedBalance,
-                skipSubsidy: state.plan.skipSubsidy,
-                prevNonce: session.lastNonceByGroup.get(
-                  migrationFundingKey(item),
-                ),
-                simulation: signOnly ? session : undefined,
-              }),
-          });
+            confirmedBalance,
+            skipSubsidy: state.plan.skipSubsidy,
+            prevNonce: session.lastNonceByGroup.get(migrationFundingKey(item)),
+            simulation: signOnly ? session : undefined,
+          }),
+      });
       native.blocked.push(...sources.blocked);
       if (sources.reconciled.length)
         native.reconciled = [
@@ -5482,69 +5600,100 @@ export default class ServiceKeylessMigration extends ServiceBase {
       feeInfo,
     );
     assertCurrent();
-    const impl = nativeSweepImpl(item);
+    const impl = networkUtils.getNetworkImpl(item);
     const updated = await this.backgroundApi.serviceSend.updateUnsignedTx({
       ...prepared,
       feeInfo,
-      ...(impl === IMPL_SUI
+      ...(item.isNativeMaxSweep && impl === IMPL_SUI
         ? { approvedGrossBalance: item.approvedGrossBalance ?? '' }
         : undefined),
     });
     assertCurrent();
-    const btcSweep = isBtcMaxSweep(item);
-    if (btcSweep || impl === IMPL_ADA || impl === IMPL_ZCASH) {
-      // Max selects inputs again. A changed proposal needs a fresh quote.
-      const actual = btcSweep
-        ? readBtcSweepAmounts(item, updated.encodedTx)
-        : await this.getMigrationFeeAmount(item, updated, feeInfo);
-      assertCurrent();
-      const amount = new BigNumber(actual?.maxSendAmount ?? '');
-      const fee = new BigNumber(actual?.feeNative ?? '');
-      const cap = new BigNumber(item.approvedMaxFeeNative ?? '');
-      const gross = new BigNumber(item.approvedGrossBalance ?? '');
+    const selectsInputs =
+      isBtcMaxSweep(item) ||
+      (item.isNativeMaxSweep && (impl === IMPL_ADA || impl === IMPL_ZCASH));
+    const checkSponsoredFee =
+      impl === IMPL_STELLAR || impl === IMPL_SUI || isSolanaToken(item);
+    if (!selectsInputs && !checkSponsoredFee && !hasTokenDeposit(item))
+      return { unsignedTx: updated };
+
+    if (!updated.encodedTx) {
+      item.failureReason = 'quote';
+      throw new OneKeyLocalError('Missing unsigned migration transaction');
+    }
+    // The last vault update may rebuild the transaction. Compare its actual
+    // debit against the frozen approval, never the refreshed quote's new cap.
+    const fees = await this.getMigrationFeeAmount(
+      item,
+      updated,
+      feeInfo,
+      'final',
+    ).catch((error: unknown) => {
       if (
-        !fee.eq(item.estimatedFeeNative ?? '') ||
-        !cap.isFinite() ||
-        fee.gt(cap)
-      ) {
-        item.failureReason = 'higher';
-        throw new OneKeyLocalError('Review the new network fee.');
-      }
+        error instanceof OneKeyLocalError &&
+        error.data?.failureReason === 'amountChanged'
+      )
+        throw error;
+      return undefined;
+    });
+    assertCurrent();
+    const fee = new BigNumber(fees?.feeNative ?? '');
+    const deposit = new BigNumber(fees?.fixedFeeNative ?? '0');
+    const networkFee = fee.minus(deposit);
+    const sponsorLimit = checkSponsoredFee
+      ? migrationSponsorLimit(item, quote)
+      : undefined;
+    const selfPay = sponsorLimit ? deposit : fee;
+    const cap = new BigNumber(item.approvedMaxFeeNative ?? '');
+    if (
+      !fees ||
+      !networkFee.isFinite() ||
+      networkFee.isNegative() ||
+      deposit.isNegative() ||
+      !cap.isFinite() ||
+      selfPay.gt(cap) ||
+      (sponsorLimit && networkFee.gt(sponsorLimit)) ||
+      (selectsInputs && !fee.eq(item.estimatedFeeNative ?? ''))
+    ) {
+      item.failureReason = !fees && !isSolanaToken(item) ? 'quote' : 'higher';
+      throw new OneKeyLocalError('Review the new network fee.');
+    }
+    const actualFees = {
+      estimatedFeeNative: fees.feeNative,
+      fixedFeeNative: fees.fixedFeeNative,
+      estimatedFeeFiat: migrationFeeFiat(selfPay.toFixed(), feeInfo),
+      sponsoredFee: sponsorLimit
+        ? {
+            native: networkFee.toFixed(),
+            fiat: migrationFeeFiat(networkFee.toFixed(), feeInfo),
+          }
+        : undefined,
+    };
+    if (item.isNative) {
+      const amount = new BigNumber(
+        selectsInputs ? (fees.maxSendAmount ?? '') : item.balanceParsed,
+      );
+      const gross = new BigNumber(item.approvedGrossBalance ?? '');
       if (
         !amount.eq(item.balanceParsed) ||
         !gross.isFinite() ||
-        amount.plus(fee).gt(gross)
+        amount.plus(selfPay).gt(gross)
       ) {
         item.failureReason = 'amountChanged';
         throw new OneKeyLocalError(
           'Review the available balance and network fee again.',
         );
       }
+      if (item.estimatedFeeNative !== fees.feeNative)
+        Object.assign(item, actualFees);
+      return { unsignedTx: updated };
     }
-    if (isSolanaToken(item)) {
-      // The destination ATA may have closed since the pre-sign estimate.
-      const fees = await this.getMigrationFeeAmount(
-        item,
-        updated,
-        feeInfo,
-      ).catch(() => undefined);
-      assertCurrent();
-      const cap = new BigNumber(item.approvedMaxFeeNative ?? '');
-      if (!fees || !cap.isFinite() || cap.lt(fees.feeNative)) {
-        item.failureReason = 'higher';
-        throw new OneKeyLocalError('Review the new network fee.');
-      }
-      return {
-        unsignedTx: updated,
-        finalQuote: {
-          ...quote.item,
-          estimatedFeeNative: fees.feeNative,
-          fixedFeeNative: fees.fixedFeeNative,
-          estimatedFeeFiat: migrationFeeFiat(fees.feeNative, feeInfo),
-        },
-      };
-    }
-    return { unsignedTx: updated };
+    // MigrationExecution rechecks token economics, available balance and
+    // reserved fees with this exact cost before entering the signer.
+    return {
+      unsignedTx: updated,
+      finalQuote: { ...quote.item, ...actualFees },
+    };
   }
 
   private async readMigrationNativeBalance(item: IKeylessMigrationAssetItem) {

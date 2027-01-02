@@ -84,10 +84,8 @@ import {
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
-import {
-  getKeylessOnboardingPin,
-  useKeylessWalletIsSunset,
-} from '../../../components/KeylessWallet/useKeylessWallet';
+import { useKeylessSunset } from '../../../components/KeylessWallet/useKeylessSunset';
+import { getKeylessOnboardingPin } from '../../../components/KeylessWallet/useKeylessWallet';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useDeviceStageBurst } from '../../../hooks/useDeviceStageBurst';
 import { useUserWalletProfile } from '../../../hooks/useUserWalletProfile';
@@ -403,7 +401,7 @@ function FinalizeWalletSetupPage({
     })();
   }, []);
 
-  const isKeylessSunset = useKeylessWalletIsSunset();
+  const { isSunset: isKeylessSunset } = useKeylessSunset();
 
   const handleLetsGo = useCallback(() => {
     if (termsVersion) {

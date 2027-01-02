@@ -36,6 +36,7 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IExternalConnectionInfo } from '@onekeyhq/shared/types/externalWallet.types';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
+import { useIsMounted } from '../../hooks/useIsMounted';
 import { usePromiseResult } from '../../hooks/usePromiseResult';
 import keylessWebPendingLoginCache from '../../hooks/useWebDapp/keylessWebPendingLoginCache';
 import { useConnectExternalWallet } from '../../hooks/useWebDapp/useConnectExternalWallet';
@@ -43,7 +44,7 @@ import { useKeylessWebFlow } from '../../hooks/useWebDapp/useKeylessWebFlow';
 import { useOneKeyWalletDetection } from '../../hooks/useWebDapp/useOneKeyWalletDetection';
 import { useWalletConnection } from '../../hooks/useWebDapp/useWalletConnection';
 import { FormatHyperlinkText } from '../HyperlinkText';
-import { useKeylessWalletIsSunset } from '../KeylessWallet/useKeylessWallet';
+import { useKeylessSunset } from '../KeylessWallet/useKeylessSunset';
 
 import { useFallbackWallets } from './hooks/useFallbackWallets';
 
@@ -278,6 +279,8 @@ function OneKeyWalletItem({ networkType }: { networkType?: string }) {
 
 function KeylessProviderButtons() {
   const intl = useIntl();
+  // Sunset unmounts these buttons even if the extension or a dialog is still pending.
+  const isMounted = useIsMounted();
   const { isOneKeyInstalled, getOneKeyConnectionInfo } =
     useOneKeyWalletDetection();
   const { connectToWalletForKeylessSilently } = useConnectExternalWallet();
@@ -377,7 +380,9 @@ function KeylessProviderButtons() {
           id: ETranslations.global_install,
         }),
         onConfirm: async () => {
+          if (!isMounted.current) return;
           await startKeylessWebFlow(provider);
+          if (!isMounted.current) return;
           const storeUrl = getOneKeyExtensionStoreUrl();
           if (keylessStoreWindowRef && !keylessStoreWindowRef.closed) {
             try {
@@ -398,7 +403,7 @@ function KeylessProviderButtons() {
         }),
       });
     },
-    [intl, startKeylessWebFlow],
+    [intl, isMounted, startKeylessWebFlow],
   );
 
   // Resolve connectionInfo with short retries — handles the transient state
@@ -419,6 +424,7 @@ function KeylessProviderButtons() {
   const connectKeylessSilentlyForProvider = useCallback(
     async (targetProvider: EOAuthSocialLoginProvider) => {
       const connectionInfo = await resolveConnectionInfoWithRetry();
+      if (!isMounted.current) return;
       if (!connectionInfo) {
         showInstallOneKeyDialog(targetProvider);
         return;
@@ -429,6 +435,7 @@ function KeylessProviderButtons() {
     },
     [
       connectToWalletForKeylessSilently,
+      isMounted,
       resolveConnectionInfoWithRetry,
       showInstallOneKeyDialog,
     ],
@@ -498,6 +505,7 @@ function KeylessProviderButtons() {
         statusPromise ?? Promise.resolve(undefined),
         timerUtils.wait(1500).then(() => 'KEYLESS_STATUS_TIMEOUT' as const),
       ]);
+      if (!isMounted.current) return;
       if (keylessStatus === 'KEYLESS_STATUS_TIMEOUT') {
         clearProviderLoading(provider);
         Toast.error({
@@ -519,6 +527,7 @@ function KeylessProviderButtons() {
         // side-panel onboarding flow; avoids leaving stale nonces that
         // scanWebLoginTabs() would later treat as a new pending login.
         await startKeylessWebFlow(provider);
+        if (!isMounted.current) return;
         const pendingLogin =
           keylessWebPendingLoginCache.readKeylessPendingLogin();
         notifyOpenKeylessSidePanelInContentScript({
@@ -559,6 +568,7 @@ function KeylessProviderButtons() {
       clearProviderLoading,
       connectKeylessSilentlyForProvider,
       intl,
+      isMounted,
       isOneKeyInstalled,
       showInstallOneKeyDialog,
       showKeylessProviderMismatchDialog,
@@ -665,7 +675,7 @@ function WalletConnectItem({ impl }: { impl?: string }) {
 }
 
 function ExternalWalletList({ impl }: { impl?: string }) {
-  const isKeylessSunset = useKeylessWalletIsSunset();
+  const { isSunset: isKeylessSunset } = useKeylessSunset();
   // detect available wallets
   const { result: allWallets = { wallets: {} } } = usePromiseResult(
     () =>

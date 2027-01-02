@@ -13,6 +13,7 @@ import {
   YStack,
   useMedia,
 } from '@onekeyhq/components';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 export const ONEKEY_ID_USAGE_TRACK_ID = 'onekey-id-usage';
@@ -63,6 +64,7 @@ export function OneKeyIdUsagePopover({
 }) {
   const intl = useIntl();
   const { md } = useMedia();
+  const { isSunset: isKeylessSunset } = useKeylessSunset();
   const title = intl.formatMessage({
     id: ETranslations.onekey_id_usage__title,
   });
@@ -103,13 +105,15 @@ export function OneKeyIdUsagePopover({
           {isAnchoredPanel ? (
             <SizableText size="$headingMd">{title}</SizableText>
           ) : null}
-          <OneKeyIdUsageItem
-            icon="CloudOutline"
-            title={intl.formatMessage({ id: ETranslations.keyless_wallet })}
-            description={intl.formatMessage({
-              id: ETranslations.onekey_id_usage_keyless__desc,
-            })}
-          />
+          {isKeylessSunset ? null : (
+            <OneKeyIdUsageItem
+              icon="CloudOutline"
+              title={intl.formatMessage({ id: ETranslations.keyless_wallet })}
+              description={intl.formatMessage({
+                id: ETranslations.onekey_id_usage_keyless__desc,
+              })}
+            />
+          )}
           <OneKeyIdUsageItem
             icon="PrimeOutline"
             title={intl.formatMessage({ id: ETranslations.global_prime })}

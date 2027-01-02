@@ -1,6 +1,4 @@
-import { memo, useMemo } from 'react';
-
-import { useIntl } from 'react-intl';
+import { memo } from 'react';
 
 import {
   Button,
@@ -9,39 +7,18 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import {
-  useKeylessSunsetConfig,
-  useKeylessWalletIsSunset,
-} from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
+import { useKeylessSunsetNotice } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
-import { getKeylessSunsetCopy } from './keylessSunsetCopy';
 import { useOpenKeylessMigration } from './useOpenKeylessMigration';
 
 function BaseKeylessSunsetHomeBanner() {
-  const intl = useIntl();
-  const isKeylessSunset = useKeylessWalletIsSunset();
-  const sunsetConfig = useKeylessSunsetConfig();
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { openKeylessMigration } = useOpenKeylessMigration();
-
-  const walletId = activeAccount?.wallet?.id;
-  const isKeyless = Boolean(
-    walletId && accountUtils.isKeylessWallet({ walletId }),
-  );
-
-  const copy = useMemo(
-    () =>
-      getKeylessSunsetCopy({
-        locale: intl.locale,
-        phase: sunsetConfig?.phase,
-        sunsetTimestamp: sunsetConfig?.sunsetTimestamp,
-      }),
-    [intl.locale, sunsetConfig?.phase, sunsetConfig?.sunsetTimestamp],
-  );
-
-  if (!isKeylessSunset || !isKeyless || !walletId) {
+  const wallet = activeAccount?.wallet;
+  const walletId = wallet?.id;
+  const copy = useKeylessSunsetNotice(walletId, wallet?.isKeyless);
+  if (!copy || !walletId) {
     return null;
   }
 

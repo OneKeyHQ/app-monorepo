@@ -15,7 +15,7 @@ import {
   XStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { useKeylessWalletIsSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
@@ -471,7 +471,7 @@ function RecentRecipients(props: IRecentRecipientsProps) {
       { initResult: new Map(), undefinedResultIfError: true },
     );
 
-  const isKeylessSunset = useKeylessWalletIsSunset();
+  const { isSunset: isKeylessSunset } = useKeylessSunset();
   // Pre-compute deactivated-bot-wallet status for every recent recipient so
   // the per-tap check is a sync map lookup instead of an IPC round-trip.
   // Recipients without a walletId are external addresses and can't belong
@@ -513,11 +513,11 @@ function RecentRecipients(props: IRecentRecipientsProps) {
         isKeylessSunset &&
         accountUtils.isKeylessWallet({ walletId: item.walletId })
       ) {
-        showBotWalletDisabledToast('beReceiver', { isKeylessSunset: true });
+        showBotWalletDisabledToast('beReceiver', 'keylessSunset');
         return;
       }
       if (deactivatedRecipientWalletIds.has(item.walletId)) {
-        showBotWalletDisabledToast('beReceiver');
+        showBotWalletDisabledToast('beReceiver', 'bot');
         return;
       }
     } else {
@@ -526,11 +526,7 @@ function RecentRecipients(props: IRecentRecipientsProps) {
         address: item.address,
       });
       if (blockReason) {
-        if (blockReason === 'keylessSunset') {
-          showBotWalletDisabledToast('beReceiver', { isKeylessSunset: true });
-        } else {
-          showBotWalletDisabledToast('beReceiver');
-        }
+        showBotWalletDisabledToast('beReceiver', blockReason);
         return;
       }
     }

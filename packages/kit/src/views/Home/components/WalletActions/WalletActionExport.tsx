@@ -4,7 +4,11 @@ import { Dialog, useClipboard } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useBotWalletDeactivatedStatus } from '@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { shouldHideBotWalletExport } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
+import {
+  blockIfKeylessSunset,
+  getKeylessDestinationWalletId,
+} from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { ECoreApiExportedSecretKeyType } from '@onekeyhq/shared/src/types/coreEnums';
 
@@ -16,50 +20,54 @@ export function WalletActionExport({ onClose }: { onClose: () => void }) {
   const { copyText } = useClipboard();
 
   const { network, account, wallet } = activeAccount;
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
-      walletId: wallet?.id,
-    },
-  );
+  const keylessWalletId = getKeylessDestinationWalletId({
+    walletId: wallet?.id,
+    accountId: account?.id,
+  });
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: keylessWalletId ?? wallet?.id,
+  });
 
   const exportAccountCredentialKey = useCallback(
     async ({ keyType }: { keyType: ECoreApiExportedSecretKeyType }) => {
-      let r: string | undefined = '';
-      if (
+      const checkSunset = () =>
+        blockIfKeylessSunset({ walletId: keylessWalletId }, 'export');
+      const params = {
+        accountId: account?.id || '',
+        networkId: network?.id || '',
+        keyType,
+      };
+      const key =
         keyType === ECoreApiExportedSecretKeyType.xpub ||
         keyType === ECoreApiExportedSecretKeyType.publicKey
-      ) {
-        r = await backgroundApiProxy.serviceAccount.exportAccountPublicKey({
-          accountId: account?.id || '',
-          networkId: network?.id || '',
-          keyType,
-        });
-      } else {
-        r = await backgroundApiProxy.serviceAccount.exportAccountSecretKey({
-          accountId: account?.id || '',
-          networkId: network?.id || '',
-          keyType,
-        });
+          ? await backgroundApiProxy.serviceAccount.exportAccountPublicKey(
+              params,
+            )
+          : await backgroundApiProxy.serviceAccount.exportAccountSecretKey(
+              params,
+            );
+      if (!key) {
+        if (keylessWalletId) {
+          showBotWalletDisabledToast('export', 'keylessSunset');
+        }
+        return;
       }
+      if (keylessWalletId && (await checkSunset())) return;
       Dialog.show({
         title: 'Key',
-        description: r,
+        description: key,
         onConfirmText: 'Copy',
-        onConfirm() {
-          copyText(r || '');
+        async onConfirm() {
+          if (keylessWalletId && (await checkSunset())) return;
+          copyText(key);
         },
       });
       onClose();
     },
-    [account?.id, network?.id, copyText, onClose],
+    [account?.id, network?.id, keylessWalletId, copyText, onClose],
   );
 
-  if (
-    shouldHideBotWalletExport({
-      isBotWallet,
-      isBotWalletDeactivated,
-    })
-  ) {
+  if (blockReason) {
     return null;
   }
 

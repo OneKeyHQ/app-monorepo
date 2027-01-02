@@ -316,6 +316,7 @@ import type {
   ILocalDBRecordUpdater,
   ILocalDBTransaction,
   ILocalDBTxGetRecordByIdResult,
+  ILocalDBWithTransactionOptions,
   ITrezorThpCredential,
 } from './types';
 import type { IVerifiedDeviceIdentity } from './verifiedDeviceIdentity';
@@ -489,6 +490,11 @@ function buildLocalSecretEnvelopeLayerAdapterRequiredErrorMessage({
     return 'Local secret envelope layer adapter is required';
   }
 }
+
+type IWalletRemovalGuard = Pick<
+  ILocalDBWithTransactionOptions,
+  'assertCanCommit'
+>;
 
 type IAddAndUpdateSyncItemsParams = {
   items: IDBCloudSyncItem[];
@@ -10217,8 +10223,13 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
   async removeWallet({
     walletId,
     isRemoveToMocked,
-  }: IDBRemoveWalletParams): Promise<void> {
-    return this.removeWallets({ walletIds: [walletId], isRemoveToMocked });
+    assertCanCommit,
+  }: IDBRemoveWalletParams & IWalletRemovalGuard): Promise<void> {
+    return this.removeWallets({
+      walletIds: [walletId],
+      isRemoveToMocked,
+      assertCanCommit,
+    });
   }
 
   private async prepareQrWalletDeletionSyncItems({
@@ -10329,7 +10340,8 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
   async removeWallets({
     walletIds,
     isRemoveToMocked,
-  }: {
+    assertCanCommit,
+  }: IWalletRemovalGuard & {
     walletIds: string[];
     isRemoveToMocked?: boolean;
   }): Promise<void> {
@@ -10857,7 +10869,11 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
             }
           }
         },
-        { skipCloudCredentialWarmup: true },
+        {
+          skipCloudCredentialWarmup: true,
+          assertCanCommit,
+          confirmRollbackOnError: !!assertCanCommit,
+        },
       );
 
       for (const hiddenId of cascadedQrHiddenWalletIds) {
@@ -12955,6 +12971,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       allAccountsBelongToNetworkId,
       walletId,
       accounts,
+      assertCanCommit,
       importedCredential,
       accountNameBuilder,
       skipEventEmit,
@@ -12965,6 +12982,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       allAccountsBelongToNetworkId?: string; // pass this only if all accounts belong to the same network
       walletId: string;
       accounts: IDBAccount[];
+      assertCanCommit?: () => void;
       importedCredential?: ICoreImportedCredentialEncryptHex | undefined;
       // accountNameBuilder for watching, imported, external account
       accountNameBuilder?: (data: { nextAccountId: number }) => string;
@@ -13293,9 +13311,19 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     try {
       if (options.claimWrite && !options.claimWrite())
         throw LOCAL_MUTATION_CLOUD_PREPARATION_FAILED;
+      const txOptions =
+        options.claimWrite || options.offline || options.omitSync
+          ? {
+              skipCloudCredentialWarmup: true,
+              confirmRollbackOnError: !options.omitSync,
+            }
+          : undefined;
       addResults = await this.withTransaction(
         EIndexedDBBucketNames.account,
         async (tx) => {
+          // Preparation can outlive a login. Recheck before any writes and
+          // let the transaction agent check again after the final request.
+          assertCanCommit?.();
           let businessStarted = false;
           const addResults0 = await syncManager
             .txWithSyncFlowOfDBRecordCreating({
@@ -13664,12 +13692,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
             });
           return addResults0;
         },
-        options.claimWrite || options.offline || options.omitSync
-          ? {
-              skipCloudCredentialWarmup: true,
-              confirmRollbackOnError: !options.omitSync,
-            }
-          : undefined,
+        assertCanCommit
+          ? { ...txOptions, assertCanCommit, confirmRollbackOnError: true }
+          : txOptions,
       );
       const pendingEncryptionCount = Array.from(
         explicitRestores.values(),

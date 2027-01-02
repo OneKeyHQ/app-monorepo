@@ -8,7 +8,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { useIsEnableTransferAllowList } from '@onekeyhq/kit/src/components/AddressInput/hooks';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { getDeactivatedWalletReasonForAddress } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import {
+  type IDeactivatedWalletBlockReason,
+  getDeactivatedWalletReasonForAddress,
+} from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import {
   getBotWalletDisabledMessage,
   showBotWalletDisabledToast,
@@ -625,28 +628,20 @@ function useMultiLineAddressValidation(
           if (isValidationStale()) {
             return true;
           }
-          let firstBlockReason: 'bot' | 'keylessSunset' | undefined;
+          let firstBlockReason: IDeactivatedWalletBlockReason | undefined;
           for (const { index, blockReason } of botWalletResults) {
             if (blockReason) {
               firstBlockReason ??= blockReason;
               lineErrors.push({
                 lineNumber: index + 1,
-                message: getBotWalletDisabledMessage('beReceiver', {
-                  isKeylessSunset: blockReason === 'keylessSunset',
-                }),
+                message: getBotWalletDisabledMessage('beReceiver', blockReason),
               });
             }
           }
           if (firstBlockReason) {
             // Show a single aggregated toast — pasting many lines should not
             // spam one toast per row.
-            if (firstBlockReason === 'keylessSunset') {
-              showBotWalletDisabledToast('beReceiver', {
-                isKeylessSunset: true,
-              });
-            } else {
-              showBotWalletDisabledToast('beReceiver');
-            }
+            showBotWalletDisabledToast('beReceiver', firstBlockReason);
           }
         }
 

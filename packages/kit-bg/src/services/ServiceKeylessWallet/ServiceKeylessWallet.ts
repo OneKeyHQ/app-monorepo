@@ -565,7 +565,18 @@ class ServiceKeylessWallet extends ServiceBase {
       : EOAuthSocialLoginProvider.Google;
   }
 
-  buildKeylessProviderFromSocialToken(params: {
+  // The lazy background proxy only supports asynchronous calls. A handoff
+  // must match the token issuer even if a legacy wallet has a fixed provider.
+  async getOAuthHandoffProvider(
+    token: string,
+  ): Promise<EOAuthSocialLoginProvider> {
+    return this.buildKeylessProviderFromSocialToken({
+      token,
+      skipFixedProvider: true,
+    });
+  }
+
+  private buildKeylessProviderFromSocialToken(params: {
     token: string;
     skipFixedProvider?: boolean;
   }): EOAuthSocialLoginProvider {

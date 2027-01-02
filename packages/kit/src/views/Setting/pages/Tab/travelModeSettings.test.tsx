@@ -21,6 +21,7 @@ import {
   ESettingsTabNames,
   ETabDeveloperRoutes,
 } from '@onekeyhq/shared/src/routes';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import { SettingTestIDs } from '../../testIDs';
 
@@ -32,6 +33,7 @@ let mockGtMd = false;
 let mockWindowDimensions = { width: 390, height: 844 };
 let mockTravelMode = false;
 let mockDevEnabled = false;
+let mockKeylessPhase: EKeylessSunsetPhase | undefined;
 let mockPaneIndex = 0;
 let mockInactivePaneIndex = 0;
 let mockLayoutVersion = 0;
@@ -246,7 +248,7 @@ jest.mock('@onekeyhq/kit/src/components/AppUpdate', () => ({
 jest.mock(
   '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet',
   () => ({
-    useKeylessWalletExistsLocal: () => false,
+    useKeylessWalletExistsLocal: () => !!mockKeylessPhase,
   }),
 );
 jest.mock('@onekeyhq/kit/src/components/LazyLoadPage', () => ({
@@ -272,7 +274,9 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePasswordBiologyAuthInfoAtom: () => [{ isSupport: false }],
   usePasswordPersistAtom: () => [{ isPasswordSet: true }],
   usePasswordWebAuthInfoAtom: () => [{ isSupport: false }],
-  useSettingsPersistAtom: () => [{}],
+  useSettingsPersistAtom: () => [
+    { keylessSunsetConfig: { phase: mockKeylessPhase } },
+  ],
 }));
 jest.mock('../../../Onboardingv2/hooks/useCloudBackup', () => ({
   useCloudBackup: () => ({
@@ -339,6 +343,25 @@ jest.mock('./CustomElement', () => {
             }),
       ),
   };
+});
+
+describe('Settings Reset PIN', () => {
+  afterEach(() => {
+    mockKeylessPhase = undefined;
+  });
+
+  it('removes Reset PIN when recovery ends for an existing local wallet', () => {
+    mockKeylessPhase = EKeylessSunsetPhase.RecoveryOnly;
+    const { result, rerender } = renderHook(() => useSettingsConfig());
+    const resetPin = () =>
+      result.current
+        .flatMap((category) => category?.configs.flat() ?? [])
+        .find((row) => row?.id === 'reset-pin');
+    expect(resetPin()?.renderElement).toBeTruthy();
+    mockKeylessPhase = EKeylessSunsetPhase.Retired;
+    rerender();
+    expect(resetPin()).toBeUndefined();
+  });
 });
 
 describe.each(['desktop', 'extension'])('Developer entry on %s', (platform) => {

@@ -8,7 +8,6 @@ export enum EAppSyncStorageKeys {
   onekey_perf_timer_log_config = 'onekey_perf_timer_log_config',
   onekey_debug_render_tracker = 'onekey_debug_render_tracker',
   onekey_dev_settings_search_history = 'onekey_dev_settings_search_history',
-  onekey_dev_settings_recent_items = 'onekey_dev_settings_recent_items',
   onekey_db_perf_monitor = 'onekey_db_perf_monitor',
   onekey_developer_mode_enabled = 'onekey_developer_mode_enabled',
   onekey_update_launch = 'onekey_update_launch',

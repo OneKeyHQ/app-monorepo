@@ -3115,6 +3115,23 @@ describe('ServiceKeylessWallet.validateKeylessAccessTokenMatchesLocalWallet (rea
     });
   }
 
+  test('resolves the OAuth handoff from the issuer, ignoring a fixed wallet provider', async () => {
+    const { service } = createService();
+    service.fixedKeylessProviderMap = {
+      [SOCIAL_SUB]: EOAuthSocialLoginProvider.Apple,
+    };
+    await expect(
+      service.getOAuthHandoffProvider(
+        buildSocialJwtForIssuer({ sub: SOCIAL_SUB, iss: GOOGLE_ISSUER }),
+      ),
+    ).resolves.toBe(EOAuthSocialLoginProvider.Google);
+    await expect(
+      service.getOAuthHandoffProvider(
+        buildSocialJwtForIssuer({ sub: SOCIAL_SUB, iss: 'unknown' }),
+      ),
+    ).rejects.toThrow('Unsupported OAuth provider');
+  });
+
   test('returns undefined for a Google token matching the wallet provider and social user id hash', async () => {
     const { serviceAny } = createService();
     await expect(

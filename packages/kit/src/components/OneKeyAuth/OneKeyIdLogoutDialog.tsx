@@ -5,19 +5,12 @@ import { useIntl } from 'react-intl';
 import type { ICheckedState } from '@onekeyhq/components';
 import { Checkbox, Dialog } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   IIdentityExitPlan,
   IIdentityExitReceipt,
 } from '@onekeyhq/shared/types/prime/identityExitTypes';
-import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
-import { useKeylessSunsetConfig } from '../KeylessWallet/useKeylessSunset';
-
-import {
-  getOneKeyIdLogoutDialogContent,
-  getRetiredKeylessRemovalCopy,
-} from './oneKeyIdLogoutDialogContent';
+import { getOneKeyIdLogoutDialogContent } from './oneKeyIdLogoutDialogContent';
 
 export type IReadyIdentityExitPlan = Extract<
   IIdentityExitPlan,
@@ -33,10 +26,10 @@ export type IOneKeyIdLogoutDialogResult =
       status: 'cancelled';
       reason: 'dismissed' | 'alreadyShowing';
     }
-  | {
-      status: 'blocked';
-      message: string;
-    };
+  | Pick<
+      Extract<IIdentityExitReceipt, { status: 'blocked' }>,
+      'status' | 'message' | 'reason'
+    >;
 
 type IOneKeyIdLogoutDialogOptions = {
   plan: IReadyIdentityExitPlan;
@@ -77,7 +70,7 @@ function OneKeyIdLogoutDialogContent({
   plan,
   confirmText,
   confirmButtonTestID,
-  isKeylessRetired,
+  checkboxLabel,
   beforeExecute,
   onExecutionStarted,
   onCancel,
@@ -86,7 +79,7 @@ function OneKeyIdLogoutDialogContent({
   plan: IReadyIdentityExitPlan;
   confirmText: string;
   confirmButtonTestID?: string;
-  isKeylessRetired?: boolean;
+  checkboxLabel?: string;
   beforeExecute?: () => void | Promise<void>;
   onExecutionStarted: () => void;
   onCancel: () => void;
@@ -95,7 +88,6 @@ function OneKeyIdLogoutDialogContent({
     close: (extra?: { flag?: string }) => Promise<void> | void,
   ) => Promise<void>;
 }) {
-  const intl = useIntl();
   const [acknowledged, setAcknowledged] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
   const executionStartedRef = useRef(false);
@@ -103,7 +95,7 @@ function OneKeyIdLogoutDialogContent({
     plan.confirmation.type === 'keylessRemovalAcknowledgement';
 
   const handleChange = useCallback((checked: ICheckedState) => {
-    setAcknowledged(Boolean(checked));
+    setAcknowledged(checked === true);
   }, []);
 
   return (
@@ -114,13 +106,7 @@ function OneKeyIdLogoutDialogContent({
           value={acknowledged}
           disabled={isExecuting}
           onChange={handleChange}
-          label={
-            isKeylessRetired
-              ? getRetiredKeylessRemovalCopy(intl.locale).checkboxLabel
-              : intl.formatMessage({
-                  id: ETranslations.log_out_wallet_checkbox_label,
-                })
-          }
+          label={checkboxLabel}
         />
       ) : null}
       <Dialog.Footer
@@ -141,7 +127,10 @@ function OneKeyIdLogoutDialogContent({
         }}
         onConfirm={async ({ preventClose, close }) => {
           preventClose();
-          if (executionStartedRef.current) {
+          if (
+            executionStartedRef.current ||
+            (requiresAcknowledgement && !acknowledged)
+          ) {
             return;
           }
           executionStartedRef.current = true;
@@ -158,10 +147,7 @@ function OneKeyIdLogoutDialogContent({
               onCancel();
               return;
             }
-            await onResult(
-              { status: 'blocked', message: receipt.message },
-              close,
-            );
+            await onResult(receipt, close);
           } catch (error) {
             logIdentityExitError(error);
             await onResult(
@@ -179,8 +165,6 @@ let isOneKeyIdLogoutDialogShowing = false;
 
 export function useShowOneKeyIdLogoutDialog() {
   const intl = useIntl();
-  const { phase } = useKeylessSunsetConfig();
-  const isKeylessRetired = phase === EKeylessSunsetPhase.Retired;
 
   return useCallback(
     async ({
@@ -195,7 +179,6 @@ export function useShowOneKeyIdLogoutDialog() {
       const content = getOneKeyIdLogoutDialogContent({
         intl,
         plan,
-        isKeylessRetired,
       });
 
       try {
@@ -261,7 +244,7 @@ export function useShowOneKeyIdLogoutDialog() {
                 plan={plan}
                 confirmText={content.confirmText}
                 confirmButtonTestID={confirmButtonTestID}
-                isKeylessRetired={isKeylessRetired}
+                checkboxLabel={content.checkboxLabel}
                 beforeExecute={beforeExecute}
                 onExecutionStarted={() => {
                   executionStarted = true;
@@ -277,6 +260,6 @@ export function useShowOneKeyIdLogoutDialog() {
         isOneKeyIdLogoutDialogShowing = false;
       }
     },
-    [intl, isKeylessRetired],
+    [intl],
   );
 }

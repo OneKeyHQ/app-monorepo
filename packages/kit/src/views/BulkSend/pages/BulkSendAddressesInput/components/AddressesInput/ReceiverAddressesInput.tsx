@@ -219,11 +219,7 @@ function useReceiverSelectorAccountItems() {
         walletId,
       });
       if (walletBlockReason) {
-        if (walletBlockReason === 'keylessSunset') {
-          showBotWalletDisabledToast('beReceiver', { isKeylessSunset: true });
-        } else {
-          showBotWalletDisabledToast('beReceiver');
-        }
+        showBotWalletDisabledToast('beReceiver', walletBlockReason);
         return false;
       }
 
@@ -315,14 +311,9 @@ function SingleLineReceiverInput() {
           address: trimmedAddress,
         });
         if (blockReason) {
-          const isKeylessSunset = blockReason === 'keylessSunset';
           setReceiverValidationErrors([]);
-          if (isKeylessSunset) {
-            showBotWalletDisabledToast('beReceiver', { isKeylessSunset: true });
-          } else {
-            showBotWalletDisabledToast('beReceiver');
-          }
-          return getBotWalletDisabledMessage('beReceiver', { isKeylessSunset });
+          showBotWalletDisabledToast('beReceiver', blockReason);
+          return getBotWalletDisabledMessage('beReceiver', blockReason);
         }
       }
 

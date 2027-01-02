@@ -4,6 +4,8 @@
 const { execSync, spawnSync } = require('node:child_process');
 const path = require('node:path');
 
+const { getWorktreeCacheSuffix } = require('./worktree-cache');
+
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const DEFAULT_CHECKERS = '2';
 const DEFAULT_GOMEMLIMIT = '8GiB';
@@ -32,7 +34,8 @@ function buildTscInvocation({
   env = process.env,
 }) {
   const tsConfigPath = path.join(rootDir, 'tsconfig.json');
-  const tsBuildInfoPath = path.join(cacheFolder, '.app-mono-ts-cache');
+  const suffix = getWorktreeCacheSuffix(rootDir, Boolean(env.CI));
+  const tsBuildInfoPath = path.join(cacheFolder, `.app-mono-ts-cache${suffix}`);
   const checkers = env.ONEKEY_TSC_CHECKERS || DEFAULT_CHECKERS;
 
   const args = [

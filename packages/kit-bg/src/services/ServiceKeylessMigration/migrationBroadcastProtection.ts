@@ -1,3 +1,5 @@
+import BigNumber from 'bignumber.js';
+
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { migrationFundingKey } from '@onekeyhq/shared/src/utils/keylessMigrationFees';
 import {
@@ -14,9 +16,14 @@ import type { IBackgroundApi } from '../../apis/IBackgroundApi';
 type IResult = { status: Verdict; txid?: string };
 type ITryLookup = () => Promise<IResult> | undefined;
 export type IWaitForLookup = (start: ITryLookup) => Promise<IResult>;
-export type IProtectedBroadcast = {
-  uuid: string;
+type ISweepEvidence = {
   token: IAsset;
+  coveredBalances?: ReadonlySet<string>;
+  replenishedBalance?: string;
+  confirmedInflow?: BigNumber;
+};
+export type IProtectedBroadcast = ISweepEvidence & {
+  uuid: string;
   sequence?: number;
   result?: IResult;
 };
@@ -86,7 +93,7 @@ export class MigrationBroadcastProtection {
 
   // Balances can lag a successful receipt across target changes and reopens.
   // Keep the source-only evidence, separate from broadcasts awaiting a verdict.
-  private readonly confirmedSweeps = new Map<string, IAsset>();
+  private readonly confirmedSweeps = new Map<string, ISweepEvidence>();
 
   private readonly bySource = new Map<
     string,
@@ -105,16 +112,30 @@ export class MigrationBroadcastProtection {
     );
   }
 
-  track(uuid: string, item: IAsset, sequence?: number) {
+  track(
+    uuid: string,
+    item: IAsset,
+    sequence?: number,
+    coveredBalances?: string[],
+  ) {
     const key = broadcastKey(item);
     const source =
       this.bySource.get(key) ?? new Map<string, IProtectedBroadcast>();
     const existing = source.get(uuid);
     if (existing) return existing;
     const txid = item.status === Status.Succeeded ? item.txid : undefined;
+    // Keep old amounts visible while the newest broadcast is pending too.
+    // Copy the set so a rejected attempt cannot change confirmed evidence.
+    let covered: Set<string> | undefined;
+    if (coveredBalances) {
+      covered = new Set(this.confirmedSweeps.get(key)?.coveredBalances);
+      for (const balance of coveredBalances)
+        covered.add(new BigNumber(balance).toFixed());
+    }
     const record: IProtectedBroadcast = {
       uuid,
       sequence,
+      coveredBalances: covered,
       // Acknowledgement skips UUID recovery, never the receipt check.
       result: txid ? { status: Verdict.Broadcast, txid } : undefined,
       token: {
@@ -155,12 +176,47 @@ export class MigrationBroadcastProtection {
   }
 
   confirmedSweep(coin: IAsset) {
-    return this.confirmedSweeps.get(migrationFundingKey(coin));
+    // A later broadcast must resolve on its own, even if a previous deposit
+    // at this address has already been swept.
+    if (this.nativeSweeps(coin).length) return undefined;
+    return this.confirmedSweeps.get(migrationFundingKey(coin))?.token;
+  }
+
+  latestSweep(coin: IAsset): ISweepEvidence | undefined {
+    return (
+      this.nativeSweeps(coin)[0] ??
+      this.confirmedSweeps.get(migrationFundingKey(coin))
+    );
+  }
+
+  // Scan evidence can reopen a row or distinguish aliases. It cannot
+  // authorize an amount in a later review, fee pass or signing request.
+  hasNewNativeBalance(coin: IAsset) {
+    const prior = this.latestSweep(coin);
+    const amount = new BigNumber(coin.balanceParsed);
+    if (!prior || !amount.isFinite() || !amount.gt(0)) return false;
+    return (
+      amount.eq(prior.replenishedBalance ?? '') ||
+      !!prior.confirmedInflow?.gte(amount) ||
+      (!!prior.coveredBalances?.size &&
+        !prior.coveredBalances.has(amount.toFixed()))
+    );
   }
 
   recordConfirmedSweep(token: IAsset) {
     if (!token.isNative || !token.isNativeMaxSweep || !token.txid) return;
-    this.confirmedSweeps.set(migrationFundingKey(token), token);
+    const record = this.nativeSweeps(token).find(
+      (row) => row.token.txid === token.txid,
+    );
+    const key = migrationFundingKey(token);
+    this.confirmedSweeps.set(key, {
+      token,
+      coveredBalances:
+        record?.coveredBalances ??
+        this.confirmedSweeps.get(key)?.coveredBalances,
+      replenishedBalance: record?.replenishedBalance,
+      confirmedInflow: record?.confirmedInflow,
+    });
     this.settled(token);
   }
 

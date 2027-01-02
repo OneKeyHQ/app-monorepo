@@ -45,6 +45,7 @@ import {
 } from './migrationSession';
 import {
   checkNativeSweeps,
+  getPostSweepHold,
   heldSweep,
   readBeforeDeadline,
   waitForSweepRead,
@@ -291,8 +292,11 @@ export class MigrationExecution {
         signal,
       );
       this.check();
-      if (!balance) {
-        this.retain(item, 'nativeBalanceUnavailable');
+      if (
+        !balance ||
+        (balance.isZero() && this.session.broadcasts.confirmedSweep(item))
+      ) {
+        this.retain(item, heldSweep(item, 'nativeBalanceUnavailable', balance));
         throw new MigrationInterrupted();
       }
     }
@@ -419,6 +423,22 @@ export class MigrationExecution {
           approvedMaxFeeFiat:
             item.approvedMaxFeeFiat ?? priced.approvedMaxFeeFiat,
         });
+      } else if (item.isNativeMaxSweep && !signOnly) {
+        // The quote and final build can both take time. Verify the gross
+        // approval against the chain before handing anything to the signer.
+        const held = await getPostSweepHold(
+          api,
+          this.session.broadcasts,
+          item,
+          new BigNumber(item.approvedGrossBalance ?? ''),
+          this.sweepSignal,
+          lastBlock,
+        );
+        this.check();
+        if (held) {
+          this.retain(item, held);
+          throw new MigrationInterrupted();
+        }
       }
       const lastUsed = this.session.previousNonce(item);
       const sequence = prepareTransferSequence(
@@ -439,6 +459,23 @@ export class MigrationExecution {
         );
       }
       const attempt = this.session.attempt(item);
+      if (item.isNativeMaxSweep && !signOnly) {
+        // Aliases may have been read at different heights in this same scan.
+        const balances = this.session
+          .nativeAssets(state)
+          .filter(
+            (asset) => asset.isNative && migrationFundingKey(asset) === key,
+          )
+          .map((asset) => asset.balanceParsed);
+        // The last spendable balance can also be below the approved maximum.
+        if (item.approvedGrossBalance) balances.push(item.approvedGrossBalance);
+        balances.push(
+          new BigNumber(item.balanceParsed)
+            .plus(migrationSelfPay(item) ?? 0)
+            .toFixed(),
+        );
+        attempt.coveredBalances = balances;
+      }
       attempt.sequence = sequence;
       unsignedTx.uuid = attempt.uuid;
       await this.setStage(item, Status.Signing);
@@ -558,8 +595,11 @@ export class MigrationExecution {
     }
   }
 
-  private retain(item: IAsset, reason: IMigrationSweepHold) {
-    const held = heldSweep(item, reason);
+  private retain(
+    item: IAsset,
+    hold: IMigrationSweepHold | ReturnType<typeof heldSweep>,
+  ) {
+    const held = typeof hold === 'string' ? heldSweep(item, hold) : hold;
     Object.assign(item, held);
     this.session.retained.set(item.id, held);
     defaultLogger.wallet.keylessMigration.executionItemSkipped({
@@ -567,7 +607,7 @@ export class MigrationExecution {
       networkId: item.networkId,
       isNative: item.isNative,
       isNativeMaxSweep: item.isNativeMaxSweep,
-      skipReason: reason,
+      skipReason: held.nativeSkipReason,
     });
   }
 

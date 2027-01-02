@@ -1,5 +1,5 @@
 import BigNumber from 'bignumber.js';
-import { debounce, groupBy } from 'lodash';
+import { debounce, groupBy, uniqBy } from 'lodash';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
@@ -7,7 +7,10 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import { isMigrationSubmitted } from '@onekeyhq/shared/src/utils/keylessMigrationFees';
+import {
+  isMigrationSubmitted,
+  positiveValue,
+} from '@onekeyhq/shared/src/utils/keylessMigrationFees';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 import {
@@ -16,8 +19,9 @@ import {
   type IMigrationSweepHold,
   EKeylessMigrationItemStatus as Status,
 } from '@onekeyhq/shared/types/keylessMigration';
+import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
-import { readEvmReceipt } from './evmSweepConfirmation';
+import { readConfirmedBalance, readEvmReceipt } from './evmSweepConfirmation';
 import {
   type IProtectedBroadcast,
   createBroadcastReview,
@@ -83,6 +87,144 @@ export function readBeforeDeadline<T>(read: Promise<T>, signal: AbortSignal) {
   );
 }
 
+async function readConfirmedInflow(
+  api: IBackgroundApi,
+  native: IAsset,
+  txid: string,
+) {
+  const { networkId, sourceAddress, sourceAccountId } = native;
+  const { txs } = await api.serviceHistory.fetchAccountOnChainHistory({
+    accountId: sourceAccountId,
+    accountAddress: sourceAddress,
+    networkId,
+    isManualRefresh: true,
+  });
+  const settled = txs.flatMap((row) => {
+    const tx = row?.decodedTx;
+    return tx?.networkId === networkId &&
+      tx.accountId === sourceAccountId &&
+      (tx.status === EDecodedTxStatus.Confirmed ||
+        tx.status === EDecodedTxStatus.Failed)
+      ? [tx]
+      : [];
+  });
+  const sweptAt = settled.find(
+    (tx) => tx.txid === txid && tx.status === EDecodedTxStatus.Confirmed,
+  )?.updatedAt;
+  if (!sweptAt) return undefined;
+  // History can contain repeated rows. Only net native funds received
+  // after the most recent sweep can explain a repeated full balance.
+  let net = new BigNumber(0);
+  for (const tx of uniqBy(settled, 'txid')) {
+    if (tx.txid && tx.txid !== txid && (tx.updatedAt ?? 0) > sweptAt) {
+      // A mined failure charges the sender, but none of its transfers settled.
+      if (tx.signer === sourceAddress && tx.totalFeeInNative !== undefined)
+        net = net.minus(new BigNumber(tx.totalFeeInNative).abs());
+      const actions =
+        tx.status === EDecodedTxStatus.Confirmed ? tx.actions : [];
+      for (const { assetTransfer } of actions) {
+        for (const row of assetTransfer?.receives ?? []) {
+          if (
+            row.isNative &&
+            !row.isChange &&
+            row.from !== sourceAddress &&
+            (row.to === sourceAddress || row.isOwn)
+          )
+            net = net.plus(positiveValue(row.amount) ?? 0);
+        }
+        for (const row of assetTransfer?.sends ?? []) {
+          if (row.isNative && (row.from === sourceAddress || row.isOwn))
+            net = net.minus(new BigNumber(row.amount ?? '').abs());
+        }
+      }
+    }
+  }
+  return net.isFinite() ? net : undefined;
+}
+
+async function readPostSweepFunds(
+  api: IBackgroundApi,
+  native: IAsset,
+  sweep: IAsset,
+  signal: AbortSignal,
+  lastBlock?: BigNumber,
+) {
+  if (!sweep.txid || signal.aborted) return undefined;
+  if (!networkUtils.isEvmNetwork(native))
+    return readConfirmedInflow(api, native, sweep.txid);
+  const context = { backgroundApi: api, native, signal };
+  const receipt = await readEvmReceipt(context, sweep);
+  if (!receipt || receipt.reverted) return undefined;
+  // A later token transfer may have consumed gas since the native sweep.
+  return readConfirmedBalance(
+    context,
+    BigNumber.max(receipt.block, lastBlock ?? 0),
+  );
+}
+
+// Each decision needs its own evidence. Never write back a review or signing
+// read to the shared scan record, even if a cancelled read finishes late.
+export async function getPostSweepHold(
+  api: IBackgroundApi,
+  broadcasts: MigrationSession['broadcasts'],
+  native: IAsset,
+  balance: BigNumber,
+  signal?: AbortSignal,
+  lastBlock?: BigNumber,
+) {
+  const sweep = broadcasts.confirmedSweep(native);
+  if (!sweep) return undefined;
+  const activeSignal = signal ?? new AbortController().signal;
+  const live = await readBeforeDeadline(
+    readPostSweepFunds(api, native, sweep, activeSignal, lastBlock),
+    activeSignal,
+  );
+  if (
+    activeSignal.aborted ||
+    broadcasts.confirmedSweep(native) !== sweep ||
+    !balance.isFinite() ||
+    balance.isNegative() ||
+    !live?.isFinite()
+  )
+    return heldSweep(native, 'nativeBalanceUnavailable');
+  // A repeated EVM amount must match exactly. For a new amount or a net
+  // inflow, the chain must at least cover the proposed gross debit.
+  if (live.lt(balance))
+    return heldSweep(native, 'nativeBalanceUnavailable', live);
+  if (
+    networkUtils.isEvmNetwork(native) &&
+    broadcasts.latestSweep(native)?.coveredBalances?.has(balance.toFixed()) &&
+    !live.eq(balance)
+  )
+    return heldSweep(native, 'nativeBalanceUnavailable');
+  return undefined;
+}
+
+// A rescan can find a deposit exactly equal to the old balance. A cached
+// token list alone cannot distinguish it from the original funds.
+export async function verifyRescannedBalance(
+  api: IBackgroundApi,
+  broadcasts: MigrationSession['broadcasts'],
+  native: IAsset,
+  signal: AbortSignal,
+) {
+  const prior = broadcasts.latestSweep(native);
+  if (!prior?.token.txid) return;
+  const evm = networkUtils.isEvmNetwork(native);
+  if (
+    evm &&
+    !prior.coveredBalances?.has(new BigNumber(native.balanceParsed).toFixed())
+  )
+    return;
+  const live = await readBeforeDeadline(
+    readPostSweepFunds(api, native, prior.token, signal),
+    signal,
+  );
+  if (signal.aborted) return;
+  if (evm) prior.replenishedBalance = live?.toFixed();
+  else prior.confirmedInflow = live ?? new BigNumber(0);
+}
+
 // Receipts and account advancement share one deadline, but only physical
 // receipt reads own txid slots. Native sweeps still settle the records.
 export async function waitForTokenReceipts(
@@ -137,17 +279,29 @@ export async function waitForTokenReceipts(
 }
 
 async function readTokenReceipt(
-  { api, signal }: IContext,
+  { api, signal, session }: IContext,
   native: IAsset,
   token: IAsset,
 ): Promise<IReceipt> {
   if (networkUtils.isEvmNetwork(token)) {
     return readEvmReceipt({ backgroundApi: api, native, signal }, token);
   }
-  return readNonEvmReceipt(api, token);
+  const receipt = await readNonEvmReceipt(api, token);
+  if (token.isNative && receipt && !receipt.reverted && !signal.aborted) {
+    // A lost broadcast response may only acquire its txid during review.
+    // In that case the scan could not yet anchor the account history.
+    const prior = session.broadcasts.latestSweep(native);
+    if (prior && prior.token.txid === token.txid && !prior.confirmedInflow)
+      await verifyRescannedBalance(api, session.broadcasts, native, signal);
+  }
+  return receipt;
 }
 
-export function heldSweep(coin: IAsset, reason: IMigrationSweepHold): IAsset {
+export function heldSweep(
+  coin: IAsset,
+  reason: IMigrationSweepHold,
+  live?: BigNumber,
+) {
   const errors = {
     priorNativePending: ConfirmationError.NativePending,
     priorNativeUnresolved: ConfirmationError.NativeUnresolved,
@@ -157,8 +311,24 @@ export function heldSweep(coin: IAsset, reason: IMigrationSweepHold): IAsset {
     priorTokenUnresolved: ConfirmationError.Unavailable,
     nativeBalanceUnavailable: ConfirmationError.BalanceUnavailable,
   };
+  const item = snapshotAsset(coin);
+  if (reason === 'nativeBalanceUnavailable') {
+    item.approvedGrossBalance = undefined;
+    if (live) {
+      // Update the blocked row only. Keep the original inventory for retry.
+      const remaining = BigNumber.max(0, live);
+      const price = new BigNumber(coin.fiatValue).div(coin.balanceParsed);
+      item.balance = remaining.shiftedBy(coin.decimals).toFixed();
+      item.balanceParsed = remaining.toFixed();
+      item.fiatValue =
+        price.isFinite() && price.gt(0)
+          ? price.times(remaining).toFixed()
+          : '0';
+      item.isNetAmount = false;
+    }
+  }
   return {
-    ...snapshotAsset(coin),
+    ...item,
     status: Status.Skipped,
     nativeSkipReason: reason,
     errorMessage: errors[reason],
@@ -246,6 +416,7 @@ export async function checkNativeSweeps(
     );
   }
   const groups = new Set(groupChecks(coins, context));
+  const completed: IAsset[] = [];
   let nativeBySource: Record<string, IAsset[]> | undefined;
   let wake: (() => void) | undefined;
   let closed = false;
@@ -258,23 +429,31 @@ export async function checkNativeSweeps(
 
   function applyConfirmedSweep(group: ICheck, evidence: IAsset) {
     // The next selection can use another ID from this scan or a restored session.
+    // Prefer each ID's unpriced scan over its net payment or retained copy.
     nativeBySource ??= groupBy(
-      [
-        ...context.assets,
-        ...session.retained.values(),
-        ...session.history.values(),
-      ].filter((row) => row.isNative && row.isNativeMaxSweep),
+      uniqBy(
+        [
+          ...context.assets,
+          ...session.retained.values(),
+          ...session.history.values(),
+          ...coins,
+        ].filter((row) => row.isNative && row.isNativeMaxSweep),
+        'id',
+      ),
       sweepSourceKey,
     );
     const aliases = nativeBySource[sweepSourceKey(group.coin)] ?? [];
-    session.completePriorSweeps([...group.coins, ...aliases], evidence);
+    const covered = aliases.filter(
+      (row) => !session.broadcasts.hasNewNativeBalance(row),
+    );
+    completed.push(...session.completePriorSweeps(covered, evidence));
+    return group.coins.every((coin) => session.completed(coin));
   }
 
   let remainingTokens = 0;
   for (const group of groups) {
     const confirmed = session.broadcasts.confirmedSweep(group.coin);
-    if (confirmed && !signal.aborted) {
-      applyConfirmedSweep(group, confirmed);
+    if (confirmed && !signal.aborted && applyConfirmedSweep(group, confirmed)) {
       group.remaining = 0;
     } else if (active(group)) {
       remainingTokens += group.remainingTokens;
@@ -423,6 +602,7 @@ export async function checkNativeSweeps(
       durationMs: Date.now() - started,
     });
   }
+  return completed;
 }
 
 async function resolveBroadcasts(
@@ -514,30 +694,30 @@ export async function reviewSweepSources(
   const blocked = new Map<string, IAsset>();
   // Both review paths need the same evidence, including local submissions
   // and txids recovered by the UUID lookup above.
-  await checkNativeSweeps(context, selected, async (coin, { hold }) => {
-    assertCurrent();
-    const completed = session.history.get(coin.id);
-    if (completed && isMigrationSubmitted(completed)) {
-      reconciled.push(snapshotAsset(completed));
-      return 'proceed';
-    }
-    const previous = session.retained.get(coin.id);
-    const pendingSweep = session.priorSweeps(coin).length > 0;
-    if (hold) {
-      const row = heldSweep(coin, hold);
-      if (pendingSweep || hold !== 'priorTokenTransferFailed')
-        blocked.set(coin.id, row);
-      session.retained.set(coin.id, row);
-    } else if (previous?.status === Status.Skipped) {
-      session.retained.set(coin.id, {
-        ...snapshotAsset(coin),
-        status: Status.Ready,
-        nativeSkipReason: undefined,
-        errorMessage: undefined,
-      });
-    }
-    return blocked.has(coin.id) ? 'held' : 'proceed';
-  });
+  const completed = await checkNativeSweeps(
+    context,
+    selected,
+    async (coin, { hold }) => {
+      assertCurrent();
+      if (session.completed(coin)) return 'proceed';
+      const previous = session.retained.get(coin.id);
+      const pendingSweep = session.priorSweeps(coin).length > 0;
+      if (hold) {
+        const row = heldSweep(coin, hold);
+        if (pendingSweep || hold !== 'priorTokenTransferFailed')
+          blocked.set(coin.id, row);
+        session.retained.set(coin.id, row);
+      } else if (previous?.status === Status.Skipped) {
+        session.retained.set(coin.id, {
+          ...snapshotAsset(coin),
+          status: Status.Ready,
+          nativeSkipReason: undefined,
+          errorMessage: undefined,
+        });
+      }
+      return blocked.has(coin.id) ? 'held' : 'proceed';
+    },
+  );
   assertCurrent();
   return {
     allowed: selected.filter(
@@ -545,7 +725,7 @@ export async function reviewSweepSources(
     ),
     blocked: selected.flatMap((coin) => blocked.get(coin.id) ?? []),
     // A recovered txid can already have reverted in this same review.
-    reconciled: reconciled.map((row) =>
+    reconciled: [...reconciled, ...completed].map((row) =>
       snapshotAsset(session.history.get(row.id) ?? row),
     ),
   };

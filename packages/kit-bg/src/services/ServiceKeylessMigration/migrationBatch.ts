@@ -38,7 +38,11 @@ import {
   snapshotAsset,
   validateTokenApproval,
 } from './migrationSession';
-import { heldSweep, waitForSweepRead } from './migrationSweepChecks';
+import {
+  getPostSweepHold,
+  heldSweep,
+  waitForSweepRead,
+} from './migrationSweepChecks';
 
 import type { INativeSweep } from './migrationExecution';
 import type { IBackgroundApi } from '../../apis/IBackgroundApi';
@@ -154,7 +158,8 @@ export async function prepareNativeTransfers({
   selected,
   signal,
   assets,
-  serviceSend,
+  api,
+  risksOnly,
   readNativeBalance,
   prepare,
   assertCurrent,
@@ -163,7 +168,8 @@ export async function prepareNativeTransfers({
   selected: IKeylessMigrationAssetItem[];
   signal: AbortSignal;
   assets: IKeylessMigrationAssetItem[];
-  serviceSend: IBackgroundApi['serviceSend'];
+  api: IBackgroundApi;
+  risksOnly?: boolean;
   readNativeBalance: (item: IKeylessMigrationAssetItem) => Promise<BigNumber>;
   prepare: (
     item: IKeylessMigrationAssetItem,
@@ -174,13 +180,16 @@ export async function prepareNativeTransfers({
   const send: IKeylessMigrationAssetItem[] = [];
   const reconciled: IKeylessMigrationAssetItem[] = [];
   const blocked: IKeylessMigrationAssetItem[] = [];
+  const inventory = risksOnly
+    ? new Map(assets.map((asset) => [asset.id, asset]))
+    : undefined;
   const checkItem = async (item: IKeylessMigrationAssetItem) => {
     assertCurrent();
-    if (session.isUncertain(item)) {
+    if (!risksOnly && session.isUncertain(item)) {
       // A previously submitted sweep may already have emptied this account.
       try {
         const accepted = await waitForSweepRead(
-          session.reconcile(item, serviceSend, assertCurrent),
+          session.reconcile(item, api.serviceSend, assertCurrent),
           signal,
         );
         assertCurrent();
@@ -200,13 +209,35 @@ export async function prepareNativeTransfers({
       }
       assertCurrent();
     }
-    const balance = await waitForSweepRead(
-      readNativeBalance(item),
-      signal,
-    ).catch(() => undefined);
+    // Risk review opens the unpriced inventory, which can differ from the
+    // retained row after fees. It must not start a new fee estimate.
+    const balance = inventory
+      ? new BigNumber(
+          inventory.get(item.id)?.balanceParsed ?? item.balanceParsed,
+        )
+      : await waitForSweepRead(readNativeBalance(item), signal).catch(
+          () => undefined,
+        );
     assertCurrent();
     if (!balance) {
       blocked.push(heldSweep(item, 'nativeBalanceUnavailable'));
+      return;
+    }
+    const held = await getPostSweepHold(
+      api,
+      session.broadcasts,
+      item,
+      balance,
+      signal,
+    );
+    assertCurrent();
+    if (held) {
+      if (risksOnly) session.retained.set(item.id, held);
+      blocked.push(held);
+      return;
+    }
+    if (risksOnly) {
+      send.push(snapshotAsset(item));
       return;
     }
     let sweep: INativeSweep;

@@ -3955,16 +3955,19 @@ export default class ServiceHyperliquid extends ServiceBase {
     if (!isCurrent()) {
       return undefined;
     }
+    const isKeyless = accountUtils.isKeylessAccount({
+      accountId: perpsAccount.accountId ?? perpsAccount.indexedAccountId ?? '',
+    });
     await perpsUnifoldActiveRecipientAtom.set((prev) => {
       if (
         !isCurrent() ||
-        (isSameAddress && prev.accountAddress === newAddress)
+        (isSameAddress &&
+          prev.accountAddress === newAddress &&
+          prev.isKeyless === isKeyless)
       ) {
         return prev;
       }
-      return {
-        accountAddress: perpsAccount.accountAddress,
-      };
+      return { accountAddress: perpsAccount.accountAddress, isKeyless };
     });
     if (!isCurrent()) {
       return undefined;

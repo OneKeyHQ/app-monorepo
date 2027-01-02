@@ -17,10 +17,7 @@ import {
 import { useWalletLocalSecretEnvelopePreflight } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useWalletLocalSecretEnvelopePreflight';
 import { WalletLocalSecretEnvelopeStatus } from '@onekeyhq/kit/src/components/AccountSelector/WalletLocalSecretEnvelopeStatus';
 import AddressTypeSelector from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelector';
-import {
-  useKeylessSunsetConfig,
-  useKeylessWalletIsSunset,
-} from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
+import { useKeylessSunsetNotice } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import type { IListItemProps } from '@onekeyhq/kit/src/components/ListItem';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { WalletAvatar } from '@onekeyhq/kit/src/components/WalletAvatar';
@@ -35,7 +32,6 @@ import {
   WalletNotBackedUpBadge,
   WalletRenameButton,
 } from '@onekeyhq/kit/src/views/AccountManagerStacks/components/WalletRename';
-import { getKeylessSunsetCopy } from '@onekeyhq/kit/src/views/KeylessMigration/keylessSunsetCopy';
 import { useOpenKeylessMigration } from '@onekeyhq/kit/src/views/KeylessMigration/useOpenKeylessMigration';
 import { WALLET_TYPE_HD } from '@onekeyhq/shared/src/consts/dbConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -97,34 +93,8 @@ export function WalletDetailsHeader({
     [wallet, editable],
   );
 
-  const isKeylessSunset = useKeylessWalletIsSunset();
-  const keylessSunsetConfig = useKeylessSunsetConfig();
+  const keylessSunsetCopy = useKeylessSunsetNotice(walletId, wallet?.isKeyless);
   const { openKeylessMigration } = useOpenKeylessMigration();
-  const isKeylessWallet = useMemo(
-    () =>
-      Boolean(
-        wallet &&
-        (wallet.isKeyless ||
-          accountUtils.isKeylessWallet({ walletId: wallet.id })),
-      ),
-    [wallet],
-  );
-  const keylessSunsetCopy = useMemo(() => {
-    if (!isKeylessSunset || !isKeylessWallet) {
-      return undefined;
-    }
-    return getKeylessSunsetCopy({
-      locale: intl.locale,
-      phase: keylessSunsetConfig?.phase,
-      sunsetTimestamp: keylessSunsetConfig?.sunsetTimestamp,
-    });
-  }, [
-    intl.locale,
-    isKeylessSunset,
-    isKeylessWallet,
-    keylessSunsetConfig?.phase,
-    keylessSunsetConfig?.sunsetTimestamp,
-  ]);
 
   const handleOpenKeylessSunsetDialog = useCallback(() => {
     if (!keylessSunsetCopy || !wallet?.id) {

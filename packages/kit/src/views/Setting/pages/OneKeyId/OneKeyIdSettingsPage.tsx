@@ -14,7 +14,7 @@ import {
 } from '@onekeyhq/components';
 import type { IIconProps, ISizableTextProps } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
-import { useKeylessWalletCreationIsEnabled } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
+import { useKeylessWalletFeatureIsEnabled } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
 import { getDisplayEmailOrUnknown } from '@onekeyhq/kit/src/components/OneKeyAuth/oneKeyIdDisplayEmailUtils';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -140,7 +140,7 @@ function OneKeyIdSettingsPageView() {
   const navigation = useAppNavigation();
   const { isLoggedIn } = useOneKeyAuth();
   const isTabNavigator = useIsTabNavigator();
-  const isKeylessWalletEnabled = useKeylessWalletCreationIsEnabled();
+  const isKeylessWalletEnabled = useKeylessWalletFeatureIsEnabled();
 
   const titleProps = useMemo(
     () => ({

@@ -1,3 +1,5 @@
+import { Transaction } from '@mysten/sui/transactions';
+
 import type { IEncodedTxBtc } from '@onekeyhq/core/src/chains/btc/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
@@ -17,11 +19,17 @@ import {
   type IKeylessMigrationAssetItem,
   KEYLESS_MIGRATION_SUBSIDY_SCENARIO,
 } from '@onekeyhq/shared/types/keylessMigration';
+import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
 import { EDBAccountType } from '../../dbs/local/consts';
 import { keylessMigrationProgressAtom } from '../../states/jotai/atoms/keyless';
 import AptosVault from '../../vaults/impls/aptos/Vault';
 import EvmVault from '../../vaults/impls/evm/Vault';
+import {
+  BN,
+  nearApiJs,
+  serializeTransaction,
+} from '../../vaults/impls/near/utils';
 import suiSettings from '../../vaults/impls/sui/settings';
 import TonVault from '../../vaults/impls/ton/Vault';
 
@@ -152,6 +160,28 @@ function confirmedReceipts() {
   };
 }
 
+async function suiTransfer(budget = '1000000', price = '1000') {
+  const tx = new Transaction();
+  tx.setGasPrice(BigInt(price));
+  tx.setGasBudget(BigInt(budget));
+  return { encodedTx: { rawTx: await tx.toJSON(), sender: '0x1' } };
+}
+
+function decodedTonTransfer(amount: string) {
+  return {
+    actions: [
+      {
+        assetTransfer: {
+          sends: [
+            { isNative: false, amount: '100' },
+            { isNative: true, amount },
+          ],
+        },
+      },
+    ],
+  };
+}
+
 function createMockBackgroundApi(overrides?: Record<string, unknown>) {
   const buildUnsignedTx = jest.fn(
     async ({
@@ -184,6 +214,7 @@ function createMockBackgroundApi(overrides?: Record<string, unknown>) {
 
   const estimateFee = jest.fn(async (params?: Record<string, unknown>) => {
     const aptos = params?.networkId === 'aptos--1';
+    const solana = params?.networkId === 'sol--101';
     const gasLimit = aptos ? '1000' : '50000';
     return {
       common: {
@@ -192,14 +223,18 @@ function createMockBackgroundApi(overrides?: Record<string, unknown>) {
         feeSymbol: aptos ? 'APT' : 'Gwei',
         nativeDecimals: aptos ? 8 : 18,
         nativeSymbol: aptos ? 'APT' : 'ETH',
+        ...(solana ? { nativeSymbol: 'SOL', nativeDecimals: 9 } : undefined),
       },
-      gas: [
-        {
-          gasPrice: aptos ? '0.000001' : '20',
-          gasLimit,
-          gasLimitForDisplay: gasLimit,
-        },
-      ],
+      ...(solana ? { feeSol: [{ computeUnitPrice: '2500' }] } : undefined),
+      gas: solana
+        ? []
+        : [
+            {
+              gasPrice: aptos ? '0.000001' : '20',
+              gasLimit,
+              gasLimitForDisplay: gasLimit,
+            },
+          ],
       payer: 'user',
     };
   });
@@ -281,6 +316,16 @@ function createMockBackgroundApi(overrides?: Record<string, unknown>) {
     },
     serviceGas: {
       estimateFee,
+      buildEstimateFeeParams: async () => ({
+        estimateFeeParams: {
+          estimateFeeParamsSol: {
+            baseFee: '5000',
+            computeUnitLimit: '200000',
+            computeUnitPriceDecimals: 6,
+            computeUnitPriceInTx: '2500',
+          },
+        },
+      }),
     },
     serviceNetwork: {
       getVaultSettings: jest.fn(
@@ -1184,6 +1229,7 @@ describe('ServiceKeylessMigration', () => {
       });
       const api = createMockBackgroundApi({ serviceGas: { estimateFee } });
       api.serviceNetwork.getVaultSettings.mockResolvedValue(suiSettings);
+      api.serviceSend.updateUnsignedTx.mockImplementation(() => suiTransfer());
       const coin = { ...native, networkId: 'sui--mainnet', decimals: 9 };
       const { service, params, send } = await setup([coin], api);
       await approveNative(service, params, [coin.id]);
@@ -1221,6 +1267,10 @@ describe('ServiceKeylessMigration', () => {
       async ({ networkId, Vault, expected }) => {
         const api = createMockBackgroundApi();
         const vault = Object.create(Vault.prototype) as AptosVault | TonVault;
+        if (networkId === 'ton--mainnet')
+          Object.assign(api.serviceSend, {
+            buildDecodedTx: async () => decodedTonTransfer('0.05'),
+          });
         api.serviceNetwork.getVaultSettings.mockResolvedValue({
           nonceRequired: true,
         });
@@ -1768,13 +1818,61 @@ describe('ServiceKeylessMigration', () => {
       const alias = {
         ...otherAccount,
         sourceAddress: native.sourceAddress.toLowerCase(),
+        // The two indexer reads may be at different heights in one scan.
+        balanceParsed: '0.25',
       };
-      const { service, params, send } = await setup([native, alias]);
+      const { service, params, send, fetchTokens } = await setup([
+        native,
+        alias,
+      ]);
       const run = await approveNative(service, params, [native.id, alias.id]);
       expect(send).toHaveBeenCalledTimes(1);
       expect(run.retainedNative?.[0]?.nativeSkipReason).toBe(
         'priorNativePending',
       );
+      const stale = await fetchTokens();
+      stale.tokens.map[''].balanceParsed = alias.balanceParsed;
+      fetchTokens.mockResolvedValue(stale);
+      const followup = await service.prepareMigrationNativeReview({
+        ...params,
+        selectedItemIds: [alias.id],
+      });
+      expect(followup.send).toEqual([]);
+      expect(followup.reconciled).toMatchObject([
+        { id: alias.id, txid: mockTxid(1) },
+      ]);
+    });
+
+    it('recognizes the actual gross debit when the balance fell between approval and signing', async () => {
+      const { service, params, send, fetchTokens } = await setup([native]);
+      const selectedItemIds = [native.id];
+      const review = await service.prepareMigrationNativeReview({
+        ...params,
+        selectedItemIds,
+      });
+      expect(review.send[0].approvedGrossBalance).toBe('0.5');
+      const latest = await fetchTokens();
+      latest.tokens.map[''].balanceParsed = '0.4';
+      fetchTokens.mockResolvedValue(latest);
+      const run = await service.executeMigrationPlan({
+        ...params,
+        selectedItemIds,
+        nativeConfirmation: { reviewId: review.id, checks: review.required },
+      });
+      expect(run.items[0].balanceParsed).toBe('0.399');
+      const { planId } = await service.buildMigrationPlan({
+        sourceWalletId: native.sourceWalletId,
+        targetWalletId: 'hd-3',
+        sourceAssets: [{ ...native, balanceParsed: '0.4' }],
+      });
+      expect(
+        await service.prepareMigrationNativeReview({
+          planId,
+          selectedItemIds,
+          signOnly: false,
+        }),
+      ).toMatchObject({ send: [], reconciled: [{ txid: mockTxid(1) }] });
+      expect(send).toHaveBeenCalledTimes(1);
     });
 
     async function reviewAfterSweep(
@@ -1790,13 +1888,13 @@ describe('ServiceKeylessMigration', () => {
         sourceAssets: rows,
       });
       const selectedItemIds = rows.map((row) => row.id);
-      const review = () =>
+      const review = (ids = selectedItemIds) =>
         service.prepareMigrationNativeReview({
           planId,
           signOnly: false,
-          selectedItemIds,
+          selectedItemIds: ids,
         });
-      return { review, send, rpc, history };
+      return { review, send, rpc, history, service, planId };
     }
 
     it('identifies a pending prior native sweep without blaming token transfers', async () => {
@@ -1810,30 +1908,83 @@ describe('ServiceKeylessMigration', () => {
       expect(send).toHaveBeenCalledTimes(1);
     });
 
-    it('settles all account IDs from one prior native receipt across targets', async () => {
-      const alias = {
-        ...otherAccount,
-        sourceAddress: native.sourceAddress.toLowerCase(),
-      };
-      const rows = [native, alias];
-      const { review, rpc, send } = await reviewAfterSweep(native, rows);
-      rpc
-        .mockImplementationOnce(mockMigrationRpc)
-        .mockResolvedValue([Promise.resolve(null)]);
-      expect(await review()).toMatchObject({
-        send: [],
-        blocked: [],
-        reconciled: rows.map(({ id, sourceAccountId }) => ({
-          id,
-          sourceAccountId,
+    it.each([true, false])(
+      'settles all account IDs from one prior native receipt across targets (select both=%s)',
+      async (both) => {
+        const alias = {
+          ...otherAccount,
+          sourceAddress: native.sourceAddress.toLowerCase(),
+        };
+        const rows = [native, alias];
+        const { review, rpc, send } = await reviewAfterSweep(native, rows);
+        rpc
+          .mockImplementationOnce(mockMigrationRpc)
+          .mockResolvedValue([Promise.resolve(null)]);
+        expect(await review(both ? undefined : [native.id])).toMatchObject({
+          send: [],
+          blocked: [],
+          reconciled: rows.map(({ id, sourceAccountId }) => ({
+            id,
+            sourceAccountId,
+            status: EKeylessMigrationItemStatus.Succeeded,
+            txid: mockTxid(1),
+            excludedFromRun: true,
+          })),
+        });
+        expect(rpc).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenCalledTimes(1);
+        await expect(review([alias.id])).rejects.toThrow(
+          'Invalid migration selection',
+        );
+      },
+    );
+
+    it.each(['old only', 'old first', 'new first'])(
+      'reconciles only the stale alias when a shared source has a new deposit (%s)',
+      async (order) => {
+        const api = createMockBackgroundApi();
+        const old = { ...native, balanceParsed: '0.5' };
+        const fresh = {
+          ...otherAccount,
+          sourceAddress: native.sourceAddress.toLowerCase(),
+          balanceParsed: '0.2',
+        };
+        const rows = order === 'new first' ? [fresh, old] : [old, fresh];
+        const { review, send, service, planId } = await reviewAfterSweep(
+          old,
+          rows,
+          api,
+        );
+        const balance = await api.serviceToken.fetchAccountTokens();
+        balance.tokens.map[''].balanceParsed = '0.2';
+        api.serviceToken.fetchAccountTokens.mockResolvedValue(balance);
+        const selection =
+          order === 'old only' ? [old.id] : rows.map((row) => row.id);
+        const first = await review(selection);
+        expect(first.reconciled?.map((row) => row.id)).toEqual([old.id]);
+        expect(first.send.map((row) => row.id)).toEqual(
+          order === 'old only' ? [] : [fresh.id],
+        );
+        const next = await review([fresh.id]);
+        expect(next.reconciled).toBeUndefined();
+        expect(next.send).toMatchObject([
+          { id: fresh.id, approvedGrossBalance: '0.2' },
+        ]);
+        const result = await service.executeMigrationPlan({
+          planId,
+          signOnly: false,
+          selectedItemIds: [fresh.id],
+          includeNativeGasSweep: true,
+          nativeConfirmation: { reviewId: next.id, checks: next.required },
+        });
+        expect(result.items.find((row) => row.id === fresh.id)).toMatchObject({
           status: EKeylessMigrationItemStatus.Succeeded,
-          txid: mockTxid(1),
-          excludedFromRun: true,
-        })),
-      });
-      expect(rpc).toHaveBeenCalledTimes(1);
-      expect(send).toHaveBeenCalledTimes(1);
-    });
+          balanceParsed: '0.199',
+          txid: mockTxid(2),
+        });
+        expect(send).toHaveBeenCalledTimes(2);
+      },
+    );
 
     it('matches a settled native sweep by network and address across wallet IDs', () => {
       const ledger = new MigrationBroadcastProtection();
@@ -1868,6 +2019,664 @@ describe('ServiceKeylessMigration', () => {
       expect(api.serviceDApp.proxyRPCCall).toHaveBeenCalledTimes(1);
       expect(send).toHaveBeenCalledTimes(1);
     });
+
+    it.each([
+      { target: 'hd-2', cached: true },
+      { target: 'hd-2', cached: false },
+      { target: 'hd-3', cached: false },
+    ])(
+      'reviews a new native deposit after a successful sweep when rescanning for $target (cached=$cached)',
+      async ({ target, cached }) => {
+        const coin = { ...native, balanceParsed: '0.5' };
+        const api = createMockBackgroundApi();
+        const { service, open, send } = sequenceTargets([coin], api);
+        const ids = [coin.id];
+        const first = await open('hd-2', undefined, ids);
+        await approveNative(service, first, ids);
+        if (cached) {
+          // Also exercise the cached receipt, and the original session's history.
+          const stale = await open('hd-3', undefined, ids);
+          expect(
+            await service.prepareMigrationNativeReview(stale),
+          ).toMatchObject({
+            send: [],
+            reconciled: [{ id: coin.id, txid: mockTxid(1) }],
+          });
+        }
+        const balance = await api.serviceToken.fetchAccountTokens();
+        coin.balance = '200000000000000000';
+        coin.balanceParsed = '0.2';
+        balance.tokens.map[''].balance = coin.balance;
+        balance.tokens.map[''].balanceParsed = coin.balanceParsed;
+        api.serviceToken.fetchAccountTokens.mockResolvedValue(balance);
+        const next = await open(target, undefined, ids);
+        const review = await service.prepareMigrationNativeReview(next);
+        expect(review.send).toMatchObject([
+          { id: coin.id, approvedGrossBalance: '0.2', balanceParsed: '0.199' },
+        ]);
+        expect(review.reconciled).toBeUndefined();
+        expect(send).toHaveBeenCalledTimes(1);
+        const result = await service.executeMigrationPlan({
+          ...next,
+          includeNativeGasSweep: true,
+          nativeConfirmation: { reviewId: review.id, checks: review.required },
+        });
+        expect(result.items).toMatchObject([
+          { id: coin.id, txid: mockTxid(2) },
+        ]);
+        expect(send).toHaveBeenCalledTimes(2);
+        const stale = await open(
+          target === 'hd-2' ? 'hd-3' : 'hd-2',
+          undefined,
+          ids,
+        );
+        expect(await service.prepareMigrationNativeReview(stale)).toMatchObject(
+          {
+            send: [],
+            reconciled: [{ id: coin.id, txid: mockTxid(2) }],
+          },
+        );
+      },
+    );
+
+    it('does not show a stale gross balance in the retained native fee preview or refresh', async () => {
+      const coin = { ...native, balanceParsed: '0.5' };
+      const sourceAssets = [coin];
+      const api = createMockBackgroundApi();
+      const { service, open, send } = sequenceTargets(sourceAssets, api);
+      const first = await open('hd-2', undefined, [coin.id]);
+      await approveNative(service, first, [coin.id]);
+      const response = await api.serviceToken.fetchAccountTokens();
+      coin.balanceParsed = '0.2';
+      sourceAssets.push(token);
+      response.tokens.map[''].balanceParsed = '0.2';
+      api.serviceToken.fetchAccountTokens.mockResolvedValue(response);
+      const batch = await open('hd-3', undefined, [token.id, coin.id]);
+      const result = await service.executeMigrationPlan(batch);
+      expect(result.retainedNative).toMatchObject([{ id: coin.id }]);
+      const params = {
+        planId: batch.planId,
+        signOnly: false,
+        selectedItemIds: [coin.id],
+      };
+      const risk = await service.prepareMigrationNativeReview({
+        ...params,
+        risksOnly: true,
+      });
+      expect(risk.send.map((row) => row.id)).toEqual([coin.id]);
+      await service.selectMigrationItems({
+        ...params,
+        nativeConfirmation: { reviewId: risk.id, checks: risk.required },
+      });
+      response.tokens.map[''].balanceParsed = '0.5';
+      const fees = await service.estimateMigrationPlanFees(params);
+      expect(fees?.readyItemCount).toBe(0);
+      expect(fees?.items[0].approvedGrossBalance).toBeUndefined();
+      expect(fees?.items[0].nativeSkipReason).toBe('nativeBalanceUnavailable');
+      response.tokens.map[''].balanceParsed = '0.199';
+      const valid = await service.refreshMigrationPlanQuotes(params);
+      expect(valid?.items[0]).toMatchObject({
+        status: EKeylessMigrationItemStatus.Ready,
+        approvedGrossBalance: '0.199',
+      });
+      response.tokens.map[''].balanceParsed = '0.5';
+      const stale = await service.refreshMigrationPlanQuotes(params);
+      expect(stale?.readyItemCount).toBe(0);
+      expect(stale?.items[0].approvedGrossBalance).toBeUndefined();
+      expect(send).toHaveBeenCalledTimes(2);
+    });
+
+    function rescanNative(networkId: string) {
+      const api = createMockBackgroundApi();
+      const { sourceWalletId, sourceAccountId, sourceAddress } = native;
+      Object.assign(api.serviceAllNetwork, {
+        getAllNetworkAccountsWithEnabledNetworks: async () => ({
+          accountsInfo: [
+            {
+              networkId,
+              accountId: sourceAccountId,
+              apiAddress: sourceAddress,
+            },
+          ],
+        }),
+      });
+      const service = new ServiceKeylessMigration({ backgroundApi: api });
+      const scan = () =>
+        service.scanSourceWalletAssets({
+          sourceWalletId,
+          skipAutoCreateMissingAccounts: true,
+        });
+      return {
+        api,
+        service,
+        scan,
+        sourceWalletId,
+        sourceAddress,
+        sourceAccountId,
+      };
+    }
+
+    async function rescanAfterEvmSweeps(deposited = true) {
+      const { api, service, scan, sourceWalletId } = rescanNative('evm--1');
+      const response = await api.serviceToken.fetchAccountTokens();
+      api.serviceToken.fetchAccountTokens.mockResolvedValue(response);
+      const sweep = async (targetWalletId: string, amount: string) => {
+        response.tokens.map[''].balanceParsed = amount;
+        const { assets } = await scan();
+        const { planId } = await service.buildMigrationPlan({
+          sourceWalletId,
+          targetWalletId,
+          sourceAssets: assets,
+        });
+        await approveNative(
+          service,
+          { planId, signOnly: false, includeNativeGasSweep: true },
+          assets.map((row) => row.id),
+        );
+      };
+      await sweep('hd-2', '0.5');
+      await sweep('hd-3', '0.2');
+      const rpc = api.serviceDApp.proxyRPCCall.mockClear();
+      let live = deposited ? '0x6f05b59d3b20000' : '0x0';
+      rpc.mockImplementation(async (args) =>
+        args.request.method === 'eth_getBalance'
+          ? [Promise.resolve(live)]
+          : mockMigrationRpc(args),
+      );
+      response.tokens.map[''].balanceParsed = '0.5000';
+      const { assets } = await scan();
+      return {
+        api,
+        service,
+        rpc,
+        sourceWalletId,
+        assets,
+        emptyAccount: () => {
+          live = '0x0';
+        },
+      };
+    }
+
+    it.each([
+      'before scan',
+      'before review',
+      'before signing',
+      'during the final build',
+      'never',
+    ])(
+      'rechecks earlier sweep amounts after 0.5 and 0.2 ETH across targets (emptied %s)',
+      async (when) => {
+        const { api, service, rpc, sourceWalletId, assets, emptyAccount } =
+          await rescanAfterEvmSweeps(when !== 'before scan');
+        const { planId } = await service.buildMigrationPlan({
+          sourceWalletId,
+          targetWalletId: 'hd-2',
+          sourceAssets: assets,
+        });
+        const third = {
+          planId,
+          selectedItemIds: assets.map((row) => row.id),
+          signOnly: false,
+          includeNativeGasSweep: true,
+        };
+        if (when === 'before review') emptyAccount();
+        const review = await service.prepareMigrationNativeReview(third);
+        if (when === 'before signing') emptyAccount();
+        if (when === 'during the final build') {
+          const update =
+            api.serviceSend.updateUnsignedTx.getMockImplementation()!;
+          api.serviceSend.updateUnsignedTx.mockImplementationOnce(
+            async (args) => {
+              emptyAccount();
+              return update(args);
+            },
+          );
+        }
+        if (review.send.length) {
+          const result = await service.executeMigrationPlan({
+            ...third,
+            nativeConfirmation: {
+              reviewId: review.id,
+              checks: review.required,
+            },
+          });
+          if (when !== 'never') {
+            expect(result.retainedNative).toMatchObject([
+              { nativeSkipReason: 'nativeBalanceUnavailable' },
+            ]);
+            expect(
+              result.retainedNative?.[0].approvedGrossBalance,
+            ).toBeUndefined();
+          }
+        }
+        expect(api.serviceSend.signAndSendTransaction).toHaveBeenCalledTimes(
+          when === 'never' ? 3 : 2,
+        );
+        expect(review.send).toHaveLength(
+          when === 'before scan' || when === 'before review' ? 0 : 1,
+        );
+        expect(rpc.mock.calls.map(([call]) => call.request.method)).toContain(
+          'eth_getBalance',
+        );
+        expect(rpc.mock.calls[0][0].request.params).toEqual([mockTxid(2)]);
+      },
+    );
+
+    async function reserveReplenishedNative() {
+      const { api, service, sourceWalletId, assets, emptyAccount, rpc } =
+        await rescanAfterEvmSweeps();
+      const { planId } = await service.prepareScannedAssetPreview({
+        sourceWalletId,
+        targetWalletId: 'hd-2',
+        sourceAssets: [...assets, token],
+      });
+      const selectedItemIds = assets.map((row) => row.id);
+      const params = { planId, signOnly: false, selectedItemIds };
+      const batch = {
+        ...params,
+        selectedItemIds: [...selectedItemIds, token.id],
+      };
+      await service.selectMigrationItems(batch);
+      await service.estimateMigrationPlanFees(batch);
+      const run = await service.executeMigrationPlan({
+        ...batch,
+        approvedRiskIds: [token.id],
+        includeNativeGasSweep: false,
+      });
+      expect(run.retainedNative).toHaveLength(1);
+      return { api, service, params, emptyAccount, rpc };
+    }
+
+    it.each([false, true])(
+      'rechecks a standalone native fee refresh after confirming the prior sweep (showProgress=%s)',
+      async (showProgress) => {
+        const { api, service, sourceWalletId, assets, emptyAccount } =
+          await rescanAfterEvmSweeps();
+        const { planId } = await service.buildMigrationPlan({
+          sourceWalletId,
+          targetWalletId: 'hd-2',
+          sourceAssets: assets,
+        });
+        const review = await service.prepareMigrationNativeReview({
+          planId,
+          signOnly: false,
+          selectedItemIds: assets.map((row) => row.id),
+        });
+        expect(review.send[0].approvedGrossBalance).toBe('0.5');
+        emptyAccount();
+        const fees = await service.refreshMigrationPlanQuotes({
+          planId,
+          signOnly: false,
+          showProgress,
+        });
+        expect(fees?.readyItemCount).toBe(0);
+        expect(fees?.items[0].approvedGrossBalance).toBeUndefined();
+        expect(fees?.items[0].balanceParsed).toBe('0');
+        expect(api.serviceSend.signAndSendTransaction).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it('rejects a post-build RPC head behind the latest token receipt', async () => {
+      const { api, service, params, rpc } = await reserveReplenishedNative();
+      const review = await service.prepareMigrationNativeReview(params);
+      expect(review.send).toHaveLength(1);
+      const read = rpc.getMockImplementation()!;
+      let heads = 0;
+      rpc.mockImplementation(async (args) => {
+        const { method, params: values } = args.request;
+        if (method === 'eth_getTransactionReceipt' && values[0] === mockTxid(3))
+          return [
+            Promise.resolve({ ...mockReceipt(values[0]), blockNumber: '0x65' }),
+          ];
+        if (method === 'eth_blockNumber') {
+          heads += 1;
+          return [Promise.resolve(heads === 1 ? '0x65' : '0x64')];
+        }
+        return read(args);
+      });
+      const result = await service.executeMigrationPlan({
+        ...params,
+        includeNativeGasSweep: true,
+        nativeConfirmation: { reviewId: review.id, checks: review.required },
+      });
+      expect(heads).toBe(2);
+      expect(result.retainedNative).toMatchObject([
+        { nativeSkipReason: 'nativeBalanceUnavailable' },
+      ]);
+      expect(api.serviceSend.signAndSendTransaction).toHaveBeenCalledTimes(3);
+    });
+
+    it('clears the approved amount when the token receipt balance is already zero before building', async () => {
+      const { api, service, params, emptyAccount } =
+        await reserveReplenishedNative();
+      const review = await service.prepareMigrationNativeReview(params);
+      expect(review.send[0].approvedGrossBalance).toBe('0.5');
+      emptyAccount();
+      const result = await service.executeMigrationPlan({
+        ...params,
+        includeNativeGasSweep: true,
+        nativeConfirmation: { reviewId: review.id, checks: review.required },
+      });
+      expect(result.retainedNative?.[0].approvedGrossBalance).toBeUndefined();
+      expect(result.retainedNative?.[0].balanceParsed).toBe('0');
+      expect(api.serviceSend.signAndSendTransaction).toHaveBeenCalledTimes(3);
+    });
+
+    it.each([
+      'risk preview',
+      'fee estimate',
+      'silent refresh',
+      'progress refresh',
+    ])(
+      'excludes a replenished balance spent before the retained native %s',
+      async (when) => {
+        const { api, service, params, emptyAccount, rpc } =
+          await reserveReplenishedNative();
+        if (when === 'risk preview') emptyAccount();
+        const review = await service.prepareMigrationNativeReview({
+          ...params,
+          risksOnly: true,
+        });
+        if (when === 'risk preview') {
+          expect(review.send).toEqual([]);
+          expect(review.blocked).toMatchObject([
+            {
+              nativeSkipReason: 'nativeBalanceUnavailable',
+              balanceParsed: '0',
+              fiatValue: '0',
+            },
+          ]);
+          expect(review.blocked[0].approvedGrossBalance).toBeUndefined();
+          expect(
+            await service.getMigrationPlan({
+              planId: params.planId,
+              nativeReviewId: review.id,
+            }),
+          ).toBeUndefined();
+        } else {
+          expect(review.send).toHaveLength(1);
+          await service.selectMigrationItems({
+            ...params,
+            nativeConfirmation: {
+              reviewId: review.id,
+              checks: review.required,
+            },
+          });
+          if (when === 'fee estimate') emptyAccount();
+          let fees = await service.estimateMigrationPlanFees(params);
+          if (when !== 'fee estimate') {
+            expect(fees?.readyItemCount).toBe(1);
+            expect(fees?.items[0].approvedGrossBalance).toBe('0.5');
+            emptyAccount();
+            fees = await service.refreshMigrationPlanQuotes({
+              ...params,
+              showProgress: when === 'progress refresh',
+            });
+          }
+          expect(fees?.readyItemCount).toBe(0);
+          expect(fees?.items[0].approvedGrossBalance).toBeUndefined();
+          expect(fees?.items[0]).toMatchObject({
+            nativeSkipReason: 'nativeBalanceUnavailable',
+            balanceParsed: '0',
+            fiatValue: '0',
+          });
+          rpc.mockImplementation(async (args) =>
+            args.request.method === 'eth_getBalance'
+              ? [Promise.resolve('0x6f05b59d3b20000')]
+              : mockMigrationRpc(args),
+          );
+          const retry = await service.refreshMigrationPlanQuotes(params);
+          expect(retry?.readyItemCount).toBe(1);
+          expect(retry?.items[0].approvedGrossBalance).toBe('0.5');
+        }
+        expect(api.serviceSend.signAndSendTransaction).toHaveBeenCalledTimes(3);
+      },
+    );
+
+    it.each([
+      { networkId: 'evm--1', replenished: true, credits: [] },
+      { networkId: 'evm--1', replenished: false, credits: [] },
+      { networkId: aptos, replenished: true, credits: ['0.5'] },
+      { networkId: aptos, replenished: false, credits: [] },
+      { networkId: aptos, replenished: false, credits: ['0.01'] },
+      {
+        networkId: aptos,
+        replenished: false,
+        credits: ['0.01'],
+        scanned: '0.2',
+      },
+      { networkId: aptos, replenished: true, credits: ['0.2'], scanned: '0.2' },
+      {
+        networkId: aptos,
+        replenished: false,
+        credits: ['0.01'],
+        scanned: '0.2',
+        recovered: true,
+      },
+      {
+        networkId: aptos,
+        replenished: true,
+        credits: ['0.2'],
+        scanned: '0.2',
+        recovered: true,
+      },
+      { networkId: aptos, replenished: true, credits: ['0.25', '0.25'] },
+      { networkId: aptos, replenished: false, credits: ['0.25'] },
+      {
+        networkId: aptos,
+        replenished: false,
+        credits: ['0.6'],
+        debit: '0.1',
+        fee: '0.001',
+      },
+      {
+        networkId: aptos,
+        replenished: true,
+        credits: ['0.601'],
+        debit: '0.1',
+        fee: '0.001',
+      },
+      {
+        networkId: aptos,
+        replenished: false,
+        credits: ['0.5'],
+        debit: '0.489',
+        fee: '0.001',
+        failed: true,
+      },
+      {
+        networkId: aptos,
+        replenished: true,
+        credits: ['0.501'],
+        debit: '0.489',
+        fee: '0.001',
+        failed: true,
+      },
+      {
+        networkId: aptos,
+        replenished: false,
+        credits: ['0.5'],
+        debit: '0.489',
+        fee: '0.001',
+        spent: 'after scan',
+      },
+      {
+        networkId: aptos,
+        replenished: true,
+        credits: ['0.5'],
+        debit: '0.489',
+        fee: '0.001',
+        spent: 'after review',
+      },
+    ])(
+      'requires evidence after the old receipt for a rescan on $networkId ($credits replenished=$replenished balance=$scanned recovered=$recovered failed=$failed spent=$spent)',
+      async ({
+        networkId,
+        replenished,
+        credits,
+        debit,
+        fee,
+        scanned = '0.5',
+        recovered = false,
+        failed = false,
+        spent,
+      }) => {
+        const {
+          api,
+          service,
+          scan,
+          sourceWalletId,
+          sourceAddress,
+          sourceAccountId,
+        } = rescanNative(networkId);
+        const first = await scan();
+        const selectedItemIds = first.assets.map((row) => row.id);
+        expect(selectedItemIds).toHaveLength(1);
+        const plan = await service.buildMigrationPlan({
+          sourceWalletId,
+          targetWalletId: 'hd-2',
+          sourceAssets: first.assets,
+        });
+        if (recovered) {
+          api.serviceSend.signAndSendTransaction.mockResolvedValueOnce({
+            txid: '',
+          });
+          api.serviceSend.reconcileMigrationBroadcast.mockResolvedValueOnce({
+            status: 'broadcast',
+            txid: mockTxid(1),
+          });
+        }
+        await approveNative(
+          service,
+          {
+            planId: plan.planId,
+            signOnly: false,
+            includeNativeGasSweep: true,
+          },
+          selectedItemIds,
+        );
+        api.serviceDApp.proxyRPCCall.mockImplementation(async (args) =>
+          args.request.method === 'eth_getBalance'
+            ? [Promise.resolve(replenished ? '0x6f05b59d3b20000' : '0x0')]
+            : mockMigrationRpc(args),
+        );
+        const confirmed = {
+          networkId,
+          accountId: sourceAccountId,
+          status: EDecodedTxStatus.Confirmed,
+        };
+        const receipt = (index: number, amount: string) => ({
+          decodedTx: {
+            ...confirmed,
+            txid: mockTxid(index),
+            updatedAt: index === 0 ? 99 : 100 + index,
+            actions: [
+              {
+                assetTransfer: {
+                  receives: [{ to: sourceAddress, isNative: true, amount }],
+                },
+              },
+            ],
+          },
+        });
+        const deposits = credits.map((value, index) =>
+          receipt(index + 2, value),
+        );
+        let hasDebit = !!debit && !spent;
+        Object.assign(api.serviceHistory, {
+          fetchAccountOnChainHistory: async () => ({
+            txs: [
+              null,
+              {
+                decodedTx: {
+                  ...confirmed,
+                  txid: mockTxid(1),
+                  updatedAt: 100,
+                  actions: [],
+                },
+              },
+              receipt(0, '0.5'), // Before the sweep.
+              ...deposits,
+              ...deposits, // Duplicate records cannot double the confirmed credit.
+              ...(hasDebit
+                ? [
+                    {
+                      decodedTx: {
+                        ...confirmed,
+                        status: failed
+                          ? EDecodedTxStatus.Failed
+                          : EDecodedTxStatus.Confirmed,
+                        txid: mockTxid(9),
+                        updatedAt: 109,
+                        signer: sourceAddress,
+                        totalFeeInNative: fee,
+                        actions: [
+                          {
+                            assetTransfer: {
+                              sends: [
+                                {
+                                  from: sourceAddress,
+                                  isNative: true,
+                                  amount: debit,
+                                },
+                              ],
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  ]
+                : []),
+            ],
+          }),
+        });
+        const response = await api.serviceToken.fetchAccountTokens();
+        response.tokens.map[''].balanceParsed = scanned;
+        api.serviceToken.fetchAccountTokens.mockResolvedValue(response);
+        const next = await service.buildMigrationPlan({
+          sourceWalletId,
+          targetWalletId: replenished && !recovered ? 'hd-2' : 'hd-3',
+          sourceAssets: (await scan()).assets,
+        });
+        if (spent === 'after scan') hasDebit = true;
+        const request = {
+          planId: next.planId,
+          selectedItemIds,
+          signOnly: false,
+        };
+        const review = await service.prepareMigrationNativeReview(request);
+        if (replenished) {
+          expect(review.send).toMatchObject([
+            { approvedGrossBalance: scanned },
+          ]);
+          expect(review.reconciled).toBeUndefined();
+          if (spent === 'after review') {
+            hasDebit = true;
+            const result = await service.executeMigrationPlan({
+              ...request,
+              includeNativeGasSweep: true,
+              nativeConfirmation: {
+                reviewId: review.id,
+                checks: review.required,
+              },
+            });
+            expect(result.retainedNative).toMatchObject([
+              { nativeSkipReason: 'nativeBalanceUnavailable' },
+            ]);
+          }
+        } else {
+          expect(review.send).toEqual([]);
+          if (scanned === '0.5' && !spent) {
+            expect(review.reconciled).toMatchObject([{ txid: mockTxid(1) }]);
+          } else {
+            expect(review.blocked).toMatchObject([
+              { nativeSkipReason: 'nativeBalanceUnavailable' },
+            ]);
+          }
+        }
+        expect(api.serviceSend.signAndSendTransaction).toHaveBeenCalledTimes(1);
+      },
+    );
 
     async function checkChangeInput(networkId: string, decimals: number) {
       const btc = networkId === 'btc--0' ? createBtcSweepFixture() : undefined;
@@ -6011,9 +6820,16 @@ describe('ServiceKeylessMigration', () => {
     async function startPartialScan({
       retryFails = false,
       includeFiltered = false,
+      hasDefi = false,
     } = {}) {
       const api = createMockBackgroundApi();
       const fetchAccountEquity = jest.fn(async () => '0');
+      const fetchAccountDeFiPositionsBatch = jest.fn(
+        async ({ networkIds }: { networkIds: string[] }) =>
+          hasDefi && networkIds.includes(otherNetwork)
+            ? [{ overview: { netWorth: '15', positionCount: 1 } }]
+            : [],
+      );
       const source = {
         sourceWalletId: 'hd-keyless-1',
         skipAutoCreateMissingAccounts: true,
@@ -6039,6 +6855,7 @@ describe('ServiceKeylessMigration', () => {
         backgroundApi: {
           ...api,
           serviceHyperliquid: { fetchAccountEquity },
+          serviceDeFi: { fetchAccountDeFiPositionsBatch },
           serviceAccount: {
             ...api.serviceAccount,
             getIndexedAccountsOfWallet: async () => ({
@@ -6159,8 +6976,37 @@ describe('ServiceKeylessMigration', () => {
           result,
         };
       };
-      return { initial, scan, fetchAccountEquity };
+      return {
+        initial,
+        scan,
+        fetchAccountEquity,
+        fetchAccountDeFiPositionsBatch,
+      };
     }
+
+    it.each([true, false])(
+      'checks holdings on finished networks when continuing a partial scan (merge=%s)',
+      async (mergeWithPreviousScan) => {
+        const { scan, fetchAccountDeFiPositionsBatch } = await startPartialScan(
+          {
+            hasDefi: true,
+          },
+        );
+        expect(fetchAccountDeFiPositionsBatch).not.toHaveBeenCalled();
+        const { queries, result } = await scan({
+          scanMode: 'remaining',
+          mergeWithPreviousScan,
+        });
+        expect(queries).toEqual([
+          [next, network],
+          [last, network],
+        ]);
+        expect(result.nonDirectHoldings).toMatchObject({
+          defiPositionCount: 1,
+          defiFiatValue: '15.00',
+        });
+      },
+    );
 
     it('retains distinct filtered tokens across stops, remaining scans and retries', async () => {
       const { initial, scan } = await startPartialScan({
@@ -11372,6 +12218,534 @@ describe('migration session safety', () => {
     });
   });
 
+  function nativeFeeApi(symbol: string, decimals: number) {
+    return createMockBackgroundApi({
+      serviceGas: {
+        estimateFee: async () => ({
+          common: {
+            baseFee: '0.001',
+            nativeSymbol: symbol,
+            nativeDecimals: decimals,
+            feeDecimals: decimals,
+          },
+          payer: 'user',
+        }),
+      },
+    });
+  }
+
+  async function tokenTransfer(
+    networkId: string,
+    api: ReturnType<typeof createMockBackgroundApi>,
+    {
+      balance = '1',
+      tokenAddress = 'contract',
+      decimals = 9,
+      skipSubsidy = true,
+    } = {},
+  ) {
+    const service = new ServiceKeylessMigration({ backgroundApi: api });
+    const plan = await service.buildMigrationPlan({
+      sourceWalletId: 'hd-keyless-1',
+      targetWalletId: 'hd-2',
+      skipSubsidy,
+      sourceAssets: [
+        { ...asset('A'), networkId, tokenAddress },
+        makeAsset({
+          id: 'native',
+          networkId,
+          balanceParsed: balance,
+          decimals,
+        }),
+      ],
+    });
+    const request = {
+      planId: plan.planId,
+      includeNativeGasSweep: false,
+      selectedItemIds: ['A'],
+      approvedRiskIds: ['A'],
+      signOnly: false,
+    };
+    return {
+      plan,
+      send: api.serviceSend.signAndSendTransaction,
+      run: () => service.executeMigrationPlan(request),
+      retry: () => retryTokens(service, request),
+    };
+  }
+
+  function nearTransfer(storage: string) {
+    const { transactions, utils } = nearApiJs;
+    const tx = transactions.createTransaction(
+      'sender.near',
+      utils.key_pair.PublicKey.from('ed25519:11111111111111111111111111111111'),
+      'token.near',
+      1,
+      [
+        transactions.functionCall(
+          'storage_deposit',
+          {},
+          new BN(1),
+          new BN(storage),
+        ),
+        transactions.functionCall('ft_transfer', {}, new BN(1), new BN(1)),
+      ],
+      new Uint8Array(32),
+    );
+    return { encodedTx: serializeTransaction(tx) };
+  }
+
+  it.each([
+    {
+      networkId: 'near--0',
+      fixed: '0.012500000000000000000001',
+      total: '0.013500000000000000000001',
+      max: '0.013750000000000000000001',
+      decimals: 24,
+    },
+    {
+      networkId: 'ton--mainnet',
+      fixed: '0.05',
+      total: '0.051',
+      max: '0.05125',
+      decimals: 9,
+    },
+  ])(
+    'includes the $networkId attached native outflow in approval, funding and retry',
+    async ({ networkId, fixed, total, max, decimals }) => {
+      const near = networkId === 'near--0';
+      const api = nativeFeeApi(near ? 'NEAR' : 'TON', decimals);
+      const decode = jest.fn().mockResolvedValue(decodedTonTransfer(fixed));
+      Object.assign(api.serviceSend, { buildDecodedTx: decode });
+      const normal = () => nearTransfer('12500000000000000000000');
+      const update = api.serviceSend.updateUnsignedTx;
+      if (near) update.mockImplementation(async () => normal());
+      const low = await tokenTransfer(networkId, api, {
+        balance: fixed,
+        decimals,
+      });
+      expect(low.plan.chains[0]).toMatchObject({
+        insufficientGas: true,
+        estimatedTotalGasNative: total,
+      });
+      expect(low.plan.items[0].status).toBe(
+        EKeylessMigrationItemStatus.InsufficientGas,
+      );
+      const { plan, run, retry, send } = await tokenTransfer(networkId, api, {
+        decimals,
+      });
+      expect(plan.items[0]).toMatchObject({
+        estimatedFeeNative: total,
+        fixedFeeNative: fixed,
+        approvedMaxFeeNative: max,
+      });
+      if (near) {
+        update
+          .mockResolvedValueOnce(normal())
+          .mockResolvedValueOnce(nearTransfer('25000000000000000000000'))
+          .mockResolvedValueOnce(normal())
+          .mockResolvedValueOnce({ encodedTx: 'invalid' });
+      } else {
+        decode
+          .mockResolvedValueOnce(decodedTonTransfer(fixed))
+          .mockResolvedValueOnce(decodedTonTransfer('0.06'))
+          .mockResolvedValueOnce(decodedTonTransfer(fixed))
+          .mockResolvedValueOnce({ actions: [] });
+      }
+      expect((await run()).items[0].failureReason).toBe('higher');
+      expect((await retry()).failedCount).toBe(1);
+      expect(send).not.toHaveBeenCalled();
+      expect((await retry()).succeededCount).toBe(1);
+      expect(send).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(['near--0', 'ton--mainnet'])(
+    'keeps the $networkId deposit visible when offered gas sponsorship',
+    async (networkId) => {
+      const near = networkId === 'near--0';
+      const decimals = near ? 24 : 9;
+      const api = nativeFeeApi(near ? 'NEAR' : 'TON', decimals);
+      const selfPay = await api.serviceGas.estimateFee();
+      Object.assign(api.serviceGas, {
+        estimateFee: async ({
+          gasAccountEnabled,
+        }: {
+          gasAccountEnabled: boolean;
+        }) =>
+          gasAccountEnabled
+            ? {
+                ...selfPay,
+                payer: 'gasAccount',
+                gasAccountQuote: { quoteId: 'sponsored' },
+              }
+            : selfPay,
+      });
+      if (near) {
+        api.serviceSend.updateUnsignedTx.mockImplementation(async () =>
+          nearTransfer('0'),
+        );
+      } else {
+        Object.assign(api.serviceSend, {
+          buildDecodedTx: async () => decodedTonTransfer('0.05'),
+        });
+      }
+      const { plan, run, send } = await tokenTransfer(networkId, api, {
+        skipSubsidy: false,
+        decimals,
+      });
+      expect(plan.items[0]).toMatchObject({
+        payer: 'user',
+        estimatedFeeNative: near ? '0.001000000000000000000001' : '0.051',
+      });
+      expect((await run()).succeededCount).toBe(1);
+      expect(send).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('reserves the attached TON for a failed Jetton retry before funding the next token', async () => {
+    const networkId = 'ton--mainnet';
+    const api = nativeFeeApi('TON', 9);
+    const decode = jest.fn().mockResolvedValue(decodedTonTransfer('0.05'));
+    Object.assign(api.serviceSend, { buildDecodedTx: decode });
+    const service = new ServiceKeylessMigration({ backgroundApi: api });
+    const { planId } = await service.buildMigrationPlan({
+      sourceWalletId: 'hd-keyless-1',
+      targetWalletId: 'hd-2',
+      skipSubsidy: true,
+      sourceAssets: [
+        { ...asset('A'), networkId },
+        { ...asset('B'), networkId },
+        makeAsset({ networkId, balanceParsed: '0.102', decimals: 9 }),
+      ],
+    });
+    decode
+      .mockResolvedValueOnce(decodedTonTransfer('0.05'))
+      .mockResolvedValueOnce(decodedTonTransfer('0.06'))
+      .mockResolvedValueOnce(decodedTonTransfer('0.05'))
+      // Below B's frozen cap, but consumes part of A's reserved 0.051 TON.
+      .mockResolvedValueOnce(decodedTonTransfer('0.0501'));
+    const result = await approveSelection(service, {
+      planId,
+      signOnly: false,
+      includeNativeGasSweep: false,
+    });
+    expect(
+      result.items
+        .filter((row) => !row.isNative)
+        .map((row) => row.failureReason),
+    ).toEqual(['higher', 'balance']);
+    expect(api.serviceSend.signAndSendTransaction).not.toHaveBeenCalled();
+  });
+
+  const sponsoredNetworks = [
+    { networkId: 'sui--mainnet', symbol: 'SUI', decimals: 9, fee: '0.001' },
+    { networkId: 'stellar--mainnet', symbol: 'XLM', decimals: 7, fee: '0.001' },
+    { networkId: 'sol--101', symbol: 'SOL', decimals: 9, fee: '0.0000055' },
+  ];
+
+  function sponsoredApi({
+    symbol,
+    decimals,
+    fee,
+  }: (typeof sponsoredNetworks)[number]) {
+    const api = createMockBackgroundApi();
+    const sponsorship = {
+      quoteId: 'approved',
+      maxFee: '0.003',
+      expiresAt: String(Date.now() + 60_000),
+    };
+    Object.assign(api.serviceGas, {
+      estimateFee: async () => ({
+        common: {
+          nativeSymbol: symbol,
+          feeSymbol: symbol,
+          nativeDecimals: decimals,
+          feeDecimals: decimals,
+          baseFee: symbol === 'XLM' ? fee : '0',
+        },
+        feeSol: symbol === 'SOL' ? [{ computeUnitPrice: '2500' }] : undefined,
+        feeBudget:
+          symbol === 'SUI'
+            ? [{ budget: '1000000', gasPrice: '1000' }]
+            : undefined,
+        payer: 'gasAccount',
+        gasAccountQuote: { ...sponsorship },
+      }),
+    });
+    if (symbol === 'SUI') {
+      api.serviceNetwork.getVaultSettings.mockResolvedValue(suiSettings);
+      api.serviceSend.updateUnsignedTx.mockImplementation(() => suiTransfer());
+    } else if (symbol === 'XLM') {
+      Object.assign(api.serviceSend, {
+        buildDecodedTx: async () => ({ totalFeeInNative: fee }),
+      });
+    }
+    return { api, sponsorship };
+  }
+
+  it.each(sponsoredNetworks)(
+    'checks the sponsored final fee separately from the zero user cap for $symbol on send and retry',
+    async (network) => {
+      const { api, sponsorship } = sponsoredApi(network);
+      const transfer = () =>
+        tokenTransfer(network.networkId, api, {
+          skipSubsidy: false,
+          decimals: network.decimals,
+          balance: '0',
+        });
+      const { plan, run, send } = await transfer();
+      expect(plan.items[0]).toMatchObject({
+        payer: 'gasAccount',
+        approvedMaxFeeNative: '0',
+      });
+      expect((await run()).succeededCount).toBe(1);
+      expect(send.mock.calls[0][0]?.gasAccountUiState).toMatchObject({
+        selectedPayer: 'gasAccount',
+        gasAccountQuote: { quoteId: 'approved' },
+      });
+      const next = await transfer();
+      sponsorship.maxFee = '0.000001';
+      expect((await next.run()).items[0].failureReason).toBe('higher');
+      expect((await next.retry()).items[0].failureReason).toBe('higher');
+      expect(send).toHaveBeenCalledTimes(1);
+      sponsorship.maxFee = network.fee;
+      sponsorship.quoteId = 'retry';
+      const retry = await next.retry();
+      expect(retry.items[0]).toMatchObject({
+        status: EKeylessMigrationItemStatus.Succeeded,
+        approvedMaxFeeNative: '0',
+        sponsoredFee: { native: network.fee },
+      });
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send.mock.calls[1][0]?.gasAccountUiState).toMatchObject({
+        gasAccountQuote: { quoteId: 'retry' },
+      });
+    },
+  );
+
+  it('checks the final sponsored SPL priority fee even when the rate service only quotes the base fee', async () => {
+    const { api } = sponsoredApi(sponsoredNetworks[2]);
+    const quote = await api.serviceGas.estimateFee();
+    const normal = await api.serviceGas.buildEstimateFeeParams();
+    let price = '20000000';
+    Object.assign(api.serviceGas, {
+      estimateFee: async () => ({
+        ...quote,
+        common: { ...quote.common, baseFee: '0.000005' },
+        feeSol: undefined,
+      }),
+      buildEstimateFeeParams: async () => ({
+        estimateFeeParams: {
+          estimateFeeParamsSol: {
+            ...normal.estimateFeeParams.estimateFeeParamsSol,
+            computeUnitPriceInTx: price,
+          },
+        },
+      }),
+    });
+    const { run, retry, send } = await tokenTransfer('sol--101', api, {
+      skipSubsidy: false,
+    });
+    expect((await run()).items[0].failureReason).toBe('higher');
+    expect(send).not.toHaveBeenCalled();
+    price = '2500';
+    expect((await retry()).items[0]).toMatchObject({
+      status: EKeylessMigrationItemStatus.Succeeded,
+      sponsoredFee: { native: '0.0000055' },
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a sponsored SPL rent increase even when the network fee fits the sponsor quote', async () => {
+    const { api } = sponsoredApi(sponsoredNetworks[2]);
+    const { run, send } = await tokenTransfer('sol--101', api, {
+      skipSubsidy: false,
+    });
+    api.serviceSend.updateUnsignedTx
+      .mockImplementationOnce(async ({ unsignedTx }) => unsignedTx)
+      .mockImplementationOnce(async ({ unsignedTx }) => ({
+        ...unsignedTx,
+        solanaCreateTokenAccountRent: '0.002',
+      }));
+    expect((await run()).items[0].failureReason).toBe('higher');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid or expired sponsorship and checks the final sponsored XLM sweep against the sponsor cap', async () => {
+    const { api, sponsorship } = sponsoredApi(sponsoredNetworks[1]);
+    const { run, retry, send } = await tokenTransfer('stellar--mainnet', api, {
+      skipSubsidy: false,
+      decimals: 7,
+    });
+    sponsorship.maxFee = 'invalid';
+    expect((await run()).failedCount).toBe(1);
+    sponsorship.maxFee = '0.003';
+    sponsorship.expiresAt = '1';
+    expect((await retry()).items[0].failureReason).toBe('subsidy');
+    expect(send).not.toHaveBeenCalled();
+    sponsorship.expiresAt = String(Date.now() + 60_000);
+    Object.assign(api.serviceSend, {
+      buildDecodedTx: async () => ({ totalFeeInNative: '0.0030001' }),
+    });
+    expect((await retry()).items[0].failureReason).toBe('higher');
+    expect(send).not.toHaveBeenCalled();
+    const service = new ServiceKeylessMigration({ backgroundApi: api });
+    const coin = makeAsset({ networkId: 'stellar--mainnet', decimals: 7 });
+    const { planId } = await service.buildMigrationPlan({
+      sourceWalletId: coin.sourceWalletId,
+      targetWalletId: 'hd-2',
+      sourceAssets: [coin],
+    });
+    Object.assign(api.serviceSend, {
+      buildDecodedTx: async () => ({ totalFeeInNative: '0.002' }),
+    });
+    const result = await approveNative(
+      service,
+      { planId, signOnly: false, includeNativeGasSweep: true },
+      [coin.id],
+    );
+    expect(result.succeededCount).toBe(1);
+    expect(result.items[0]).toMatchObject({
+      balanceParsed: '0.5',
+      approvedGrossBalance: '0.5',
+      approvedMaxFeeNative: '0',
+      sponsoredFee: { native: '0.002' },
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['USD:issuer', 'C-SOROBAN'])(
+    'checks the final Stellar XDR fee for %s on submission and retry',
+    async (tokenAddress) => {
+      const api = nativeFeeApi('XLM', 7);
+      const decode = jest
+        .fn()
+        .mockResolvedValueOnce({ totalFeeInNative: '0.001251' })
+        .mockResolvedValueOnce({})
+        .mockResolvedValue({ totalFeeInNative: '0.00125' });
+      Object.assign(api.serviceSend, { buildDecodedTx: decode });
+      const { run, retry, send } = await tokenTransfer(
+        'stellar--mainnet',
+        api,
+        {
+          tokenAddress,
+          decimals: 7,
+        },
+      );
+      expect((await run()).items[0]).toMatchObject({
+        failureReason: 'higher',
+        approvedMaxFeeNative: '0.00125',
+      });
+      expect((await retry()).failedCount).toBe(1);
+      expect(send).not.toHaveBeenCalled();
+      expect((await retry()).items[0]).toMatchObject({
+        status: EKeylessMigrationItemStatus.Succeeded,
+        estimatedFeeNative: '0.00125',
+        approvedMaxFeeNative: '0.00125',
+      });
+      expect(decode).toHaveBeenCalledTimes(3);
+      expect(decode.mock.calls[2][0]).not.toHaveProperty('feeInfo');
+      expect(decode.mock.calls[2][0].unsignedTx).toBe(
+        send.mock.calls[0][0]?.unsignedTx,
+      );
+    },
+  );
+
+  it.each(['0.002', '0.0011', 'NaN', '-1', undefined, '0.001', '0.0009'])(
+    'checks the final XLM sweep fee (%s) before signing',
+    async (totalFeeInNative) => {
+      const api = nativeFeeApi('XLM', 7);
+      Object.assign(api.serviceSend, {
+        buildDecodedTx: async () => ({ totalFeeInNative }),
+      });
+      const service = new ServiceKeylessMigration({ backgroundApi: api });
+      const coin = makeAsset({ networkId: 'stellar--mainnet', decimals: 7 });
+      const { planId } = await service.buildMigrationPlan({
+        sourceWalletId: coin.sourceWalletId,
+        targetWalletId: 'hd-2',
+        sourceAssets: [coin],
+      });
+      await approveNative(
+        service,
+        { planId, includeNativeGasSweep: true, signOnly: false },
+        [coin.id],
+      );
+      // Even a fee below the cap cannot put the total above the reviewed balance.
+      expect(api.serviceSend.signAndSendTransaction).toHaveBeenCalledTimes(
+        totalFeeInNative === '0.001' || totalFeeInNative === '0.0009' ? 1 : 0,
+      );
+    },
+  );
+
+  it('requires an explicit Sui token gas budget in the plan, on send and on retry', async () => {
+    const common = {
+      nativeDecimals: 9,
+      feeDecimals: 9,
+      nativeSymbol: 'SUI',
+      baseFee: '0.00001',
+    };
+    const estimateFee = jest.fn().mockResolvedValue({ common });
+    const api = createMockBackgroundApi({ serviceGas: { estimateFee } });
+    api.serviceNetwork.getVaultSettings.mockResolvedValue(suiSettings);
+    const transfer = () => tokenTransfer('sui--mainnet', api);
+    expect((await transfer()).plan.items[0].status).toBe(
+      EKeylessMigrationItemStatus.FeeEstimateFailed,
+    );
+    estimateFee.mockResolvedValue({
+      common,
+      feeBudget: [{ budget: '1000000', gasPrice: '1000' }],
+    });
+    const { run, retry, send, plan } = await transfer();
+    expect(plan.items[0]).toMatchObject({
+      estimatedFeeNative: '0.001',
+      approvedMaxFeeNative: '0.00125',
+    });
+    expect(plan.chains[0].estimatedTotalGasNative).toBe('0.001');
+    estimateFee.mockResolvedValueOnce({ common }).mockResolvedValueOnce({
+      common,
+      feeBudget: [{ budget: '1000000', gasPrice: '0' }],
+    });
+    expect((await run()).items[0].failureReason).toBe('quote');
+    expect((await retry()).items[0].failureReason).toBe('quote');
+    estimateFee.mockResolvedValueOnce({
+      common,
+      feeBudget: [{ budget: '1250001', gasPrice: '1000' }],
+    });
+    expect((await retry()).items[0].failureReason).toBe('higher');
+    expect(send).not.toHaveBeenCalled();
+    api.serviceSend.updateUnsignedTx.mockImplementation(() => suiTransfer());
+    expect((await retry()).succeededCount).toBe(1);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['1000001', '1000'],
+    ['1000000', '1001'],
+    ['2000000', '1000'],
+  ])(
+    'rejects final Sui token gas settings that differ from the quote (%s, %s)',
+    async (budget, price) => {
+      const api = createMockBackgroundApi({
+        serviceGas: {
+          estimateFee: async () => ({
+            common: { nativeDecimals: 9, feeDecimals: 9, nativeSymbol: 'SUI' },
+            feeBudget: [{ budget: '1000000', gasPrice: '1000' }],
+          }),
+        },
+      });
+      api.serviceNetwork.getVaultSettings.mockResolvedValue(suiSettings);
+      const { run, retry, send } = await tokenTransfer('sui--mainnet', api);
+      api.serviceSend.updateUnsignedTx
+        .mockImplementationOnce(() => suiTransfer())
+        .mockImplementationOnce(() => suiTransfer(budget, price));
+      expect((await run()).failedCount).toBe(1);
+      // A rebuilt transaction without gas settings must not reach the signer either.
+      expect((await retry()).failedCount).toBe(1);
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
   async function setupSolana(
     rent?: string,
     balance = '0.1',
@@ -11385,6 +12759,7 @@ describe('migration session safety', () => {
           estimateFeeParamsSol: {
             computeUnitLimit: '200000',
             computeUnitPriceDecimals: 6,
+            computeUnitPriceInTx: rates.computeUnitPrice,
             baseFee: '5000',
           },
         },
@@ -11463,6 +12838,109 @@ describe('migration session safety', () => {
       buildEstimateFeeParams,
     };
   }
+
+  it('does not accept an SPL base fee alone during estimation, execution or retry', async () => {
+    const baseOnly = {
+      common: {
+        baseFee: '0.000005',
+        feeDecimals: 0,
+        nativeDecimals: 9,
+        nativeSymbol: 'SOL',
+      },
+    };
+    const api = createMockBackgroundApi({
+      serviceGas: { estimateFee: async () => baseOnly },
+    });
+    const { plan } = await tokenTransfer('sol--101', api);
+    expect(plan.items[0].status).toBe(
+      EKeylessMigrationItemStatus.FeeEstimateFailed,
+    );
+    const { solService, solApi, params } = await setupSolana('0');
+    Object.assign(solApi.serviceGas, { estimateFee: async () => baseOnly });
+    expect(
+      (await approveSelection(solService, params)).items[0].failureReason,
+    ).toBe('quote');
+    expect((await retryTokens(solService, params)).items[0].failureReason).toBe(
+      'quote',
+    );
+    expect(solApi.serviceSend.signAndSendTransaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { computeUnitPriceInTx: '5000000' },
+    { computeUnitPriceInTx: undefined },
+    { computeUnitLimit: '0' },
+    { computeUnitLimit: '1400000', computeUnitPriceInTx: '500000' },
+    { baseFee: '600000' },
+    { baseFee: '' },
+  ])(
+    'verifies final SPL compute and base fees on send and retry (%j)',
+    async (change) => {
+      const { solApi, solService, params, buildEstimateFeeParams } =
+        await setupSolana('0.002');
+      const normal = buildEstimateFeeParams.getMockImplementation()!;
+      const final = {
+        estimateFeeParams: {
+          estimateFeeParamsSol: {
+            computeUnitPriceInTx: '2500',
+            computeUnitPriceDecimals: 6,
+            computeUnitLimit: '200000',
+            baseFee: '5000',
+            ...change,
+          },
+        },
+      };
+      for (const attempt of [approveSelection, retryTokens]) {
+        buildEstimateFeeParams
+          .mockImplementationOnce(normal)
+          .mockResolvedValueOnce(final);
+        // eslint-disable-next-line no-await-in-loop
+        expect((await attempt(solService, params)).failedCount).toBe(1);
+      }
+      expect(solApi.serviceSend.signAndSendTransaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { maxFeeNative: '0.0020055', signed: false },
+    { maxFeeNative: '0.002005501', signed: true },
+  ])(
+    'rounds the final SPL priority fee up before checking the approved total of $maxFeeNative SOL',
+    async ({ maxFeeNative, signed }) => {
+      const { solApi, solService, params, buildEstimateFeeParams } =
+        await setupSolana('0.002');
+      const normal = buildEstimateFeeParams.getMockImplementation()!;
+      // 200,000 units at 2,501 micro-lamports cost 501 lamports, plus base and rent.
+      buildEstimateFeeParams
+        .mockImplementationOnce(normal)
+        .mockResolvedValueOnce({
+          estimateFeeParams: {
+            estimateFeeParamsSol: {
+              computeUnitPriceInTx: '2501',
+              computeUnitPriceDecimals: 6,
+              computeUnitLimit: '200000',
+              baseFee: '5000',
+            },
+          },
+        });
+      const result = await solService.executeMigrationPlan({
+        ...params,
+        selectedItemIds: ['SPL'],
+        approvedFeeCaps: { SPL: { sponsored: false, maxFeeNative } },
+      });
+      expect(result.items[0]).toMatchObject(
+        signed
+          ? {
+              estimatedFeeNative: '0.002005501',
+              approvedMaxFeeNative: maxFeeNative,
+            }
+          : { failureReason: 'higher' },
+      );
+      expect(solApi.serviceSend.signAndSendTransaction).toHaveBeenCalledTimes(
+        signed ? 1 : 0,
+      );
+    },
+  );
 
   it('rejects an SPL quote when ATA rent is unknown', async () => {
     const { solPlan } = await setupSolana();
@@ -11620,9 +13098,19 @@ describe('migration session safety', () => {
     );
   });
 
-  async function prepareBtcSweep() {
+  async function prepareBtcSweep(feeValue?: string) {
     const { btcApi, btcAsset, btcNetworkId, encodedTx } =
       createBtcSweepFixture();
+    if (feeValue) {
+      const { common } = await btcApi.serviceGas.estimateFee();
+      Object.assign(btcApi.serviceGas, {
+        estimateFee: async () => ({
+          common,
+          feeUTXO: [{ feeRate: '20', feeValue }],
+          payer: 'user',
+        }),
+      });
+    }
     const btcService = new ServiceKeylessMigration({ backgroundApi: btcApi });
     const btcPlan = await btcService.buildMigrationPlan({
       sourceWalletId: 'hd-keyless-1',
@@ -11648,8 +13136,38 @@ describe('migration session safety', () => {
           checks: btcReview.required,
         },
       });
-    return { btcApi, btcNetworkId, encodedTx, sweep };
+    return { btcApi, btcNetworkId, encodedTx, sweep, btcReview };
   }
+
+  it.each(['2819', '2821'])(
+    'uses the BTC selector fee when feeValue is %s but feeRate charges 2820 sats',
+    async (feeValue) => {
+      const { btcApi, btcReview, sweep } = await prepareBtcSweep(feeValue);
+      expect(btcReview.send[0]).toMatchObject({
+        estimatedFeeNative: '0.0000282',
+        balanceParsed: '0.0099718',
+      });
+      expect((await sweep()).succeededCount).toBe(1);
+      expect(btcApi.serviceSend.signAndSendTransaction).toHaveBeenCalledTimes(
+        1,
+      );
+    },
+  );
+
+  it('refuses a BTC miner fee above the frozen cap despite an unchanged feeValue', async () => {
+    const { btcApi, encodedTx, sweep } = await prepareBtcSweep('2819');
+    btcApi.serviceSend.updateUnsignedTx
+      .mockImplementationOnce(async ({ unsignedTx }) => unsignedTx)
+      .mockResolvedValueOnce({
+        encodedTx: {
+          ...encodedTx,
+          outputs: [{ ...encodedTx.outputs[0], value: '990000' }],
+        },
+      });
+    const result = await sweep();
+    expect(result.retainedNative?.[0]?.failureReason).toBe('higher');
+    expect(btcApi.serviceSend.signAndSendTransaction).not.toHaveBeenCalled();
+  });
 
   it('rejects the final BTC SendMax debit when a new UTXO turns Max into a fixed payment', async () => {
     const { btcApi, encodedTx, sweep } = await prepareBtcSweep();

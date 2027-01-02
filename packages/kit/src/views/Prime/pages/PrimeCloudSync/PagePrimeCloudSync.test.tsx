@@ -14,9 +14,13 @@ import {
 import type { IPrimeCloudSyncPersistAtomData } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import PagePrimeCloudSync from './PagePrimeCloudSync';
+import PagePrimeCloudSyncInfo from './PagePrimeCloudSyncInfo';
 
+const { Active, RecoveryOnly, Retired } = EKeylessSunsetPhase;
+let mockPhase = Active;
 let mockSettings: IPrimeCloudSyncPersistAtomData;
 let mockHardwareSupported: boolean;
 let mockHardwareEndpointMismatch: boolean;
@@ -55,6 +59,13 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Page: Object.assign(Box, { Header: () => null, Body: Box }),
     Stack: Box,
+    YStack: Box,
+    UnOrderedList: Object.assign(Box, { Item: Box }),
+    SegmentControl: ({ onChange }: { onChange: (tab: string) => void }) => (
+      <button type="button" onClick={() => onChange('security')}>
+        Security
+      </button>
+    ),
     SizableText: Box,
     Icon: () => null,
     Divider: () => null,
@@ -103,6 +114,10 @@ jest.mock('@onekeyhq/components', () => {
     ),
   };
 });
+jest.mock('@onekeyhq/kit/src/components/Section', () => ({
+  Section: () => null,
+}));
+jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({}));
 jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
   ListItem: ({
     children,
@@ -130,10 +145,12 @@ jest.mock('@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth', () => ({
   useOneKeyAuth: () => ({ loginOneKeyId: jest.fn() }),
 }));
 jest.mock(
-  '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet',
+  '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset',
   () => ({
-    useKeylessWalletCreationIsEnabled: () => mockKeylessWalletEnabled,
-    useKeylessWalletFeatureIsEnabled: () => mockKeylessWalletEnabled,
+    useKeylessSunset: () => ({
+      isSunset: mockPhase !== Active,
+      canCreate: mockKeylessWalletEnabled && mockPhase === Active,
+    }),
   }),
 );
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
@@ -206,6 +223,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockPhase = Active;
   mockHardwareSupported = false;
   mockHardwareEndpointMismatch = false;
   mockKeylessExists = true;
@@ -437,3 +455,137 @@ it.each([true, false])(
     expect(mockPickHardware).not.toHaveBeenCalled();
   },
 );
+
+function openSecurityTab() {
+  render(<PagePrimeCloudSyncInfo />);
+  fireEvent.click(screen.getByText('Security'));
+}
+
+function expectNoSoftwarePrompts() {
+  for (const text of [
+    ETranslations.keyless_wallet_removed__desc,
+    ETranslations.restore_keyless_wallet__action,
+    ETranslations.switch_to_keyless_wallet_sync__title,
+    ETranslations.switch_to_keyless_wallet_sync__desc,
+    ETranslations.switch_now__action,
+    ETranslations.create_keyless_wallet_first__title,
+    ETranslations.create_keyless_wallet_first__desc,
+    ETranslations.create_and_enable_syncing,
+  ]) {
+    expect(screen.queryByText(text)).toBeNull();
+  }
+}
+
+describe.each([RecoveryOnly, Retired])('Cloud sync in %s', (phase) => {
+  beforeEach(() => {
+    mockPhase = phase;
+    mockHardwareSupported = true;
+  });
+
+  it.each(['new', 'former ID', 'former software', 'pending software cleanup'])(
+    'offers only the hardware picker for a %s user',
+    async (scenario) => {
+      mockSettings.hasEverEnabledOneKeyIdSync = scenario === 'former ID';
+      mockSettings.hasEverEnabledKeylessSync = scenario === 'former software';
+      mockSettings.isCloudSyncEnabledKeyless =
+        scenario === 'pending software cleanup';
+      mockKeylessExists = false;
+      render(<PagePrimeCloudSync />);
+      expectNoSoftwarePrompts();
+      await act(async () =>
+        fireEvent.click(screen.getByRole('button', { name: 'off' })),
+      );
+      expect(mockPickHardware).toHaveBeenCalledTimes(1);
+      expect(mockChoose).not.toHaveBeenCalled();
+      expect(mockKeylessToggle).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not offer software activation without hardware support', () => {
+    mockHardwareSupported = false;
+    mockSettings.hasEverEnabledOneKeyIdSync = false;
+    mockKeylessExists = false;
+    render(<PagePrimeCloudSync />);
+    expectNoSoftwarePrompts();
+    expect(screen.queryByRole('button', { name: 'off' })).toBeNull();
+  });
+
+  it('retains hardware sync now and turn off', async () => {
+    mockSettings.isCloudSyncEnabledKeyless = true;
+    mockSettings.hardwareCloudSyncKeySource = {
+      type: 'hardware',
+      credentialId: 'hardware-synthetic',
+      derivationVersion: 1,
+      deviceName: 'Synthetic device',
+      deviceType: EDeviceType.Pro,
+    };
+    render(<PagePrimeCloudSync />);
+    expectNoSoftwarePrompts();
+    await act(async () =>
+      fireEvent.click(screen.getByText(ETranslations.sync_now__action)),
+    );
+    expect(mockHardwareSyncNow).toHaveBeenCalledTimes(1);
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'on' })),
+    );
+    expect(mockKeylessToggle).toHaveBeenCalledWith({ enabled: false });
+  });
+
+  it('explains hardware encryption even with only historical ID sync', () => {
+    openSecurityTab();
+    expect(
+      screen.getByText(ETranslations.hardware_e2e_encryption__desc),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(ETranslations.hardware_wallet_is_encryption_key__msg),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(ETranslations.hardware_security_key_derivation__title),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(ETranslations.keyless_e2e_encryption__desc),
+    ).toBeNull();
+  });
+
+  it('keeps the active legacy password description and hides migration', () => {
+    mockSettings.isCloudSyncEnabled = true;
+    render(<PagePrimeCloudSync />);
+    expectNoSoftwarePrompts();
+    openSecurityTab();
+    expect(
+      screen.getByText(ETranslations.prime_password_as_key_warning),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(ETranslations.hardware_security_key_derivation__title),
+    ).toBeNull();
+  });
+});
+
+it('ignores a pending software choice that lands after sunset', async () => {
+  mockHardwareSupported = true;
+  const choice = Promise.withResolvers<'keyless' | 'hardware'>();
+  mockChoose.mockReturnValueOnce(choice.promise);
+  const view = render(<PagePrimeCloudSync />);
+  fireEvent.click(screen.getByRole('button', { name: 'off' }));
+  expect(mockChoose).toHaveBeenCalledTimes(1);
+  mockPhase = RecoveryOnly;
+  view.rerender(<PagePrimeCloudSync />);
+  await act(async () => {
+    choice.resolve('keyless');
+    await choice.promise;
+  });
+  expect(mockKeylessToggle).not.toHaveBeenCalled();
+  expect(mockPendingKeyless).not.toHaveBeenCalled();
+});
+
+it('retains the Keyless explanation when active and no ID sync was used', () => {
+  mockSettings.hasEverEnabledOneKeyIdSync = false;
+  openSecurityTab();
+  expect(
+    screen.getByText(ETranslations.keyless_e2e_encryption__desc),
+  ).toBeTruthy();
+  expect(
+    screen.getByText(ETranslations.keyless_security_key_derivation__title),
+  ).toBeTruthy();
+});

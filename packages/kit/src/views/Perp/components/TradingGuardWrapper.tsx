@@ -1,13 +1,18 @@
-import type { ReactNode } from 'react';
+import type { PropsWithChildren, ReactNode } from 'react';
 import { memo, useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Button, Spinner } from '@onekeyhq/components';
+import { Button, SizableText, Spinner } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
+import { getKeylessDestinationWalletId } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import { getBotWalletDisabledMessage } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
 import {
+  type IPerpsActiveAccountAtom,
   perpsActiveAccountStatusAtom,
   usePerpsAccountLoadingInfoAtom,
+  usePerpsActiveAccountAtom,
   usePerpsActiveAccountEnableTradingModeAtom,
   usePerpsActiveAccountStatusAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -23,6 +28,28 @@ import { getEnableTradingDialogConfirmDecision } from '../utils/enableTradingDia
 import { getTradingButtonStyleProps } from '../utils/styleUtils';
 
 import { showEnableTradingStepsDialog } from './TradingPanel/modals/EnableTradingStepsDialog';
+
+// Stop mounted forms and QR sessions as soon as the policy changes, including
+// direct mobile routes that did not go through the deposit menu.
+export function PerpsDepositGuard({
+  children,
+  selectedAccount,
+}: PropsWithChildren<{ selectedAccount?: IPerpsActiveAccountAtom }>) {
+  const [activeAccount] = usePerpsActiveAccountAtom();
+  const { isSunset } = useKeylessSunset();
+  if (
+    isSunset &&
+    (getKeylessDestinationWalletId(activeAccount) ||
+      (selectedAccount && getKeylessDestinationWalletId(selectedAccount)))
+  ) {
+    return (
+      <SizableText p="$5" color="$textSubdued" textAlign="center">
+        {getBotWalletDisabledMessage('addMoney', 'keylessSunset')}
+      </SizableText>
+    );
+  }
+  return children;
+}
 
 interface ITradingGuardWrapperProps {
   beforeDeposit?: () => void;

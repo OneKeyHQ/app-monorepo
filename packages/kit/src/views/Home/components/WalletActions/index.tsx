@@ -26,9 +26,12 @@ import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfi
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useTokenListStateAtom } from '@onekeyhq/kit/src/states/jotai/contexts/tokenList';
 import { useHomeTokenListSnapshot } from '@onekeyhq/kit/src/states/jotai/contexts/tokenList/cells';
+import { blockIfKeylessSunset } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
-import { shouldBlockBotWalletReceive } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
-import { tryOpenHeadlessBuy } from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
+import {
+  getFiatCryptoWidget,
+  tryOpenHeadlessBuy,
+} from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
 import { IMPL_XMR } from '@onekeyhq/shared/src/engine/engineConsts';
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -130,13 +133,8 @@ function WalletActionSend({
   }, [network?.id]).result;
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
 
-  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
-    useBotWalletDeactivatedStatus({
-      walletId: wallet?.id,
-    });
-  const isBotWalletReceiveBlocked = shouldBlockBotWalletReceive({
-    isBotWallet,
-    isBotWalletDeactivated,
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: wallet?.id,
   });
 
   const handleOnSend = useCallback(async () => {
@@ -211,16 +209,10 @@ function WalletActionSend({
                   subtitle={intl.formatMessage({
                     id: ETranslations.receive_from_another_wallet_desc,
                   })}
-                  opacity={isBotWalletReceiveBlocked ? 0.5 : 1}
+                  opacity={blockReason ? 0.5 : 1}
                   onPress={async () => {
-                    if (isBotWalletReceiveBlocked) {
-                      if (isKeylessSunsetWallet) {
-                        showBotWalletDisabledToast('receive', {
-                          isKeylessSunset: true,
-                        });
-                      } else {
-                        showBotWalletDisabledToast('receive');
-                      }
+                    if (blockReason) {
+                      showBotWalletDisabledToast('receive', blockReason);
                       return;
                     }
                     if (
@@ -235,6 +227,14 @@ function WalletActionSend({
                           show();
                         },
                       })
+                    ) {
+                      return;
+                    }
+                    if (
+                      await blockIfKeylessSunset(
+                        { walletId: wallet?.id, accountId: account?.id },
+                        'receive',
+                      )
                     ) {
                       return;
                     }
@@ -255,18 +255,19 @@ function WalletActionSend({
                       id: ETranslations.global_buy,
                     })}
                     subtitle={<PaymentMethodBadges />}
-                    opacity={isBotWalletReceiveBlocked ? 0.5 : 1}
+                    opacity={blockReason ? 0.5 : 1}
                     onPress={async () => {
-                      if (isBotWalletReceiveBlocked) {
-                        if (isKeylessSunsetWallet) {
-                          showBotWalletDisabledToast('addMoney', {
-                            isKeylessSunset: true,
-                          });
-                        } else {
-                          showBotWalletDisabledToast('addMoney');
-                        }
+                      if (blockReason) {
+                        showBotWalletDisabledToast('addMoney', blockReason);
                         return;
                       }
+                      if (
+                        await blockIfKeylessSunset({
+                          walletId: wallet?.id,
+                          accountId: account?.id,
+                        })
+                      )
+                        return;
                       if (
                         await blockIfWalletLocalSecretEnvelopeUnavailable({
                           walletId: wallet?.id,
@@ -293,23 +294,22 @@ function WalletActionSend({
                             networkId: network.id,
                             tokenAddress: '',
                             accountId: account?.id ?? '',
+                            walletId: wallet?.id,
                             entryFrom:
                               EHeadlessBuyEntry.HomeInsufficientGasDialog,
                           })
                         ) {
                           return;
                         }
-                        const { url } =
-                          await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl(
-                            {
-                              networkId: network.id,
-                              tokenAddress: '',
-                              accountId: account?.id ?? '',
-                              type: 'buy',
-                            },
-                          );
-                        if (url) {
-                          openFiatCryptoUrl(url);
+                        const widget = await getFiatCryptoWidget({
+                          walletId: wallet?.id,
+                          networkId: network.id,
+                          tokenAddress: '',
+                          accountId: account?.id ?? '',
+                          type: 'buy',
+                        });
+                        if (widget?.url) {
+                          openFiatCryptoUrl(widget.url);
                         }
                       } catch {
                         navigation.pushModal(EModalRoutes.FiatCryptoModal, {
@@ -502,8 +502,7 @@ function WalletActionSend({
     indexedAccount?.id,
     isSoftwareWalletOnlyUser,
     isBuySupported,
-    isBotWalletReceiveBlocked,
-    isKeylessSunsetWallet,
+    blockReason,
   ]);
 
   return (

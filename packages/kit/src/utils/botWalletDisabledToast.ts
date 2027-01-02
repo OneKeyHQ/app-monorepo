@@ -1,6 +1,8 @@
 import { Toast } from '@onekeyhq/components';
-import { getKeylessSunsetDisabledToastText } from '@onekeyhq/kit/src/views/KeylessMigration/keylessSunsetCopy';
+import { getKeylessSunsetDisabledToastText } from '@onekeyhq/kit/src/components/KeylessWallet/keylessSunsetNotice';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+
+import type { IDeactivatedWalletBlockReason } from './botWalletAccountUtils';
 
 // Centralized messages for "deactivated bot wallet" & "sunset keyless wallet"
 // UI feedback. Disabled buttons should still respond to taps with a toast so
@@ -26,33 +28,18 @@ const SCENE_TITLES: Record<IBotWalletDisabledScene, string> = {
   referral: '该钱包已停用，无法绑定邀请码',
 };
 
-export function getKeylessSunsetDisabledMessage(
-  scene: IBotWalletDisabledScene,
-) {
-  return getKeylessSunsetDisabledToastText(scene, appLocale.getLocale());
-}
-
-export function showKeylessSunsetDisabledToast(scene: IBotWalletDisabledScene) {
-  Toast.error({
-    title: getKeylessSunsetDisabledMessage(scene),
-  });
-}
-
 export function getBotWalletDisabledMessage(
   scene: IBotWalletDisabledScene,
-  options?: { isKeylessSunset?: boolean },
+  reason: IDeactivatedWalletBlockReason,
 ) {
-  if (options?.isKeylessSunset) {
-    return getKeylessSunsetDisabledMessage(scene);
-  }
-  return SCENE_TITLES[scene];
+  return reason === 'keylessSunset'
+    ? getKeylessSunsetDisabledToastText(scene, appLocale.getLocale())
+    : SCENE_TITLES[scene];
 }
 
 export function showBotWalletDisabledToast(
   scene: IBotWalletDisabledScene,
-  options?: { isKeylessSunset?: boolean },
+  reason: IDeactivatedWalletBlockReason,
 ) {
-  Toast.error({
-    title: getBotWalletDisabledMessage(scene, options),
-  });
+  Toast.error({ title: getBotWalletDisabledMessage(scene, reason) });
 }

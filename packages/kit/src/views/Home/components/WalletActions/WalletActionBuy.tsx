@@ -10,9 +10,13 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useHomeTokenListSnapshot } from '@onekeyhq/kit/src/states/jotai/contexts/tokenList/cells';
+import { blockIfKeylessSunset } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
 import { useFiatCrypto } from '@onekeyhq/kit/src/views/FiatCrypto/hooks';
-import { tryOpenHeadlessBuy } from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
+import {
+  getFiatCryptoWidget,
+  tryOpenHeadlessBuy,
+} from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
 import { WALLET_TYPE_WATCHING } from '@onekeyhq/shared/src/consts/dbConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -77,11 +81,10 @@ export function WalletActionBuy({
     [network?.id, account?.id],
   );
 
-  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
-    useBotWalletDeactivatedStatus({
-      walletId: wallet?.id,
-    });
-  const isAddMoneyBlockedByBotWallet = isBotWallet && isBotWalletDeactivated;
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: wallet?.id,
+  });
+  const isAddMoneyBlockedByBotWallet = !!blockReason;
 
   const shouldOpenSellForBotWallet =
     isAddMoneyBlockedByBotWallet && isSellSupported;
@@ -109,12 +112,8 @@ export function WalletActionBuy({
 
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
   const handleBuyToken = useCallback(async () => {
-    if (isAddMoneyBlockedByBotWallet && !shouldOpenSellForBotWallet) {
-      if (isKeylessSunsetWallet) {
-        showBotWalletDisabledToast('addMoney', { isKeylessSunset: true });
-      } else {
-        showBotWalletDisabledToast('addMoney');
-      }
+    if (blockReason && !shouldOpenSellForBotWallet) {
+      showBotWalletDisabledToast('addMoney', blockReason);
       return;
     }
     if (isBuyAndSellDisabled) return;
@@ -127,6 +126,15 @@ export function WalletActionBuy({
       return;
     }
 
+    if (
+      !shouldOpenSellForBotWallet &&
+      (await blockIfKeylessSunset({
+        walletId: wallet?.id,
+        accountId: account?.id,
+      }))
+    ) {
+      return;
+    }
     defaultLogger.wallet.walletActions.actionBuy({
       walletType: wallet?.type ?? '',
       networkId: network?.id ?? '',
@@ -141,8 +149,8 @@ export function WalletActionBuy({
     }
     onClose();
   }, [
-    isAddMoneyBlockedByBotWallet,
-    isKeylessSunsetWallet,
+    blockReason,
+    account?.id,
     shouldOpenSellForBotWallet,
     isBuyAndSellDisabled,
     handleBuyFiatCrypto,
@@ -198,6 +206,13 @@ export function WalletActionBuy({
         }: {
           account: INetworkAccount | undefined;
         }) => {
+          if (
+            await blockIfKeylessSunset({
+              walletId: wallet?.id,
+              accountId: a?.id,
+            })
+          )
+            return;
           defaultLogger.wallet.walletActions.buyStarted({
             tokenAddress: nativeToken.address,
             tokenSymbol: nativeToken.symbol,
@@ -208,19 +223,21 @@ export function WalletActionBuy({
               networkId: network?.id ?? '',
               tokenAddress: nativeToken.address,
               accountId: a?.id ?? '',
+              walletId: wallet?.id,
               entryFrom: EHeadlessBuyEntry.HomeWalletAction,
             })
           ) {
             return;
           }
-          const { url } =
-            await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl({
-              networkId: network?.id ?? '',
-              tokenAddress: nativeToken.address,
-              accountId: a?.id ?? '',
-              type: 'buy',
-            });
-          if (!url) return;
+          const widget = await getFiatCryptoWidget({
+            walletId: wallet?.id,
+            networkId: network?.id ?? '',
+            tokenAddress: nativeToken.address,
+            accountId: a?.id ?? '',
+            type: 'buy',
+          });
+          if (!widget?.url) return;
+          const { url } = widget;
           if (platformEnv.isDesktop || platformEnv.isNative) {
             openFiatCryptoUrl(url);
           } else {

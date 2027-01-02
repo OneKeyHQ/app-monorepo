@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return */
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
+
 import ServiceFiatCrypto from './ServiceFiatCrypto';
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
@@ -26,12 +28,21 @@ function createService({ build = true }: { build?: boolean } = {}) {
     };
   });
   const getAccountAddressForApi = jest.fn(async () => '0xabc');
-  const backgroundApi: any = {
+  const getEffectiveKeylessSunsetConfig = jest.fn(async () => ({
+    phase: EKeylessSunsetPhase.Active,
+  }));
+  const backgroundApi = {
+    serviceSetting: { getEffectiveKeylessSunsetConfig },
     serviceAccount: { getAccountAddressForApi },
   };
   const service = new ServiceFiatCrypto({ backgroundApi });
   jest.spyOn(service as any, 'getClient').mockResolvedValue({ get });
-  return { service, get, getAccountAddressForApi };
+  return {
+    service,
+    get,
+    getAccountAddressForApi,
+    getEffectiveKeylessSunsetConfig,
+  };
 }
 
 const TOKEN = {
@@ -109,5 +120,81 @@ describe('ServiceFiatCrypto widget URL (Onramper Signature V2)', () => {
     const { service } = createService({ build: false });
 
     expect(await service.isTokenSupported(TOKEN)).toBe(false);
+  });
+});
+
+describe('Keyless widget gating', () => {
+  const { Active, RecoveryOnly, Retired } = EKeylessSunsetPhase;
+  const keyless = { ...TOKEN, accountId: 'hd-keyless-1--evm' };
+  const blocked = { url: '', build: false, blockedByKeylessSunset: true };
+
+  it.each([
+    [keyless, RecoveryOnly, true],
+    [keyless, Retired, true],
+    [keyless, Active, false],
+    [TOKEN, Retired, false],
+    [{ ...keyless, type: 'sell' }, RecoveryOnly, false],
+  ] as const)(
+    'validates %j when the HTTP response arrives in %s',
+    async (params, phase, denied) => {
+      const { service, get, getEffectiveKeylessSunsetConfig } = createService();
+      const requested = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const response = { url: 'https://example.com/widget', build: true };
+      get.mockImplementationOnce(async () => {
+        requested.resolve();
+        await release.promise;
+        return { data: { data: response } };
+      });
+      const result = service.generateWidgetUrl(params);
+      await requested.promise;
+      getEffectiveKeylessSunsetConfig.mockResolvedValue({ phase });
+      release.resolve();
+      await expect(result).resolves.toEqual(denied ? blocked : response);
+      if (params.type === 'sell' || params.accountId === TOKEN.accountId) {
+        expect(getEffectiveKeylessSunsetConfig).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it.each([RecoveryOnly, Retired])(
+    'does not resolve an address or request a Buy URL in %s',
+    async (phase) => {
+      const {
+        service,
+        get,
+        getAccountAddressForApi,
+        getEffectiveKeylessSunsetConfig,
+      } = createService();
+      getEffectiveKeylessSunsetConfig.mockResolvedValue({ phase });
+      await expect(service.generateWidgetUrl(keyless)).resolves.toEqual(
+        blocked,
+      );
+      await expect(service.isTokenSupported(keyless)).resolves.toBe(false);
+      expect(getAccountAddressForApi).not.toHaveBeenCalled();
+      expect(get).not.toHaveBeenCalled();
+      await expect(
+        service.generateWidgetUrl({ ...keyless, type: 'sell' }),
+      ).resolves.toMatchObject({ build: true });
+      await expect(service.generateWidgetUrl(TOKEN)).resolves.toMatchObject({
+        build: true,
+      });
+      expect(get).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('revalidates after address lookup and fails closed if the phase is unavailable', async () => {
+    const { service, get, getEffectiveKeylessSunsetConfig } = createService();
+    getEffectiveKeylessSunsetConfig
+      .mockResolvedValueOnce({ phase: Active })
+      .mockResolvedValueOnce({ phase: RecoveryOnly })
+      .mockRejectedValueOnce(new Error('unavailable'));
+    await expect(service.generateWidgetUrl(keyless)).resolves.toEqual(blocked);
+    await expect(service.generateWidgetUrl(keyless)).resolves.toEqual(blocked);
+    expect(get).not.toHaveBeenCalled();
+    await expect(service.generateWidgetUrl(keyless)).resolves.toMatchObject({
+      build: true,
+    });
+    expect(get).toHaveBeenCalledTimes(1);
   });
 });

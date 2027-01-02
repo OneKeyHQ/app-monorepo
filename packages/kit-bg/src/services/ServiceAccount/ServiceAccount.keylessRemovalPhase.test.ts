@@ -1,5 +1,7 @@
 /* eslint-disable import/first */
 
+import 'fake-indexeddb/auto';
+
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
   backgroundClass: () => (target: unknown) => target,
   backgroundMethod:
@@ -62,6 +64,7 @@ jest.mock('@onekeyhq/shared/src/utils/timerUtils', () => {
 jest.mock('../../dbs/local/localDb', () => ({
   __esModule: true,
   default: {
+    addAccountsToWallet: jest.fn(),
     clearStoreCachedData: jest.fn(),
     createHDWallet: jest.fn(),
     getAllWallets: jest.fn(),
@@ -118,9 +121,24 @@ import {
   mnemonicToRevealableSeed,
   revealEntropyToMnemonic,
 } from '@onekeyhq/core/src/secret';
+import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
+import { WALLET_TYPE_EXTERNAL } from '@onekeyhq/shared/src/consts/dbConsts';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { withKeylessWebLoginGuard } from '@onekeyhq/shared/src/keylessWallet/keylessWebUtils';
+import { ECoreApiExportedSecretKeyType } from '@onekeyhq/shared/src/types/coreEnums';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import type { IExternalConnectWalletResult } from '@onekeyhq/shared/types/externalWallet.types';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
+import { LocalDbIndexed } from '../../dbs/local/indexed/LocalDbIndexed';
 import localDb from '../../dbs/local/localDb';
+import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
+import { EIndexedDBBucketNames } from '../../dbs/local/types';
 import simpleDb from '../../dbs/simple/simpleDb';
 import {
   identityLifecycleMutex,
@@ -165,6 +183,333 @@ function createDeferred() {
   return { promise, resolve };
 }
 
+async function withIndexedDBCommitMode(
+  mode: 'explicit' | 'automatic',
+  run: () => Promise<void>,
+) {
+  const original = Object.getOwnPropertyDescriptor(
+    IDBTransaction.prototype,
+    'commit',
+  );
+  if (mode === 'explicit' || !original) return run();
+  Object.defineProperty(IDBTransaction.prototype, 'commit', {
+    configurable: true,
+    value: undefined,
+  });
+  try {
+    await run();
+  } finally {
+    Object.defineProperty(IDBTransaction.prototype, 'commit', original);
+  }
+}
+
+describe('ServiceAccount public key export', () => {
+  const { Active, RecoveryOnly, Retired } = EKeylessSunsetPhase;
+  const { publicKey, xpub } = ECoreApiExportedSecretKeyType;
+  const accountId = `${keylessWallet.id}--btc`;
+  const networkId = 'btc--0';
+  const exportParams = {
+    networkId,
+    accountName: undefined,
+    exportType: 'publicKey',
+    deriveType: 'default',
+    accountId: undefined,
+    indexedAccountId: `${keylessWallet.id}--0`,
+  } as const;
+
+  function setup(phase: EKeylessSunsetPhase, id = accountId) {
+    const getConfig = jest.fn(async () => ({ phase }));
+    const prompt = jest.fn(async () => ({}));
+    const account = { id, pub: 'test-public', xpub: 'test-extended' };
+    const resolveId = jest.fn(async () => id);
+    const getAccount = jest.fn(async () => account);
+    const service = Object.assign(
+      Object.create(ServiceAccount.prototype) as ServiceAccount,
+      {
+        backgroundApi: {
+          serviceSetting: { getEffectiveKeylessSunsetConfig: getConfig },
+          servicePassword: { promptPasswordVerifyByAccount: prompt },
+        },
+        getDbAccountIdFromIndexedAccountId: resolveId,
+        getDBAccountSafe: async () => account,
+        getNetworkSupportedExportKeyTypes: async () => [xpub],
+        getAccount,
+      },
+    );
+    const exportKey = (keyType: ECoreApiExportedSecretKeyType) =>
+      service.exportAccountPublicKey({ accountId: id, networkId, keyType });
+    return { service, exportKey, getConfig, prompt, resolveId, getAccount };
+  }
+
+  it.each([RecoveryOnly, Retired])(
+    'blocks direct and indexed exports before verification in %s',
+    async (phase) => {
+      const { service, exportKey, prompt, resolveId, getAccount } =
+        setup(phase);
+      await expect(
+        service.exportAccountKeysByType(exportParams),
+      ).resolves.toBeUndefined();
+      await expect(exportKey(publicKey)).resolves.toBeUndefined();
+      await expect(exportKey(xpub)).resolves.toBeUndefined();
+      expect(resolveId).not.toHaveBeenCalled();
+      expect(prompt).not.toHaveBeenCalled();
+      expect(getAccount).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps indexed xpub export behind password verification while active', async () => {
+    const { service, prompt } = setup(Active);
+    await expect(service.exportAccountKeysByType(exportParams)).resolves.toBe(
+      'test-extended',
+    );
+    expect(prompt).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [accountId, Active],
+    ['hd-1--btc', RecoveryOnly],
+    ['hd-1--btc', Retired],
+    ['hd-bot--hd-keyless-1--0--btc', Retired],
+  ] as const)(
+    'keeps public key and xpub available for %s in %s',
+    async (id, phase) => {
+      const { exportKey, getConfig, prompt } = setup(phase, id);
+      await expect(exportKey(publicKey)).resolves.toBe('test-public');
+      await expect(exportKey(xpub)).resolves.toBe('test-extended');
+      expect(prompt).toHaveBeenCalledTimes(2);
+      if (id !== accountId) expect(getConfig).not.toHaveBeenCalled();
+    },
+  );
+
+  it('withholds the result if sunset starts during verification', async () => {
+    const { exportKey, getConfig, prompt } = setup(Active);
+    prompt.mockImplementationOnce(async () => {
+      getConfig.mockResolvedValue({ phase: Retired });
+      return {};
+    });
+    await expect(exportKey(publicKey)).resolves.toBeUndefined();
+    expect(prompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not export if the effective phase cannot be read', async () => {
+    const { exportKey, getConfig, prompt } = setup(Active);
+    getConfig.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(exportKey(xpub)).resolves.toBeUndefined();
+    expect(prompt).not.toHaveBeenCalled();
+  });
+});
+
+describe('ServiceAccount web Keyless account persistence', () => {
+  const { Active, RecoveryOnly, Retired } = EKeylessSunsetPhase;
+  const { Wallet, Account } = ELocalDBStoreNames;
+  const wallet = { name: Wallet, id: WALLET_TYPE_EXTERNAL } as const;
+  const mockDb = jest.mocked(localDb);
+  const connectResult: IExternalConnectWalletResult = {
+    connectionInfo: { evmInjected: { global: 'ethereum', name: 'OneKey' } },
+    accountInfo: {
+      addresses: { 'evm--1': '0x1234' },
+      createAtNetwork: 'evm--1',
+      networkIds: ['evm--1'],
+      impl: 'evm',
+      name: 'OneKey',
+    },
+    notSupportedNetworkIds: undefined,
+  };
+  const accountId = accountUtils.buildExternalAccountId({
+    connectionInfo: connectResult.connectionInfo,
+    wcSessionTopic: undefined,
+  });
+  const account = { name: Account, id: accountId } as const;
+
+  function setupIndexedDB(prepare?: () => Promise<void>) {
+    jest.replaceProperty(globalThis, 'indexedDB', new IDBFactory());
+    jest.replaceProperty(appGlobals, '$backgroundApiProxy', {
+      serviceKeylessCloudSync: {
+        hydrateKeylessSyncCredentialFromStorageIfNeeded: async () => undefined,
+      },
+    } as unknown as typeof appGlobals.$backgroundApiProxy);
+    const db = new LocalDbIndexed();
+    // The test background has no locale initializer for singleton wallet names.
+    jest
+      .spyOn(db, 'refillWalletInfo')
+      .mockImplementation(async ({ wallet: record }) => record);
+    const syncManager = {
+      buildExistingSyncItemsInfo: async () => {
+        await prepare?.();
+        return { existingSyncItems: [], newSyncItems: [] };
+      },
+      txWithSyncFlowOfDBRecordCreating: async ({
+        runDbTxFn,
+      }: {
+        runDbTxFn: () => Promise<unknown>;
+      }) => runDbTxFn(),
+    };
+    Object.assign(db, {
+      backgroundApi: {
+        servicePrimeCloudSync: { syncManagers: { account: syncManager } },
+      },
+    });
+    mockDb.addAccountsToWallet.mockImplementationOnce(
+      db.addAccountsToWallet.bind(db),
+    );
+    return db;
+  }
+
+  function setup(phase: EKeylessSunsetPhase = Active) {
+    const serviceSetting = {
+      getEffectiveKeylessSunsetConfig: jest.fn(async () => ({ phase })),
+      getEffectiveKeylessSunsetConfigSync: jest.fn(() => ({ phase })),
+    };
+    const clear = jest.fn(async () => undefined);
+    const service = Object.assign(
+      Object.create(ServiceAccount.prototype) as ServiceAccount,
+      {
+        backgroundApi: {
+          serviceSetting,
+          serviceDappSide: { clearExternalAccountsDisconnected: clear },
+        },
+      },
+    );
+    const save = (isCurrent = () => true) =>
+      withKeylessWebLoginGuard(isCurrent, (webKeylessLoginId) =>
+        service.addExternalAccount({ connectResult, webKeylessLoginId }),
+      );
+    const emit = jest.spyOn(appEventBus, 'emit');
+    return { service, serviceSetting, save, clear, emit };
+  }
+
+  afterEach(() => {
+    mockDb.addAccountsToWallet.mockReset();
+    jest.restoreAllMocks();
+  });
+
+  it.each([Retired, RecoveryOnly])(
+    'declines a Keyless login before database preparation in %s',
+    async (phase) => {
+      const { save, clear, emit } = setup(phase);
+      await expect(save()).resolves.toBeUndefined();
+      expect(mockDb.addAccountsToWallet.mock.calls).toHaveLength(0);
+      expect(clear).not.toHaveBeenCalled();
+      expect(emit).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['retired during preparation', 'explicit'],
+    ['retired after insert', 'explicit'],
+    ['retired after insert', 'automatic'],
+    ['cancelled after insert', 'explicit'],
+  ] as const)(
+    'leaves no account, wallet mutation or connection effects when %s (%s commit)',
+    async (scenario, mode) => {
+      const { save, serviceSetting, clear, emit } = setup();
+      const preparing = createDeferred();
+      const resume = createDeferred();
+      const db = setupIndexedDB(() => {
+        preparing.resolve();
+        return resume.promise;
+      });
+      const before = await db.getRecordById(wallet);
+      const retire = () =>
+        serviceSetting.getEffectiveKeylessSunsetConfigSync.mockReturnValue({
+          phase: Retired,
+        });
+      let current = true;
+      const aborted = jest.fn();
+      const insert = db.txAddRecords.bind(db);
+      const write = jest
+        .spyOn(db, 'txAddRecords')
+        .mockImplementation(async (params) => {
+          const result = await insert(params);
+          if (params.name === Account) {
+            params.tx.stores?.[Account].transaction.addEventListener(
+              'abort',
+              aborted,
+            );
+            if (scenario === 'retired after insert') retire();
+            if (scenario === 'cancelled after insert') current = false;
+          }
+          return result;
+        });
+      await withIndexedDBCommitMode(mode, async () => {
+        const saving = save(() => current);
+        await preparing.promise;
+        if (scenario === 'retired during preparation') retire();
+        resume.resolve();
+        await expect(saving).resolves.toBeUndefined();
+      });
+      const writes = scenario === 'retired during preparation' ? 0 : 1;
+      expect(write).toHaveBeenCalledTimes(writes);
+      expect(aborted).toHaveBeenCalledTimes(writes);
+      expect(clear).not.toHaveBeenCalled();
+      expect(emit).not.toHaveBeenCalledWith(
+        EAppEventBusNames.AccountUpdate,
+        undefined,
+      );
+      expect(emit).not.toHaveBeenCalledWith(
+        EAppEventBusNames.AddDBAccountsToWallet,
+        expect.anything(),
+      );
+      const reopened = new LocalDbIndexed();
+      const { records } = await reopened.getRecordsByIds({
+        name: Account,
+        ids: [accountId],
+      });
+      expect(records[0]).toBeFalsy();
+      await expect(reopened.getRecordById(wallet)).resolves.toEqual(before);
+    },
+  );
+
+  it('propagates database errors without reporting a successful login', async () => {
+    const { save, clear, emit } = setup();
+    const error = new OneKeyLocalError('Database write failed');
+    mockDb.addAccountsToWallet.mockRejectedValueOnce(error);
+    await expect(save()).rejects.toBe(error);
+    expect(clear).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it.each(['active Keyless', 'ordinary external during retirement'])(
+    'keeps successful %s connections',
+    async (scenario) => {
+      const ordinary = scenario === 'ordinary external during retirement';
+      const { service, serviceSetting, save, clear, emit } = setup(
+        ordinary ? Retired : Active,
+      );
+      setupIndexedDB();
+      const result = ordinary
+        ? await service.addExternalAccount({ connectResult })
+        : await save();
+      expect(result?.accounts[0].id).toBe(accountId);
+      const reopened = new LocalDbIndexed();
+      await expect(reopened.getRecordById(account)).resolves.toMatchObject({
+        id: accountId,
+        connectedAddresses: connectResult.accountInfo.addresses,
+      });
+      await expect(reopened.getRecordById(wallet)).resolves.toMatchObject({
+        accounts: [accountId],
+      });
+      expect(mockDb.addAccountsToWallet.mock.calls).toHaveLength(1);
+      expect(clear).toHaveBeenCalledWith({ accountIds: [accountId] });
+      expect(emit).toHaveBeenCalledWith(
+        EAppEventBusNames.AccountUpdate,
+        undefined,
+      );
+      if (ordinary) {
+        expect(
+          serviceSetting.getEffectiveKeylessSunsetConfig,
+        ).not.toHaveBeenCalled();
+        expect(
+          serviceSetting.getEffectiveKeylessSunsetConfigSync,
+        ).not.toHaveBeenCalled();
+        expect(mockDb.addAccountsToWallet.mock.calls[0][0]).not.toHaveProperty(
+          'assertCanCommit',
+        );
+      }
+    },
+  );
+});
+
 describe('ServiceAccount Keyless removal phase', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -172,6 +517,7 @@ describe('ServiceAccount Keyless removal phase', () => {
   });
 
   afterEach(() => {
+    jest.mocked(localDb).removeWallet.mockReset();
     jest.restoreAllMocks();
   });
 
@@ -456,46 +802,187 @@ describe('ServiceAccount Keyless removal phase', () => {
     expect(onWalletCreated).toHaveBeenCalledTimes(1);
   });
 
+  function setupRemoval(expectedKeylessRetired = false) {
+    const phase = expectedKeylessRetired
+      ? EKeylessSunsetPhase.Retired
+      : EKeylessSunsetPhase.RecoveryOnly;
+    const serviceSetting = {
+      getEffectiveKeylessSunsetConfig: async () => ({ phase }),
+      getEffectiveKeylessSunsetConfigSync: jest.fn(() => ({ phase })),
+    };
+    const service = Object.assign(
+      Object.create(ServiceAccount.prototype) as ServiceAccount,
+      { backgroundApi: { serviceSetting } },
+    );
+    jest.spyOn(service, 'getWalletSafe').mockResolvedValue(keylessWallet);
+    const params = {
+      expectedIdentity,
+      operationId: 'operation-1',
+      lifecycleRevision: 7,
+    };
+    const remove = () =>
+      service.removeKeylessWalletWithCapability({
+        ...params,
+        expectedKeylessRetired,
+        capability: createKeylessWalletRemovalCapability(params),
+      });
+    const removeWallet = jest.spyOn(localDb, 'removeWallet');
+    return { service, serviceSetting, remove, removeWallet };
+  }
+
   test('returns after child cascade and parent-row deletion without running post-delete side effects', async () => {
     const phaseOrder: string[] = [];
     jest
       .spyOn(simpleDb.botWallet, 'getBotWalletsForParent')
-      .mockImplementation(async () => {
+      .mockImplementationOnce(async () => {
         phaseOrder.push('children');
         return [];
       });
-    const removeWallet = jest
-      .spyOn(localDb, 'removeWallet')
-      .mockImplementation(async () => {
-        phaseOrder.push('parent');
-      });
-    const service = new ServiceAccount({ backgroundApi: {} });
-    jest.spyOn(service, 'getWalletSafe').mockResolvedValue(keylessWallet);
+    const { service, remove, removeWallet } = setupRemoval();
+    removeWallet.mockImplementationOnce(async ({ assertCanCommit }) => {
+      assertCanCommit?.(true);
+      phaseOrder.push('parent');
+    });
     const finalizeRemovedKeylessWalletSideEffects = jest
       .spyOn(service, 'finalizeRemovedKeylessWalletSideEffects')
       .mockRejectedValue(new Error('Cloud cleanup failed'));
-    const operationId = 'operation-1';
-    const lifecycleRevision = 7;
-    const capability = createKeylessWalletRemovalCapability({
-      expectedIdentity,
-      operationId,
-      lifecycleRevision,
-    });
 
-    await expect(
-      service.removeKeylessWalletWithCapability({
-        capability,
-        expectedIdentity,
-        operationId,
-        lifecycleRevision,
-      }),
-    ).resolves.toBeUndefined();
+    await expect(remove()).resolves.toBe(true);
 
     expect(phaseOrder).toEqual(['parent', 'children']);
     expect(removeWallet).toHaveBeenCalledWith({
       walletId: expectedIdentity.walletId,
+      assertCanCommit: expect.any(Function),
     });
     expect(finalizeRemovedKeylessWalletSideEffects).not.toHaveBeenCalled();
+  });
+
+  function setupAutoCommit(acknowledged = false) {
+    const context = setupRemoval(acknowledged);
+    jest
+      .mocked(simpleDb.botWallet.getBotWalletsForParent)
+      .mockResolvedValue([]);
+    context.removeWallet.mockImplementationOnce(async ({ assertCanCommit }) =>
+      assertCanCommit?.(false),
+    );
+    return context;
+  }
+
+  test('an irreversible acknowledgement needs no explicit IndexedDB commit', async () => {
+    const { remove, removeWallet } = setupAutoCommit(true);
+    await expect(remove()).resolves.toBe(true);
+    expect(removeWallet.mock.calls).toEqual([[{ walletId: keylessWallet.id }]]);
+  });
+
+  test.each([EKeylessSunsetPhase.RecoveryOnly, EKeylessSunsetPhase.Retired])(
+    'keeps the guard on a single IndexedDB auto-commit removal in %s',
+    async (phase) => {
+      const { remove, removeWallet, serviceSetting } = setupAutoCommit();
+      serviceSetting.getEffectiveKeylessSunsetConfigSync.mockReturnValue({
+        phase,
+      });
+      const allowed = phase !== EKeylessSunsetPhase.Retired;
+      await expect(remove()).resolves.toBe(allowed);
+      expect(removeWallet).toHaveBeenCalledTimes(1);
+      expect(removeWallet).toHaveBeenCalledWith({
+        walletId: keylessWallet.id,
+        assertCanCommit: expect.any(Function),
+      });
+    },
+  );
+
+  test.each([
+    { mode: 'explicit', retry: 'acknowledged' },
+    { mode: 'automatic', retry: 'acknowledged' },
+    { mode: 'automatic', retry: 'recovery_only' },
+  ] as const)(
+    'rolls back a late retirement before $mode commit and allows a $retry retry',
+    async ({ mode, retry }) =>
+      withIndexedDBCommitMode(mode, () =>
+        checkLateRetirementRollback(retry === 'acknowledged'),
+      ),
+  );
+
+  async function checkLateRetirementRollback(acknowledged: boolean) {
+    const { remove, removeWallet, serviceSetting } = setupRemoval();
+    const db = new LocalDbIndexed();
+    const walletId = keylessWallet.id;
+    const credential = { id: walletId, credential: 'test-record' };
+    const { Wallet, Credential } = ELocalDBStoreNames;
+    await db.withTransaction(
+      EIndexedDBBucketNames.account,
+      async (tx) => {
+        await db.txAddRecords({ tx, name: Wallet, records: [keylessWallet] });
+        await db.txAddRecords({ tx, name: Credential, records: [credential] });
+      },
+      { skipCloudCredentialWarmup: true },
+    );
+    const rolledBack = jest.fn();
+    const txRemove = db.txRemoveRecords.bind(db);
+    jest.spyOn(db, 'txRemoveRecords').mockImplementation(async (params) => {
+      await txRemove(params);
+      if (params.name === Wallet) {
+        params.tx.stores?.[Wallet].transaction.addEventListener(
+          'abort',
+          rolledBack,
+        );
+        serviceSetting.getEffectiveKeylessSunsetConfigSync.mockReturnValue({
+          phase: EKeylessSunsetPhase.Retired,
+        });
+      }
+    });
+    const emit = jest.spyOn(appEventBus, 'emit');
+    removeWallet.mockImplementation(db.removeWallet.bind(db));
+    await expect(remove()).resolves.toBe(false);
+    expect(removeWallet).toHaveBeenCalledTimes(1);
+    expect(rolledBack).toHaveBeenCalledTimes(1);
+    expect(emit).not.toHaveBeenCalledWith(EAppEventBusNames.WalletRemove, {
+      walletId,
+    });
+    expect(simpleDb.botWallet.getBotWalletsForParent).not.toHaveBeenCalled();
+    const reopened = new LocalDbIndexed();
+    await expect(
+      reopened.getRecordById({ name: Wallet, id: walletId }),
+    ).resolves.toEqual(keylessWallet);
+    await expect(
+      reopened.getRecordById({ name: Credential, id: walletId }),
+    ).resolves.toEqual(credential);
+
+    // Retry either with a fresh irreversible acknowledgement or after the
+    // effective phase has returned to recovery_only, still under the guard.
+    const retry = setupRemoval(acknowledged);
+    retry.removeWallet.mockImplementationOnce(
+      reopened.removeWallet.bind(reopened),
+    );
+    jest
+      .spyOn(simpleDb.botWallet, 'getBotWalletsForParent')
+      .mockResolvedValueOnce([]);
+    await expect(retry.remove()).resolves.toBe(true);
+    if (!acknowledged) {
+      expect(
+        retry.serviceSetting.getEffectiveKeylessSunsetConfigSync,
+      ).toHaveBeenCalled();
+    }
+    expect(emit).toHaveBeenCalledWith(EAppEventBusNames.WalletRemove, {
+      walletId,
+    });
+    for (const name of [Wallet, Credential]) {
+      const { records } = await reopened.getRecordsByIds({
+        name,
+        ids: [walletId],
+      });
+      expect(records[0]).toBeFalsy();
+    }
+  }
+
+  test('propagates database failures even when a rollback cannot be confirmed', async () => {
+    const { remove, removeWallet } = setupRemoval();
+    const error = new OneKeyLocalError(
+      'Local wallet transaction rollback could not be confirmed',
+    );
+    removeWallet.mockRejectedValueOnce(error);
+    await expect(remove()).rejects.toBe(error);
+    expect(simpleDb.botWallet.getBotWalletsForParent).not.toHaveBeenCalled();
   });
 
   test('continues independent post-delete side effects after earlier failures', async () => {

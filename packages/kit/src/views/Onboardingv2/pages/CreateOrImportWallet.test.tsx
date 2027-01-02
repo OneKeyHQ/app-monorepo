@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { PasswordPromptDialogCancel } from '@onekeyhq/shared/src/errors/errors/appErrors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EOnboardingPagesV2 } from '@onekeyhq/shared/src/routes';
 
 import { OnboardingTestIDs } from '../testIDs';
@@ -15,6 +16,7 @@ const mockPromptPasswordVerify = jest.fn<Promise<void>, []>();
 const mockPush = jest.fn();
 const mockAddWalletStarted = jest.fn<void, [unknown]>();
 const mockFetchKeylessSunsetConfig = jest.fn<Promise<void>, []>();
+const mockOpenKeylessLoginPage = jest.fn();
 let mockKeylessCreationEnabled = false;
 let mockKeylessRecoveryEnabled = false;
 
@@ -48,9 +50,11 @@ jest.mock('../../../components/AccountSelector', () => ({
   AccountSelectorProviderMirror: ({ children }: { children: ReactNode }) =>
     children,
 }));
-jest.mock('../../../components/KeylessWallet/useKeylessWallet', () => ({
-  useKeylessWalletCreationIsEnabled: () => mockKeylessCreationEnabled,
-  useKeylessWalletRecoveryIsEnabled: () => mockKeylessRecoveryEnabled,
+jest.mock('../../../components/KeylessWallet/useKeylessSunset', () => ({
+  useKeylessSunset: () => ({
+    canCreate: mockKeylessCreationEnabled,
+    canRecover: mockKeylessRecoveryEnabled,
+  }),
 }));
 jest.mock('../../../components/ListItem', () => ({
   ListItem: ({
@@ -101,7 +105,10 @@ jest.mock('../components/Layout', () => ({
 }));
 jest.mock('../hooks/useCloudBackup', () => ({ useCloudBackup: () => ({}) }));
 jest.mock('../hooks/useKeylessLocalExistenceLogin', () => ({
-  useKeylessLocalExistenceLogin: () => ({}),
+  useKeylessLocalExistenceLogin: () => ({
+    openKeylessLoginPage: mockOpenKeylessLoginPage,
+    loadingProvider: null,
+  }),
 }));
 jest.mock('./KeylessOnboardingDebugPanel', () => ({
   KeylessOnboardingDebugPanel: () => null,
@@ -194,7 +201,8 @@ describe('CreateOrImportWallet password check', () => {
     });
   });
 
-  it('renders primary Keyless buttons only in active phase, legacy restore in recovery_only, and none in retired', () => {
+  it('offers provider buttons when active, sign-in only during recovery, and neither after retirement', () => {
+    const signIn = { name: ETranslations.keyless_wallet_sign_in__title };
     mockKeylessCreationEnabled = true;
     mockKeylessRecoveryEnabled = true;
     const { rerender } = render(<CreateOrImportWallet />);
@@ -208,9 +216,7 @@ describe('CreateOrImportWallet password check', () => {
         OnboardingTestIDs.createOrImportWalletOptionBtn('apple'),
       ),
     ).toBeTruthy();
-    expect(
-      screen.queryByRole('button', { name: 'Restore Legacy Keyless Wallet' }),
-    ).toBeNull();
+    expect(screen.queryByRole('button', signIn)).toBeNull();
 
     mockKeylessCreationEnabled = false;
     mockKeylessRecoveryEnabled = true;
@@ -220,15 +226,12 @@ describe('CreateOrImportWallet password check', () => {
         OnboardingTestIDs.createOrImportWalletOptionBtn('google'),
       ),
     ).toBeNull();
-    expect(
-      screen.getByRole('button', { name: 'Restore Legacy Keyless Wallet' }),
-    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', signIn));
+    expect(mockOpenKeylessLoginPage).toHaveBeenCalledTimes(1);
 
     mockKeylessCreationEnabled = false;
     mockKeylessRecoveryEnabled = false;
     rerender(<CreateOrImportWallet />);
-    expect(
-      screen.queryByRole('button', { name: 'Restore Legacy Keyless Wallet' }),
-    ).toBeNull();
+    expect(screen.queryByRole('button', signIn)).toBeNull();
   });
 });

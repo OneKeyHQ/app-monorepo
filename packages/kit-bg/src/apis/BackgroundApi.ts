@@ -26,6 +26,7 @@ import type ServiceHyperliquidSubscription from '../services/ServiceHyperLiquid/
 import type ServiceHyperliquidWallet from '../services/ServiceHyperLiquid/ServiceHyperliquidWallet';
 import type ServiceIdentityExit from '../services/ServiceIdentityExit/ServiceIdentityExit';
 import type ServiceKeylessMigration from '../services/ServiceKeylessMigration';
+import type ServiceKeylessWallet from '../services/ServiceKeylessWallet/ServiceKeylessWallet';
 import type ServiceLiveActivity from '../services/ServiceLiveActivity';
 import type ServicePendingInstallTask from '../services/servicePendingInstallTask';
 import type ServiceStaking from '../services/ServiceStaking';
@@ -1045,14 +1046,11 @@ class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
     return value;
   }
 
-  get serviceKeylessWallet() {
-    const Service =
-      require('../services/ServiceKeylessWallet/ServiceKeylessWallet') as typeof import('../services/ServiceKeylessWallet/ServiceKeylessWallet');
-    const value = new Service.default({
-      backgroundApi: this,
-    });
-    Object.defineProperty(this, 'serviceKeylessWallet', { value });
-    return value;
+  get serviceKeylessWallet(): ILazyServiceProxy<ServiceKeylessWallet> {
+    return this.buildLazyService(
+      'serviceKeylessWallet',
+      () => import('../services/ServiceKeylessWallet/ServiceKeylessWallet'),
+    );
   }
 
   get serviceKeylessMigration(): ILazyServiceProxy<ServiceKeylessMigration> {

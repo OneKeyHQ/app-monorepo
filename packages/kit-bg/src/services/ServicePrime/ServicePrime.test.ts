@@ -7036,6 +7036,37 @@ describe('ServicePrime.apiOAuthLoginWithFreshSessionForLoggedOutState', () => {
     service.getPrimeClient = jest.fn(async () => ({ post }));
   }
 
+  it('awaits the Keyless issuer check before consuming an OAuth handoff', async () => {
+    const { service, backgroundApi } = createService();
+    const provider = EOAuthSocialLoginProvider.Google;
+    const params = {
+      accessToken: buildFakeJwt({ sub: 'user-a' }),
+      refreshToken: 'refresh-a',
+      identityExitOAuthHandoff: 'test-handoff',
+      provider,
+    };
+    const consume = jest.fn().mockRejectedValue(new Error('handoff expired'));
+    backgroundApi.serviceIdentityExit.consumeOAuthHandoffForLogin = consume;
+    backgroundApi.serviceKeylessWallet.getOAuthHandoffProvider = jest
+      .fn()
+      .mockResolvedValueOnce(EOAuthSocialLoginProvider.Apple)
+      .mockResolvedValueOnce(provider);
+
+    await expect(
+      service.apiOAuthLoginWithFreshSessionForLoggedOutState(params),
+    ).rejects.toThrow('OAuth callback provider mismatch');
+    expect(consume).not.toHaveBeenCalled();
+
+    await expect(
+      service.apiOAuthLoginWithFreshSessionForLoggedOutState(params),
+    ).rejects.toThrow('handoff expired');
+    expect(consume).toHaveBeenCalledWith({
+      handoff: params.identityExitOAuthHandoff,
+      provider,
+    });
+    expect(mockPersistKeylessAuthSession).not.toHaveBeenCalled();
+  });
+
   it('repairs a v6.5.0 logged-out projection before a fresh OAuth login', async () => {
     const { service, simpleDbPrime } = createService();
     const accessToken = buildFakeJwt({ sub: 'user-a' });

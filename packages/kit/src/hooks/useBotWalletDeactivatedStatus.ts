@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { useKeylessWalletIsSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
   EAppEventBusNames,
@@ -9,10 +9,12 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
+import type { IDeactivatedWalletBlockReason } from '../utils/botWalletAccountUtils';
+
 export interface IBotWalletDeactivatedStatus {
+  blockReason?: IDeactivatedWalletBlockReason;
   isBotWallet: boolean;
   isBotWalletDeactivated: boolean;
-  isKeylessSunsetWallet?: boolean;
 }
 
 export function useBotWalletDeactivatedStatus({
@@ -20,27 +22,24 @@ export function useBotWalletDeactivatedStatus({
 }: {
   walletId?: string;
 }): IBotWalletDeactivatedStatus {
-  const isRealBotWallet = useMemo(
+  const isBotWallet = useMemo(
     () => accountUtils.isBotWallet({ walletId }),
     [walletId],
   );
-  const isKeylessWallet = useMemo(
-    () => accountUtils.isKeylessWallet({ walletId }),
-    [walletId],
-  );
-  const isKeylessSunset = useKeylessWalletIsSunset();
-  const isKeylessSunsetWallet = isKeylessWallet && isKeylessSunset;
+
+  const isKeylessSunset =
+    useKeylessSunset().isSunset && accountUtils.isKeylessWallet({ walletId });
 
   const { result, run } = usePromiseResult(
     async () => {
-      if (!walletId || !isRealBotWallet) {
+      if (!walletId || !isBotWallet) {
         return false;
       }
       return backgroundApiProxy.serviceAccount.isBotWalletDeactivated({
         walletId,
       });
     },
-    [walletId, isRealBotWallet],
+    [walletId, isBotWallet],
     {
       checkIsFocused: false,
     },
@@ -51,16 +50,23 @@ export function useBotWalletDeactivatedStatus({
   // scheduleWalletUpdateForBotMetadata, so subscribing here keeps every
   // dependent UI in sync without requiring a page refresh.
   useEffect(() => {
-    if (!isRealBotWallet) return;
+    if (!isBotWallet) return;
     appEventBus.on(EAppEventBusNames.WalletUpdate, run);
     return () => {
       appEventBus.off(EAppEventBusNames.WalletUpdate, run);
     };
-  }, [isRealBotWallet, run]);
+  }, [isBotWallet, run]);
 
+  if (isKeylessSunset) {
+    return {
+      isBotWallet: false,
+      isBotWalletDeactivated: false,
+      blockReason: 'keylessSunset',
+    };
+  }
   return {
-    isBotWallet: isRealBotWallet || isKeylessSunsetWallet,
-    isBotWalletDeactivated: !!result || isKeylessSunsetWallet,
-    isKeylessSunsetWallet,
+    isBotWallet,
+    isBotWalletDeactivated: isBotWallet && !!result,
+    blockReason: isBotWallet && result ? 'bot' : undefined,
   };
 }
