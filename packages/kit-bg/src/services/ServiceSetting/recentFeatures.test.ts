@@ -14,6 +14,7 @@ import {
   recordRecentFeature,
 } from './recentFeatures';
 
+const raw = createMapStore<unknown>({ namespace: 'recent-features' });
 const readIds = async () => (await getRecentFeatures()).map(({ id }) => id);
 
 describe('recent features storage', () => {
@@ -54,7 +55,6 @@ describe('recent features storage', () => {
 
   it('stores the id and the time only', async () => {
     await recordRecentFeature({ id: 'notif' });
-    const raw = createMapStore<unknown>({ namespace: 'recent-features' });
     expect(await raw.entries()).toEqual([['notif', { updatedAt: 1000 }]]);
   });
 
@@ -62,6 +62,29 @@ describe('recent features storage', () => {
     await recordRecentFeature({ id: 'notif' });
     await recordRecentFeature({ id: 'backup' as 'notif' });
     expect(await readIds()).toEqual(['notif']);
+    // Reading leaves it out as well, so look at what was written.
+    expect(await raw.keys()).toEqual(['notif']);
+  });
+
+  it.each([null, {}, { updatedAt: null }, { updatedAt: '5' }, 7])(
+    'passes over the damaged value %j and replaces it on the next use',
+    async (value) => {
+      await recordRecentFeature({ id: 'notif' });
+      await raw.set('device', value);
+      expect(await readIds()).toEqual(['notif']);
+      await recordRecentFeature({ id: 'scan' });
+      expect(await readIds()).toEqual(['scan', 'notif']);
+      await recordRecentFeature({ id: 'device' });
+      expect(await readIds()).toEqual(['device', 'scan', 'notif']);
+    },
+  );
+
+  it('leaves nothing of a use that was under way when clearing', async () => {
+    await Promise.all([
+      recordRecentFeature({ id: 'notif' }),
+      clearRecentFeatures(),
+    ]);
+    expect(await readIds()).toEqual([]);
   });
 
   it('clears all records, and a later use starts a new list', async () => {
@@ -78,38 +101,6 @@ describe('recent features storage', () => {
     expect(await readIds()).toEqual(['notif']);
     await clearAllMapStoresForAppReset();
     expect(await readIds()).toEqual([]);
-  });
-
-  describe('a category left for one of its pages', () => {
-    it('keeps the page and drops the category', async () => {
-      await recordRecentFeature({ id: 'notif' });
-      await recordRecentFeature({ id: 'network' });
-      await recordRecentFeature({ id: 'customRpc', supersedes: 'network' });
-      expect(await readIds()).toEqual(['customRpc', 'notif']);
-    });
-
-    it('puts an earlier use of the category back where it was', async () => {
-      await recordRecentFeature({ id: 'network' });
-      await recordRecentFeature({ id: 'notif' });
-      await recordRecentFeature({ id: 'network' });
-      await recordRecentFeature({ id: 'customRpc', supersedes: 'network' });
-      expect(await readIds()).toEqual(['customRpc', 'notif', 'network']);
-    });
-
-    it('leaves the category alone once another feature came between', async () => {
-      await recordRecentFeature({ id: 'network' });
-      await recordRecentFeature({ id: 'notif' });
-      await recordRecentFeature({ id: 'customRpc', supersedes: 'network' });
-      expect(await readIds()).toEqual(['customRpc', 'notif', 'network']);
-    });
-
-    it('does not bring a cleared category back', async () => {
-      await recordRecentFeature({ id: 'network' });
-      await recordRecentFeature({ id: 'network' });
-      await clearRecentFeatures();
-      await recordRecentFeature({ id: 'customRpc', supersedes: 'network' });
-      expect(await readIds()).toEqual(['customRpc']);
-    });
   });
 
   it('neither reads nor writes in travel mode', async () => {

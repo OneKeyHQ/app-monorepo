@@ -4,18 +4,15 @@ import type { IRecentFeatureId } from '@onekeyhq/shared/src/consts/recentFeature
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 /**
- * Notes that the user opened a feature. Pages are noted from navigation;
- * call this only for a feature that opens without one.
+ * Notes that the user opened a feature. Pages are noted from navigation; call
+ * this for a feature that opens without one, or whose page may be open already.
  */
-export function recordRecentFeature(
-  id: IRecentFeatureId,
-  supersedes?: IRecentFeatureId,
-) {
+export function recordRecentFeature(id: IRecentFeatureId) {
   // The extension has no Recent page.
   if (platformEnv.isExtension || isTravelModeActive()) return;
   // Until the restart after travel mode is switched on, the check above still
   // passes and the background refuses. A missed record needs no notice.
   void Promise.resolve(
-    backgroundApiProxy.serviceSetting.recordRecentFeature({ id, supersedes }),
+    backgroundApiProxy.serviceSetting.recordRecentFeature({ id }),
   ).catch(() => undefined);
 }

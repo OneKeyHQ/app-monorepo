@@ -20,17 +20,25 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { RecentFeatureItem } from '../components/RecentFeatureItem';
 import { useRecentFeatureActions } from '../hooks/useRecentFeatureActions';
 import { RECENT_FEATURE_DISPLAY } from '../utils/recentFeatureDisplay';
+import { isCategoryFeature } from '../utils/recentFeatureRoutes';
+import { recordRecentFeature } from '../utils/recordRecentFeature';
 
 const NO_RECORDS: IRecentFeatureRecord[] = [];
 
 function useRecentFeatureRecords() {
   const isTravelMode = isTravelModeActive();
   const { result: records, run } = usePromiseResult(
-    async () =>
+    async () => {
       // Travel mode must not tell that there are records.
-      isTravelMode
-        ? NO_RECORDS
-        : backgroundApiProxy.serviceSetting.getRecentFeatures(),
+      if (isTravelMode) return NO_RECORDS;
+      try {
+        return await backgroundApiProxy.serviceSetting.getRecentFeatures();
+      } catch {
+        // Between switching travel mode on and the restart the background
+        // refuses. Shown as no records, and not logged.
+        return NO_RECORDS;
+      }
+    },
     [isTravelMode],
     // A page closed above this one may have been a feature.
     { revalidateOnFocus: true },
@@ -43,6 +51,14 @@ function useRecentFeatureRecords() {
     };
   }, [run]);
   return records;
+}
+
+async function clearRecords() {
+  try {
+    await backgroundApiProxy.serviceSetting.clearRecentFeatures();
+  } catch {
+    // Refused like the read above; the records stay.
+  }
 }
 
 function RecentFeaturesPage() {
@@ -67,7 +83,7 @@ function RecentFeaturesPage() {
         icon="BroomOutline"
         title={label}
         aria-label={label}
-        onPress={() => backgroundApiProxy.serviceSetting.clearRecentFeatures()}
+        onPress={clearRecords}
       />
     );
   }, [hasRecords, intl]);
@@ -124,6 +140,10 @@ function RecentFeaturesPage() {
                         featureId: id,
                       });
                     }
+                    // Its page may be open under this one, and going back to
+                    // it is not seen as opening it. A settings category always
+                    // opens anew and is recorded when the user leaves it.
+                    if (!isCategoryFeature(id)) recordRecentFeature(id);
                     openers[id]();
                   }}
                 />

@@ -5,6 +5,8 @@ import {
   EModalSettingRoutes,
   EScanQrCodeModalPages,
   ESettingsTabNames,
+  ETabDeviceManagementRoutes,
+  ETabReferFriendsRoutes,
   ETabRoutes,
 } from '@onekeyhq/shared/src/routes';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
@@ -70,6 +72,16 @@ const NEVER_RECORDED: IRecentFeatureRoute[] = [
   },
   // @ts-expect-error the wallet tab is not a feature
   { tab: ETabRoutes.Home },
+  // @ts-expect-error the tab's page for a device's PIN and wipe
+  {
+    tab: ETabRoutes.DeviceManagement,
+    tabPage: ETabDeviceManagementRoutes.DeviceDetail,
+  },
+  // @ts-expect-error not where the tab opens
+  {
+    tab: ETabRoutes.ReferFriends,
+    tabPage: ETabReferFriendsRoutes.TabYourReferred,
+  },
 ];
 
 const toKey = (route: IRecentFeatureRoute) => JSON.stringify(route);

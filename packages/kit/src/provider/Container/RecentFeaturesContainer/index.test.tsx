@@ -12,12 +12,20 @@ import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 const FAKE_PHRASE = 'apple banana cherry';
 
 const mockRecord = jest.fn();
-let mockRouterChange: ((state: unknown) => void) | undefined;
+let mockRouterChange: (() => void) | undefined;
+let mockState: unknown;
 let mockTravelMode = false;
 
 jest.mock('@onekeyhq/components', () => ({
-  useOnRouterChange: (callback: (state: unknown) => void) => {
+  useOnRouterChange: (callback: () => void) => {
     mockRouterChange = callback;
+  },
+  rootNavigationRef: {
+    current: {
+      isReady: () => true,
+      getRootState: () => mockState,
+      addListener: () => () => undefined,
+    },
   },
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -58,9 +66,14 @@ const onTab = (tab: ETabRoutes, params?: object) => ({
     },
   ],
 });
-const go = (state: unknown) => act(() => mockRouterChange?.(state));
+const go = (state: unknown) =>
+  act(() => {
+    mockState = state;
+    mockRouterChange?.();
+  });
+
 describe('RecentFeaturesContainer', () => {
-  const consoleSpies = (['log', 'warn', 'error', 'info'] as const).map(
+  const consoleSpies = (['log', 'warn', 'error', 'info', 'debug'] as const).map(
     (method) => jest.spyOn(console, method).mockImplementation(() => undefined),
   );
 
@@ -77,9 +90,7 @@ describe('RecentFeaturesContainer', () => {
     render(<RecentFeaturesContainer />);
     go(onTab(ETabRoutes.Home));
     go(onTab(ETabRoutes.DeviceManagement, { mnemonic: FAKE_PHRASE }));
-    expect(mockRecord.mock.calls).toEqual([
-      [{ id: 'device', supersedes: undefined }],
-    ]);
+    expect(mockRecord.mock.calls).toEqual([[{ id: 'device' }]]);
   });
 
   it('never calls the background in travel mode', () => {
@@ -129,6 +140,10 @@ describe('RecentFeaturesContainer', () => {
       ],
     };
     expect(() => go(broken)).not.toThrow();
+    // Not even without the message: an error logged whole carries it.
+    [mockLog, ...consoleSpies].forEach((log) =>
+      expect(log).not.toHaveBeenCalled(),
+    );
     go(onTab(ETabRoutes.DeviceManagement, { mnemonic: FAKE_PHRASE }));
 
     expect(defaultLogger).toBeDefined();

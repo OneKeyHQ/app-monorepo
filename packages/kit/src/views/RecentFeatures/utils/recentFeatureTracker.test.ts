@@ -8,7 +8,9 @@ import {
   ERootRoutes,
   EScanQrCodeModalPages,
   ESettingsTabNames,
+  ETabDeviceManagementRoutes,
   ETabHomeRoutes,
+  ETabReferFriendsRoutes,
   ETabRoutes,
 } from '@onekeyhq/shared/src/routes';
 import { EModalNotificationsRoutes } from '@onekeyhq/shared/src/routes/notifications';
@@ -43,6 +45,7 @@ const SETTINGS_TABS = [
   ESettingsTabNames.Preferences,
   ESettingsTabNames.AppData,
   ESettingsTabNames.About,
+  ESettingsTabNames.Search,
 ];
 
 const stack = (key: string, routes: IRoute[]): INavigationStateLike => ({
@@ -73,6 +76,41 @@ const main = (tab: ETabRoutes, homePages: string[] = []): IRoute => ({
     })),
   },
 });
+
+// The tabs on `tab`, whose own stack is mounted and shows the last of `pages`.
+const mountedTab = (tab: ETabRoutes, pages: string[]): IRoute => {
+  const route = main(tab);
+  return {
+    ...route,
+    state: {
+      index: route.state?.index,
+      routes: (route.state?.routes ?? []).map((item) =>
+        item.name === tab
+          ? {
+              ...item,
+              state: stack(
+                tab,
+                pages.map((name) => ({ name })),
+              ),
+            }
+          : item,
+      ),
+    },
+  };
+};
+// The same before the stack mounts, its page being in the params only.
+const pendingTab = (tab: ETabRoutes, params: object): IRoute => {
+  const route = main(tab);
+  return {
+    ...route,
+    state: {
+      index: route.state?.index,
+      routes: (route.state?.routes ?? []).map((item) =>
+        item.name === tab ? { ...item, params } : item,
+      ),
+    },
+  };
+};
 
 // A modal whose navigators are mounted, showing the last of `pages`.
 const modal = (
@@ -117,16 +155,15 @@ const settingsPane = (
   tab: ESettingsTabNames,
   {
     pages = [],
-    requested,
-  }: { pages?: string[]; requested?: ESettingsTabNames } = {},
+    tabs = SETTINGS_TABS,
+  }: { pages?: string[]; tabs?: ESettingsTabNames[] } = {},
 ): IRoute =>
   modal(key, EModalRoutes.SettingModal, [
     {
       name: EModalSettingRoutes.SettingListModal,
-      params: requested ? { screen: requested } : undefined,
       state: {
-        index: SETTINGS_TABS.indexOf(tab),
-        routes: SETTINGS_TABS.map((name) => ({
+        index: tabs.indexOf(tab),
+        routes: tabs.map((name) => ({
           key: `${key}-tab-${name}`,
           name,
           state:
@@ -159,19 +196,14 @@ function track(...states: (INavigationStateLike | undefined)[]) {
   const tracker = createRecentFeatureTracker();
   return states.flatMap((state) => tracker(state));
 }
-const trackIds = (...states: (INavigationStateLike | undefined)[]) =>
-  track(...states).map(({ id }) => id);
 
 function openRoute(route: IRecentFeatureRoute): INavigationStateLike {
-  if ('tab' in route) return root(main(route.tab));
+  if ('tab' in route) return root(mountedTab(route.tab, [route.tabPage]));
   if ('homePage' in route) {
     return root(main(ETabRoutes.Home, [route.homePage]));
   }
   if ('settingsTab' in route) {
-    return root(
-      HOME,
-      settingsPane('m1', route.settingsTab, { requested: route.settingsTab }),
-    );
+    return root(HOME, settingsPane('m1', route.settingsTab));
   }
   return root(
     HOME,
@@ -193,13 +225,77 @@ describe('recentFeatureTracker', () => {
     );
 
     it.each(cases)('records %s opened at %s', (id, _name, route) => {
-      expect(track(root(HOME), openRoute(route))).toEqual([{ id }]);
+      // A settings category is recorded once the user leaves it.
+      expect(track(root(HOME), openRoute(route), root(HOME))).toEqual([id]);
+    });
+
+    // Written out, so that a wrong line in the table does not pass.
+    it.each<[string, INavigationStateLike]>([
+      [
+        'notif',
+        root(
+          HOME,
+          modal('m1', EModalRoutes.NotificationsModal, ['NotificationList']),
+        ),
+      ],
+      [
+        'customRpc',
+        root(
+          HOME,
+          modal('m1', EModalRoutes.SettingModal, [
+            EModalSettingRoutes.SettingCustomRPC,
+          ]),
+        ),
+      ],
+      [
+        'addNetwork',
+        root(
+          HOME,
+          modal('m1', EModalRoutes.SettingModal, [
+            EModalSettingRoutes.SettingChainListSearch,
+          ]),
+        ),
+      ],
+      [
+        'signRec',
+        root(
+          HOME,
+          modal('m1', EModalRoutes.SettingModal, [
+            EModalSettingRoutes.SettingSignatureRecordModal,
+          ]),
+        ),
+      ],
+      [
+        'prefs',
+        root(
+          HOME,
+          modal('m1', EModalRoutes.SettingModal, [
+            settingsCategory(ESettingsTabNames.Preferences),
+          ]),
+        ),
+      ],
+      ['approvals', root(main(ETabRoutes.Home, ['TabHomeApprovalList']))],
+      [
+        'bulkSend',
+        root(main(ETabRoutes.Home, ['TabHomeBulkSendAddressesInput'])),
+      ],
+      ['device', root(mountedTab(ETabRoutes.DeviceManagement, ['DeviceList']))],
+      [
+        'referral',
+        root(mountedTab(ETabRoutes.ReferFriends, ['TabInviteReward'])),
+      ],
+      [
+        'prime',
+        root(HOME, modal('m1', EModalRoutes.PrimeModal, ['PrimeDashboard'])),
+      ],
+    ])('knows the page of %s', (id, state) => {
+      expect(track(root(HOME), state, root(HOME))).toEqual([id]);
     });
 
     it('records a modal page once across its mount', () => {
       const page = EModalNotificationsRoutes.NotificationList;
       expect(
-        trackIds(
+        track(
           root(HOME),
           root(HOME, pendingModal('m1', EModalRoutes.NotificationsModal, page)),
           root(HOME, modal('m1', EModalRoutes.NotificationsModal, [page])),
@@ -209,7 +305,7 @@ describe('recentFeatureTracker', () => {
 
     it('records Prime in its full screen root', () => {
       expect(
-        trackIds(
+        track(
           root(HOME),
           root(
             HOME,
@@ -238,7 +334,7 @@ describe('recentFeatureTracker', () => {
       EModalSettingRoutes.SettingListModal,
     ])('does not record the setting %s', (page) => {
       expect(
-        trackIds(
+        track(
           root(HOME),
           root(HOME, pendingModal('m1', EModalRoutes.SettingModal, page)),
           root(HOME, modal('m1', EModalRoutes.SettingModal, [page])),
@@ -257,9 +353,9 @@ describe('recentFeatureTracker', () => {
     ])('does not record any page of %s', (name) => {
       // Even one that shares its name with a whitelisted page.
       const page = EModalAddressBookRoutes.ListItemModal;
-      expect(
-        trackIds(root(HOME), root(HOME, modal('m1', name, [page]))),
-      ).toEqual([]);
+      expect(track(root(HOME), root(HOME, modal('m1', name, [page])))).toEqual(
+        [],
+      );
     });
 
     it.each([
@@ -272,7 +368,7 @@ describe('recentFeatureTracker', () => {
       ],
     ])('does not record %s/%s beside a whitelisted page', (name, page) => {
       expect(
-        trackIds(
+        track(
           root(HOME),
           root(HOME, pendingModal('m1', name, page)),
           root(HOME, modal('m1', name, [page])),
@@ -283,14 +379,14 @@ describe('recentFeatureTracker', () => {
     it('does not record protection opened inside a settings category', () => {
       const pages = [EModalSettingRoutes.SettingProtectModal];
       expect(
-        trackIds(
+        track(
           root(HOME),
           root(HOME, settingsPane('m1', ESettingsTabNames.Security)),
           root(HOME, settingsPane('m1', ESettingsTabNames.Security, { pages })),
         ),
       ).toEqual([]);
       expect(
-        trackIds(
+        track(
           root(HOME),
           root(HOME, {
             key: 'm1',
@@ -318,7 +414,7 @@ describe('recentFeatureTracker', () => {
       ESettingsTabNames.About,
     ])('does not record the category %s', (name) => {
       expect(
-        trackIds(
+        track(
           root(HOME),
           root(
             HOME,
@@ -327,7 +423,7 @@ describe('recentFeatureTracker', () => {
         ),
       ).toEqual([]);
       expect(
-        trackIds(
+        track(
           root(HOME),
           root(HOME, settingsPane('m2', ESettingsTabNames.About)),
           root(HOME, settingsPane('m2', name)),
@@ -344,18 +440,77 @@ describe('recentFeatureTracker', () => {
     ETabRoutes.Discovery,
     ETabRoutes.Earn,
   ])('does not record the %s tab, which is always in view', (tab) => {
-    expect(trackIds(root(HOME), root(main(tab)))).toEqual([]);
+    expect(track(root(HOME), root(main(tab)))).toEqual([]);
+  });
+
+  describe('tabs that are features', () => {
+    const { DeviceManagement, ReferFriends } = ETabRoutes;
+    const { DeviceList, DeviceDetail } = ETabDeviceManagementRoutes;
+    const { TabReferAFriend, TabInviteReward, ...inner } =
+      ETabReferFriendsRoutes;
+    const open = (tab: ETabRoutes, page: string): [string, IRoute][] => [
+      ['mounted', mountedTab(tab, [page])],
+      ['mounted over its first page', mountedTab(tab, ['First', page])],
+      ['not mounted', pendingTab(tab, { screen: page })],
+      [
+        'not mounted, given a state',
+        pendingTab(tab, { state: { index: 0, routes: [{ name: page }] } }),
+      ],
+    ];
+
+    it.each(open(DeviceManagement, DeviceDetail))(
+      'does not record a device page (%s)',
+      (_name, tab) => {
+        expect(track(root(HOME), root(tab))).toEqual([]);
+      },
+    );
+
+    it.each(open(DeviceManagement, DeviceList))(
+      'records the device list (%s)',
+      (_name, tab) => {
+        expect(track(root(HOME), root(tab))).toEqual(['device']);
+      },
+    );
+
+    it('does not record a device page left open and returned to', () => {
+      const detail = root(
+        mountedTab(DeviceManagement, [DeviceList, DeviceDetail]),
+      );
+      expect(track(root(HOME), detail, root(HOME), detail)).toEqual([]);
+    });
+
+    it('does not record the list when going back to it from a device', () => {
+      expect(
+        track(
+          root(HOME),
+          root(mountedTab(DeviceManagement, [DeviceDetail])),
+          root(mountedTab(DeviceManagement, [DeviceList])),
+        ),
+      ).toEqual([]);
+    });
+
+    it.each(
+      [TabReferAFriend, TabInviteReward].flatMap((p) => open(ReferFriends, p)),
+    )('records the first referral page (%s)', (_name, tab) => {
+      expect(track(root(HOME), root(tab))).toEqual(['referral']);
+    });
+
+    it.each(Object.values(inner))('does not record the page %s', (page) => {
+      for (const [, tab] of open(ReferFriends, page)) {
+        expect(track(root(HOME), root(tab), root(HOME), root(tab))).toEqual([]);
+      }
+    });
   });
 
   describe('startup', () => {
     it('does not record the tab the app starts on', () => {
       const state = root(main(ETabRoutes.DeviceManagement));
-      expect(trackIds(state, state)).toEqual([]);
+      expect(track(state, state)).toEqual([]);
     });
 
     it('does not record it when the tabs mount later', () => {
       expect(
-        trackIds(
+        track(
           undefined,
           root({ key: 'main', name: ERootRoutes.Main }),
           root(main(ETabRoutes.DeviceManagement)),
@@ -367,7 +522,7 @@ describe('recentFeatureTracker', () => {
       const page = EModalNotificationsRoutes.NotificationList;
       const restored = modal('m1', EModalRoutes.NotificationsModal, [page]);
       expect(
-        trackIds(
+        track(
           // As parsed from the address, without keys.
           root(
             { name: ERootRoutes.Main },
@@ -391,7 +546,7 @@ describe('recentFeatureTracker', () => {
 
     it('records a tab once the user switches to it', () => {
       expect(
-        trackIds(
+        track(
           root(main(ETabRoutes.DeviceManagement)),
           root(HOME),
           root(main(ETabRoutes.DeviceManagement)),
@@ -407,7 +562,7 @@ describe('recentFeatureTracker', () => {
 
     it('does not record a page uncovered by closing the one above', () => {
       expect(
-        trackIds(
+        track(
           root(HOME),
           root(HOME, notif),
           root(
@@ -428,7 +583,7 @@ describe('recentFeatureTracker', () => {
     it('does not record the tab under a closing modal', () => {
       const device = main(ETabRoutes.DeviceManagement);
       expect(
-        trackIds(root(HOME), root(device), root(device, notif), root(device)),
+        track(root(HOME), root(device), root(device, notif), root(device)),
       ).toEqual(['device', 'notif']);
     });
 
@@ -438,7 +593,7 @@ describe('recentFeatureTracker', () => {
         EModalRecentFeaturesRoutes.RecentFeatures,
       ]);
       expect(
-        trackIds(
+        track(
           root(HOME),
           root(HOME, recent),
           root(device, recent),
@@ -451,7 +606,7 @@ describe('recentFeatureTracker', () => {
   describe('settings', () => {
     it('does not record the category a wide window selects by itself', () => {
       expect(
-        trackIds(
+        track(
           root(HOME),
           root(
             HOME,
@@ -461,29 +616,90 @@ describe('recentFeatureTracker', () => {
               EModalSettingRoutes.SettingListModal,
             ),
           ),
-          root(HOME, settingsPane('m1', ESettingsTabNames.Network)),
+          root(
+            HOME,
+            settingsPane('m1', ESettingsTabNames.Preferences, {
+              tabs: [ESettingsTabNames.Preferences, ESettingsTabNames.About],
+            }),
+          ),
+          root(HOME),
         ),
       ).toEqual([]);
     });
 
     it('records the category an entry asked for, and a sidebar press', () => {
+      const states = [
+        root(HOME),
+        root(HOME, settingsPane('m1', ESettingsTabNames.Network)),
+        root(HOME, settingsPane('m1', ESettingsTabNames.Preferences)),
+      ];
+      // The open one waits until the user leaves it.
+      expect(track(...states)).toEqual(['network']);
+      expect(track(...states, root(HOME))).toEqual(['network', 'prefs']);
+    });
+
+    it('does not take clearing the search for a press', () => {
+      const pane = (tab: ESettingsTabNames) =>
+        root(HOME, settingsPane('m1', tab));
+      const { Network, Search, Preferences } = ESettingsTabNames;
       expect(
-        trackIds(
+        track(
           root(HOME),
-          root(
-            HOME,
-            settingsPane('m1', ESettingsTabNames.Network, {
-              requested: ESettingsTabNames.Network,
-            }),
-          ),
-          root(
-            HOME,
-            settingsPane('m1', ESettingsTabNames.Preferences, {
-              requested: ESettingsTabNames.Network,
-            }),
-          ),
+          pane(Network),
+          pane(Search),
+          pane(Network),
+          root(HOME),
+        ),
+      ).toEqual(['network']);
+      // A result in another category is a press.
+      expect(
+        track(
+          root(HOME),
+          pane(Network),
+          pane(Search),
+          pane(Preferences),
+          root(HOME),
         ),
       ).toEqual(['network', 'prefs']);
+    });
+
+    it('records a category before the feature that follows it', () => {
+      const notif = modal('m2', EModalRoutes.NotificationsModal, [
+        EModalNotificationsRoutes.NotificationList,
+      ]);
+      const network = settingsPane('m1', ESettingsTabNames.Network);
+      expect(
+        track(root(HOME), root(HOME, network), root(HOME, network, notif)),
+      ).toEqual(['network', 'notif']);
+      expect(
+        track(
+          root(HOME),
+          root(HOME, network),
+          root(mountedTab(ETabRoutes.DeviceManagement, ['DeviceList'])),
+        ),
+      ).toEqual(['network', 'device']);
+      expect(
+        track(
+          root(HOME),
+          root(HOME, network),
+          root(HOME, settingsPane('m1', ESettingsTabNames.Connections)),
+        ),
+      ).toEqual(['network', 'dapp']);
+    });
+
+    it('keeps a category left on a phone for another setting', () => {
+      const list = EModalSettingRoutes.SettingListModal;
+      const settings = (...pages: (string | IRoute)[]) =>
+        root(HOME, modal('m1', EModalRoutes.SettingModal, [list, ...pages]));
+      expect(
+        track(
+          root(HOME),
+          settings(),
+          settings(settingsCategory(ESettingsTabNames.Network)),
+          settings(),
+          settings(EModalSettingRoutes.SettingDAppConnectionList),
+        ),
+      ).toEqual(['network', 'dapp']);
     });
 
     it('replaces a category with the page opened from it on a phone', () => {
@@ -506,10 +722,7 @@ describe('recentFeatureTracker', () => {
             ]),
           ),
         ),
-      ).toEqual([
-        { id: 'network' },
-        { id: 'customRpc', supersedes: 'network' },
-      ]);
+      ).toEqual(['customRpc']);
     });
 
     it('replaces a category with the page opened from it in a wide window', () => {
@@ -523,11 +736,9 @@ describe('recentFeatureTracker', () => {
           root(HOME, network),
           root(HOME, settingsPane('m1', ESettingsTabNames.Network, { pages })),
           root(HOME, network),
+          root(HOME),
         ),
-      ).toEqual([
-        { id: 'network' },
-        { id: 'addNetwork', supersedes: 'network' },
-      ]);
+      ).toEqual(['addNetwork']);
     });
   });
 
@@ -541,9 +752,9 @@ describe('recentFeatureTracker', () => {
       name: ERootRoutes.Onboarding,
       params: { mnemonic: FAKE_PHRASE },
     };
-    expect(trackIds(root(HOME), root(HOME, scan()))).toEqual([]);
+    expect(track(root(HOME), root(HOME, scan()))).toEqual([]);
     expect(
-      trackIds(
+      track(
         root(HOME),
         root(HOME, onboarding),
         root(HOME, onboarding, scan({ qrWalletScene: true })),
@@ -571,7 +782,7 @@ describe('recentFeatureTracker', () => {
         ]),
       ),
     );
-    expect(uses).toEqual([{ id: 'notif' }]);
+    expect(uses).toEqual(['notif']);
   });
 
   it('does not record again when only the params change', () => {
@@ -586,7 +797,7 @@ describe('recentFeatureTracker', () => {
           },
         ]),
       );
-    expect(trackIds(root(HOME), page({ a: 1 }), page({ a: 2 }))).toEqual([
+    expect(track(root(HOME), page({ a: 1 }), page({ a: 2 }))).toEqual([
       'notif',
     ]);
   });

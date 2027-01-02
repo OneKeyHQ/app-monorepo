@@ -221,10 +221,7 @@ class ServiceSetting extends ServiceBase {
   }
 
   @backgroundMethod()
-  public async recordRecentFeature(params: {
-    id: IRecentFeatureId;
-    supersedes?: IRecentFeatureId;
-  }) {
+  public async recordRecentFeature(params: { id: IRecentFeatureId }) {
     await recentFeatures.recordRecentFeature(params);
     appEventBus.emit(EAppEventBusNames.RecentFeaturesChanged, undefined);
   }

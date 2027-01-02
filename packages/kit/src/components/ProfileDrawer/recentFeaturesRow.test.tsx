@@ -12,6 +12,7 @@ import ProfileDrawerContent from './ProfileDrawerContent';
 let mockTravelMode = false;
 const mockPushModal = jest.fn();
 const mockItemClicked = jest.fn();
+const mockButtonClick = jest.fn();
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -71,7 +72,13 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
-    ui: { button: { click: jest.fn() } },
+    ui: {
+      button: {
+        click: (params: unknown) => {
+          mockButtonClick(params);
+        },
+      },
+    },
     wallet: {
       profileDrawer: {
         profileDrawerItemClicked: (params: unknown) => {
@@ -188,6 +195,9 @@ describe.each(MENUS)('Recent row in the %s', (_name, Menu, prefix) => {
     await press();
     expect(mockPushModal).toHaveBeenCalledTimes(1);
     expect(mockItemClicked).not.toHaveBeenCalled();
+    // The desktop menu leaves the generic click to ActionListItem, mocked here;
+    // travel mode exists on phones only.
+    expect(mockButtonClick).not.toHaveBeenCalled();
   });
 
   it('is missing in the extension', () => {

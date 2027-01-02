@@ -6,18 +6,15 @@ import {
   EModalRoutes,
   EModalSettingRoutes,
   ERootRoutes,
-  ETabRoutes,
+  ESettingsTabNames,
 } from '@onekeyhq/shared/src/routes';
 
-import { RECENT_FEATURE_ROUTES } from './recentFeatureRoutes';
+import {
+  RECENT_FEATURE_ROUTES,
+  isCategoryFeature,
+} from './recentFeatureRoutes';
 
 import type { IRecentFeatureRoute } from './recentFeatureRoutes';
-
-export type IRecentFeatureUse = {
-  id: IRecentFeatureId;
-  // The settings category this page was opened from, recorded just before.
-  supersedes?: IRecentFeatureId;
-};
 
 type INavigationRouteLike = {
   key?: string;
@@ -32,11 +29,16 @@ export type INavigationStateLike = {
 };
 
 type INestedParams =
-  | { screen?: string; params?: unknown; name?: string }
+  | {
+      screen?: string;
+      params?: unknown;
+      state?: INavigationStateLike;
+      name?: string;
+    }
   | undefined;
 
 function getRouteKey(route: IRecentFeatureRoute) {
-  if ('tab' in route) return `tab:${route.tab}`;
+  if ('tab' in route) return `tab:${route.tab}:${route.tabPage}`;
   if ('homePage' in route) return `home:${route.homePage}`;
   if ('settingsTab' in route) return `settings:${route.settingsTab}`;
   const page = `${route.modal}:${route.screen}`;
@@ -49,10 +51,11 @@ const FEATURE_BY_ROUTE = new Map<string, IRecentFeatureId>(
   ),
 );
 
-// Settings categories, which lead to other features.
-const CATEGORY_FEATURES = new Set(
-  RECENT_FEATURE_IDS.filter((id) =>
-    RECENT_FEATURE_ROUTES[id].some((route) => 'params' in route),
+const FEATURE_BY_TAB = new Map<string, IRecentFeatureId>(
+  RECENT_FEATURE_IDS.flatMap((id) =>
+    RECENT_FEATURE_ROUTES[id].flatMap((route) =>
+      'tab' in route ? [[route.tab, id] as const] : [],
+    ),
   ),
 );
 
@@ -64,8 +67,8 @@ function getFocusedRoute(
 
 /**
  * The focused route and those inside it, outermost first. Backup and import
- * pages carry the recovery phrase in their params: read only `screen` and the
- * settings category's `name`, and never log or pass on a route.
+ * pages carry the recovery phrase in their params: read only the target page
+ * and the settings category's `name`, and never log or pass on a route.
  */
 function getFocusedPath(route: INavigationRouteLike): INavigationRouteLike[] {
   const path = [route];
@@ -75,9 +78,9 @@ function getFocusedPath(route: INavigationRouteLike): INavigationRouteLike[] {
     if (!next && !current.state) {
       // Until a navigator mounts, its target is in the params only.
       const params = current.params as INestedParams;
-      if (params?.screen) {
-        next = { name: params.screen, params: params.params };
-      }
+      next = params?.screen
+        ? { name: params.screen, params: params.params }
+        : getFocusedRoute(params?.state);
     }
     if (!next) return path;
     path.push(next);
@@ -96,18 +99,37 @@ function collectKeys(
   return keys;
 }
 
+type IMainPage = { tab: string; name?: string; key?: string };
+
 type IOverlayPage = {
   rootKey?: string;
   // Tells one page from another; `leafKey` is missing until it mounts.
   names: string;
   leafKey?: string;
   feature?: IRecentFeatureId;
-  // In a wide settings window: the selected category, and whether the entry
-  // that opened settings asked for one.
+  // The settings category the page is, or is inside of.
+  category?: IRecentFeatureId;
+  // The selected category in a wide settings window.
   settingsTab?: string;
-  isSettingsTabRequested?: boolean;
   isSettingsTabRoot?: boolean;
+  isFirstSettingsTab?: boolean;
 };
+
+function toCategory(id: IRecentFeatureId | undefined) {
+  return id && isCategoryFeature(id) ? id : undefined;
+}
+
+function getCategoryPageFeature(route: INavigationRouteLike) {
+  const { SettingModal } = EModalRoutes;
+  const { SettingListSubModal } = EModalSettingRoutes;
+  return route.name === SettingListSubModal
+    ? FEATURE_BY_ROUTE.get(
+        `${SettingModal}:${SettingListSubModal}:${
+          (route.params as INestedParams)?.name ?? ''
+        }`,
+      )
+    : undefined;
+}
 
 function readOverlayPage(root: INavigationRouteLike): IOverlayPage {
   const path = getFocusedPath(root);
@@ -121,10 +143,14 @@ function readOverlayPage(root: INavigationRouteLike): IOverlayPage {
   if (path.length < 3) return page;
 
   if (modal === EModalRoutes.SettingModal) {
+    page.category = toCategory(
+      (path[1].state?.routes ?? [path[2]])
+        .map(getCategoryPageFeature)
+        .findLast(Boolean),
+    );
     if (leaf.name === EModalSettingRoutes.SettingListSubModal) {
-      const category = (leaf.params as INestedParams)?.name ?? '';
-      page.names += `/${category}`;
-      page.feature = FEATURE_BY_ROUTE.get(`${modal}:${leaf.name}:${category}`);
+      page.names += `/${(leaf.params as INestedParams)?.name ?? ''}`;
+      page.feature = getCategoryPageFeature(leaf);
       return page;
     }
     const settingsTab = path[3]?.name;
@@ -132,12 +158,14 @@ function readOverlayPage(root: INavigationRouteLike): IOverlayPage {
       path[2].name === EModalSettingRoutes.SettingListModal &&
       settingsTab !== undefined
     ) {
+      const tabFeature = FEATURE_BY_ROUTE.get(`settings:${settingsTab}`);
       page.settingsTab = settingsTab;
-      page.isSettingsTabRequested = !!(path[2].params as INestedParams)?.screen;
+      page.category = toCategory(tabFeature);
+      page.isFirstSettingsTab = path[2].state?.routes[0]?.name === settingsTab;
       // The first page of a category has the category's name.
       page.isSettingsTabRoot = leaf.name === settingsTab;
       if (page.isSettingsTabRoot) {
-        page.feature = FEATURE_BY_ROUTE.get(`settings:${settingsTab}`);
+        page.feature = tabFeature;
         return page;
       }
     }
@@ -147,75 +175,104 @@ function readOverlayPage(root: INavigationRouteLike): IOverlayPage {
 }
 
 /**
- * Turns navigation states into the features the user opened. The first state
- * is where the app started, and going back to a page is not opening it.
+ * Turns navigation states into the features the user opened, oldest first. The
+ * first state is where the app started, and going back to a page is not
+ * opening it.
+ *
+ * A settings category is held back until the user leaves it, and dropped when
+ * they go on to a feature inside it: that feature is what they came for.
  */
 export function createRecentFeatureTracker() {
   let isStarted = false;
   let previousKeys = new Set<string>();
   let previousOverlay: IOverlayPage | undefined;
-  // The tab last seen without anything above it.
-  let shownTab: string | undefined;
+  // The page last seen on the tabs without anything above them.
+  let shownPage: IMainPage | undefined;
+  let heldCategory: IRecentFeatureId | undefined;
 
-  const trackMain = (route: INavigationRouteLike): IRecentFeatureUse[] => {
+  const trackMain = (
+    route: INavigationRouteLike,
+  ): IRecentFeatureId | undefined => {
     const [, tab, page] = getFocusedPath(route);
-    if (!tab) return [];
-    const previousTab = shownTab;
-    shownTab = tab.name;
-    if (previousTab === undefined) return [];
-    if (tab.name === ETabRoutes.Home) {
-      const id = page && FEATURE_BY_ROUTE.get(`home:${page.name}`);
-      const isNew = !page?.key || !previousKeys.has(page.key);
-      return id && isNew ? [{ id }] : [];
+    if (!tab) return undefined;
+    const previous = shownPage;
+    shownPage = { tab: tab.name, name: page?.name, key: page?.key };
+    if (!previous) return undefined;
+    const isSameTab = previous.tab === tab.name;
+
+    const homeFeature = page && FEATURE_BY_ROUTE.get(`home:${page.name}`);
+    if (homeFeature) {
+      // The same page, now mounted.
+      if (isSameTab && previous.name === page.name && !previous.key) {
+        return undefined;
+      }
+      return page.key && previousKeys.has(page.key) ? undefined : homeFeature;
     }
-    const id = FEATURE_BY_ROUTE.get(`tab:${tab.name}`);
-    return id && previousTab !== tab.name ? [{ id }] : [];
+    if (isSameTab) return undefined;
+    // A tab that has not mounted and was given no page opens at its first one.
+    return page
+      ? FEATURE_BY_ROUTE.get(`tab:${tab.name}:${page.name}`)
+      : FEATURE_BY_TAB.get(tab.name);
   };
 
   const isOverlayOpened = (page: IOverlayPage) => {
     const isSameRoot =
       !!previousOverlay &&
       (previousOverlay.rootKey ?? page.rootKey) === page.rootKey;
-    if (page.settingsTab !== undefined && page.isSettingsTabRoot) {
-      if (!isSameRoot || previousOverlay?.settingsTab === undefined) {
-        // A wide settings window selects a category by itself.
-        return !!page.isSettingsTabRequested;
-      }
-      return previousOverlay.settingsTab !== page.settingsTab;
+    if (page.isSettingsTabRoot) {
+      // A wide settings window selects its first category by itself, when it
+      // opens and when the user goes back.
+      return (
+        !page.isFirstSettingsTab &&
+        !(isSameRoot && previousOverlay?.settingsTab === page.settingsTab)
+      );
     }
     // The same page, now mounted.
     if (isSameRoot && previousOverlay?.names === page.names) return false;
     return !page.leafKey || !previousKeys.has(page.leafKey);
   };
 
-  const trackOverlay = (page: IOverlayPage): IRecentFeatureUse[] => {
-    const id = page.feature;
-    if (!id || !isOverlayOpened(page)) return [];
-    const from = previousOverlay?.feature;
-    const isFromCategory =
-      !!from &&
-      from !== id &&
-      previousOverlay?.rootKey === page.rootKey &&
-      CATEGORY_FEATURES.has(from) &&
-      !CATEGORY_FEATURES.has(id);
-    return [isFromCategory ? { id, supersedes: from } : { id }];
-  };
-
-  return (state: INavigationStateLike | undefined): IRecentFeatureUse[] => {
+  return (state: INavigationStateLike | undefined): IRecentFeatureId[] => {
     const root = getFocusedRoute(state);
     if (!state || !root) return [];
     const isMain = root.name === ERootRoutes.Main;
     const overlay = isMain ? undefined : readOverlayPage(root);
-
-    let uses: IRecentFeatureUse[] = [];
-    if (isMain) {
-      uses = trackMain(root);
-    } else if (overlay && isStarted) {
-      uses = trackOverlay(overlay);
+    if (
+      overlay?.settingsTab === ESettingsTabNames.Search &&
+      previousOverlay?.rootKey === overlay.rootKey
+    ) {
+      // Clearing the search returns to the category by itself, so the search
+      // does not count as leaving it.
+      overlay.settingsTab = previousOverlay?.settingsTab;
+      overlay.category = previousOverlay?.category;
     }
+
+    let opened: IRecentFeatureId | undefined;
+    if (isMain) {
+      opened = trackMain(root);
+    } else if (overlay && isStarted && isOverlayOpened(overlay)) {
+      opened = overlay.feature;
+    }
+
+    const ids: IRecentFeatureId[] = [];
+    if (
+      heldCategory &&
+      (overlay?.category !== heldCategory ||
+        overlay.rootKey !== previousOverlay?.rootKey)
+    ) {
+      ids.push(heldCategory);
+      heldCategory = undefined;
+    }
+    if (opened && isCategoryFeature(opened)) {
+      heldCategory = opened;
+    } else if (opened) {
+      heldCategory = undefined;
+      ids.push(opened);
+    }
+
     isStarted = true;
     previousKeys = collectKeys(state);
     previousOverlay = overlay;
-    return uses;
+    return ids;
   };
 }

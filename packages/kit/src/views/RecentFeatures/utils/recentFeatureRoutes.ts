@@ -10,7 +10,9 @@ import {
   EModalRoutes,
   EModalSettingRoutes,
   ESettingsTabNames,
+  ETabDeviceManagementRoutes,
   ETabHomeRoutes,
+  ETabReferFriendsRoutes,
   ETabRoutes,
 } from '@onekeyhq/shared/src/routes';
 import { EModalAddressRiskCheckRoutes } from '@onekeyhq/shared/src/routes/addressRiskCheck';
@@ -32,8 +34,17 @@ type IPage<M extends EModalRoutes, S extends string> = {
  * be added. Scanning is not here because importing a wallet uses its page.
  */
 export type IRecentFeatureRoute =
+  // A tab that is a feature, at its own first page. The pages inside it, such
+  // as a device's PIN and wipe, are not.
   | {
-      tab: ETabRoutes.DeviceManagement | ETabRoutes.ReferFriends;
+      tab: ETabRoutes.DeviceManagement;
+      tabPage: ETabDeviceManagementRoutes.DeviceList;
+    }
+  | {
+      tab: ETabRoutes.ReferFriends;
+      tabPage:
+        | ETabReferFriendsRoutes.TabReferAFriend
+        | ETabReferFriendsRoutes.TabInviteReward;
     }
   // A page on the wallet tab, which itself is not a feature.
   | {
@@ -175,7 +186,10 @@ export const RECENT_FEATURE_ROUTES: Record<
     },
   ],
   device: [
-    { tab: ETabRoutes.DeviceManagement },
+    {
+      tab: ETabRoutes.DeviceManagement,
+      tabPage: ETabDeviceManagementRoutes.DeviceList,
+    },
     {
       modal: EModalRoutes.DeviceManagementModal,
       screen: EModalDeviceManagementRoutes.DeviceListModal,
@@ -185,7 +199,14 @@ export const RECENT_FEATURE_ROUTES: Record<
     { modal: EModalRoutes.PrimeModal, screen: EPrimePages.PrimeDashboard },
   ],
   referral: [
-    { tab: ETabRoutes.ReferFriends },
+    {
+      tab: ETabRoutes.ReferFriends,
+      tabPage: ETabReferFriendsRoutes.TabReferAFriend,
+    },
+    {
+      tab: ETabRoutes.ReferFriends,
+      tabPage: ETabReferFriendsRoutes.TabInviteReward,
+    },
     {
       modal: EModalRoutes.ReferFriendsModal,
       screen: EModalReferFriendsRoutes.ReferAFriend,
@@ -283,6 +304,11 @@ export const RECENT_FEATURE_ROUTES: Record<
     },
   ],
 };
+
+/** Whether it is a settings category, which leads to other features. */
+export function isCategoryFeature(id: IRecentFeatureId) {
+  return RECENT_FEATURE_ROUTES[id].some((route) => 'params' in route);
+}
 
 /**
  * Whether each entry of the profile menus is a feature to record. A new entry

@@ -23,6 +23,7 @@ const mockGet = jest.fn(async () => mockRecords);
 const mockClear = jest.fn(async () => {
   mockRecords = [];
 });
+const mockRecord = jest.fn(async (_params: unknown) => undefined);
 const mockDialogShow = jest.fn();
 const mockToast = jest.fn();
 const mockOpen = jest.fn();
@@ -104,6 +105,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceSetting: {
       getRecentFeatures: () => mockGet(),
       clearRecentFeatures: () => mockClear(),
+      recordRecentFeature: (params: unknown) => mockRecord(params),
     },
   },
 }));
@@ -126,6 +128,10 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
     },
   };
 });
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: {},
+}));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     wallet: {
@@ -222,6 +228,64 @@ describe('RecentFeatures page', () => {
     fireEvent.click(screen.getByTestId('recent-features-item-device'));
     expect(mockOpen).toHaveBeenCalledWith('device');
     expect(mockLogClick).not.toHaveBeenCalled();
+  });
+
+  it('records a pressed feature, whose page may be open already', async () => {
+    use(['notif', 'device']);
+    await open();
+    fireEvent.click(screen.getByTestId('recent-features-item-device'));
+    expect(mockRecord.mock.calls).toEqual([[{ id: 'device' }]]);
+  });
+
+  it('leaves a settings category to be recorded when it is left', async () => {
+    use(['network', 'prefs']);
+    await open();
+    fireEvent.click(screen.getByTestId('recent-features-item-network'));
+    fireEvent.click(screen.getByTestId('recent-features-item-prefs'));
+    expect(mockOpen.mock.calls).toEqual([['network'], ['prefs']]);
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  describe('when the background refuses', () => {
+    const consoleSpies = (['log', 'warn', 'error'] as const).map((method) =>
+      jest.spyOn(console, method).mockImplementation(() => undefined),
+    );
+    const onUnhandled = jest.fn();
+    const settle = () =>
+      act(async () => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
+      });
+    beforeAll(() => process.on('unhandledRejection', onUnhandled));
+    afterAll(() => {
+      process.off('unhandledRejection', onUnhandled);
+      consoleSpies.forEach((spy) => spy.mockRestore());
+    });
+    const expectSilence = () =>
+      [onUnhandled, mockToast, ...consoleSpies].forEach((fn) =>
+        expect(fn).not.toHaveBeenCalled(),
+      );
+
+    it('looks unused if the records cannot be read', async () => {
+      use(['notif']);
+      mockGet.mockRejectedValueOnce(new Error('Unknown error'));
+      await open();
+      await settle();
+      expect(screen.getByTestId('empty').textContent).toBe(EMPTY);
+      expect(screen.queryByLabelText(CLEAR)).toBeNull();
+      expectSilence();
+    });
+
+    it('keeps the records if they cannot be cleared', async () => {
+      use(['notif']);
+      await open();
+      mockClear.mockRejectedValueOnce(new Error('Unknown error'));
+      fireEvent.click(screen.getByLabelText(CLEAR));
+      await settle();
+      expect(shownIds()).toEqual(['notif']);
+      expectSilence();
+    });
   });
 
   it('updates the order when a feature was used', async () => {

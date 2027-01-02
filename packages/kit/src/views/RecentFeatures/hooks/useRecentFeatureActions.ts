@@ -32,8 +32,6 @@ import type { IModalSettingParamList } from '@onekeyhq/shared/src/routes';
 import { EModalNotificationsRoutes } from '@onekeyhq/shared/src/routes/notifications';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
 
-import { recordRecentFeature } from '../utils/recordRecentFeature';
-
 /** Opens each feature the way its own entry does, and tells which can open. */
 export function useRecentFeatureActions() {
   const navigation = useAppNavigation();
@@ -120,7 +118,6 @@ export function useRecentFeatureActions() {
         }),
       bulkSend: () => void openBulkSend(),
       scan: () => {
-        recordRecentFeature('scan');
         void scanQrCode.start({
           handlers: scanQrCode.PARSE_HANDLER_NAMES.all,
           autoExecuteParsedAction: true,
