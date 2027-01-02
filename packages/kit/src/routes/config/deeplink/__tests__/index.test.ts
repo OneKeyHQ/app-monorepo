@@ -25,6 +25,7 @@ import {
   ETabSwapRoutes,
 } from '@onekeyhq/shared/src/routes';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
+import { buildWebOpenInAppDeepLink } from '@onekeyhq/shared/src/utils/webOpenInAppUtils';
 
 import { handleDeepLinkUrl, isSupportedColdStartDeepLinkUrl } from '..';
 import { handleMarketWidgetLink } from '../marketWidgetLink';
@@ -1192,5 +1193,191 @@ describe('walletconnect pay deep links', () => {
       Toast: { error: jest.Mock };
     };
     expect(Toast.error).toHaveBeenCalled();
+  });
+});
+
+describe('web_open deep link (web open-in-App entries)', () => {
+  const navigate = jest.fn();
+  const switchTabAsync = jest.fn(async () => {});
+  const originalRootAppNavigation = appGlobals.$rootAppNavigation;
+  const attribution = {
+    web_instance_id: 'ebd03a38-1888-492b-8027-9e6c4994d74e',
+    click_id: '4275114e-e6af-47b2-b379-a6d63d1a3414',
+  };
+  let openedSpy: jest.SpyInstance;
+  let utmReportSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    appGlobals.$rootAppNavigation = {
+      navigate,
+      switchTabAsync,
+    } as unknown as typeof appGlobals.$rootAppNavigation;
+    mockedPerpsCommonConfigGet.mockResolvedValue({
+      perpConfigCommon: {},
+      perpConfigLoaded: true,
+    });
+    openedSpy = jest
+      .spyOn(defaultLogger.app.router, 'webToAppOpened')
+      .mockImplementation((params) => params);
+    utmReportSpy = jest
+      .spyOn(defaultLogger.app.router, 'utmParamsCaptured')
+      .mockImplementation((params) => params);
+  });
+
+  afterEach(() => {
+    openedSpy.mockRestore();
+    utmReportSpy.mockRestore();
+    appGlobals.$rootAppNavigation = originalRootAppNavigation;
+  });
+
+  it('reports separate opens for the same campaign, independently of UTM deduplication', async () => {
+    const next = {
+      ...attribution,
+      click_id: 'bb9a2568-e260-4176-8c14-2314fc91e776',
+    };
+    for (const ids of [attribution, next]) {
+      const url = buildWebOpenInAppDeepLink(
+        'https://app.onekey.so/market?utm_source=repeat_open',
+        { attribution: ids },
+      );
+      expect(isSupportedColdStartDeepLinkUrl(url)).toBe(true);
+      handleDeepLinkUrl({ url });
+      await flushAsyncTasks();
+      expect(openedSpy).toHaveBeenLastCalledWith({
+        ...ids,
+        utm_source: 'repeat_open',
+      });
+    }
+    expect(openedSpy).toHaveBeenCalledTimes(2);
+    expect(utmReportSpy).toHaveBeenCalledTimes(1);
+    expect(utmReportSpy).toHaveBeenCalledWith({ utm_source: 'repeat_open' });
+  });
+
+  it.each([attribution, { click_id: attribution.click_id }])(
+    'links a launch without a destination or UTM, including early Safari links',
+    async (ids) => {
+      const url = buildWebOpenInAppDeepLink('https://app.onekey.so/', {
+        attribution: ids,
+      });
+      handleDeepLinkUrl({ url });
+      await flushAsyncTasks();
+      expect(openedSpy).toHaveBeenCalledWith(ids);
+      expect(utmReportSpy).not.toHaveBeenCalled();
+      expect(navigate).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    'click_id=bad',
+    `web_instance_id=${attribution.web_instance_id}`,
+    `click_id=${attribution.click_id}&web_instance_id=bad`,
+  ])(
+    'ignores invalid attribution without blocking routing: %s',
+    async (query) => {
+      handleDeepLinkUrl({
+        url: `${buildWebOpenInAppDeepLink('https://app.onekey.so/perps')}&${query}`,
+      });
+      await flushAsyncTasks();
+      expect(openedSpy).not.toHaveBeenCalled();
+      expect(switchTabAsync).toHaveBeenCalledWith(ETabRoutes.Perp);
+    },
+  );
+
+  it('reports the page UTM and opens the matching native page', async () => {
+    const url = buildWebOpenInAppDeepLink(
+      'https://app.onekey.so/market?utm_source=x_web_open&utm_campaign=c1',
+    );
+    expect(url).toBe(
+      'onekey-wallet://web_open?url=https%3A%2F%2Fapp.onekey.so%2Fmarket&utm_source=x_web_open&utm_campaign=c1',
+    );
+
+    handleDeepLinkUrl({ url });
+    await flushAsyncTasks();
+
+    expect(openedSpy).not.toHaveBeenCalled();
+    expect(utmReportSpy).toHaveBeenCalledWith({
+      utm_source: 'x_web_open',
+      utm_campaign: 'c1',
+    });
+    expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {
+      screen: ETabRoutes.Market,
+      params: { screen: ETabMarketRoutes.TabMarket },
+    });
+    expect(isSupportedColdStartDeepLinkUrl(url)).toBe(true);
+  });
+
+  it('opens perps from a web_open link', async () => {
+    handleDeepLinkUrl({
+      url: buildWebOpenInAppDeepLink(
+        'https://app.onekey.so/perps?utm_source=tg_web_open',
+      ),
+    });
+    await flushAsyncTasks();
+
+    expect(utmReportSpy).toHaveBeenCalledWith({ utm_source: 'tg_web_open' });
+    expect(switchTabAsync).toHaveBeenCalledWith(ETabRoutes.Perp);
+  });
+
+  it('still reports UTM for a page without a native destination', async () => {
+    const url = buildWebOpenInAppDeepLink(
+      'https://app.onekey.so/some/campaign?utm_source=campaign_web_open',
+    );
+    handleDeepLinkUrl({ url });
+    await flushAsyncTasks();
+
+    expect(utmReportSpy).toHaveBeenCalledWith({
+      utm_source: 'campaign_web_open',
+    });
+    expect(navigate).not.toHaveBeenCalled();
+    expect(switchTabAsync).not.toHaveBeenCalled();
+    // Ordinary startup, not a launch intent.
+    expect(isSupportedColdStartDeepLinkUrl(url)).toBe(false);
+  });
+
+  it('never hands a Prime redemption code to the App', async () => {
+    const url = buildWebOpenInAppDeepLink(
+      'https://app.onekey.so/prime/redeem?code=SECRET-CODE&utm_source=mail',
+    );
+    expect(url).toBe('onekey-wallet://web_open?utm_source=mail');
+
+    handleDeepLinkUrl({ url });
+    await flushAsyncTasks();
+
+    expect(utmReportSpy).toHaveBeenCalledWith({ utm_source: 'mail' });
+    expect(navigate).not.toHaveBeenCalled();
+    expect(isSupportedColdStartDeepLinkUrl(url)).toBe(false);
+  });
+
+  it('keeps the earn vault and campaign in the handed-off page', () => {
+    const url = buildWebOpenInAppDeepLink(
+      'https://app.onekey.so/earn/evm--1/USDC/aave?vault=0xAbC&utm_source=x&foo=1',
+    );
+    expect(isSupportedColdStartDeepLinkUrl(url)).toBe(true);
+    expect(
+      new URL(
+        new URLSearchParams(url.split('?')[1]).get('url') ?? '',
+      ).toString(),
+    ).toBe(
+      'https://app.onekey.so/earn/evm--1/USDC/aave?vault=0xAbC&utm_source=x',
+    );
+  });
+
+  it.each([
+    'https://evil.example/market',
+    'http://app.onekey.so/market',
+    'https://stocks.onekey.so/',
+    'https://app.onekey.so/clip/market?network=evm--56&address=0x1',
+    'not-a-url',
+  ])('ignores a web_open page outside the web app: %s', async (pageUrl) => {
+    const url = `onekey-wallet://web_open?url=${encodeURIComponent(pageUrl)}&click_id=${attribution.click_id}`;
+    handleDeepLinkUrl({ url });
+    await flushAsyncTasks();
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(switchTabAsync).not.toHaveBeenCalled();
+    expect(openedSpy).not.toHaveBeenCalled();
+    expect(reportInstallAttribution).not.toHaveBeenCalled();
+    expect(isSupportedColdStartDeepLinkUrl(url)).toBe(false);
   });
 });

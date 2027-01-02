@@ -3,7 +3,10 @@ import { isHex64KeyFormat } from '@onekeyhq/shared/src/utils/privateKeyFormatUti
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
 
-import type { ILoggerUtmParams } from '../../../utmParams';
+import type {
+  ILoggerUtmParams,
+  ILoggerWebOpenParams,
+} from '../../../utmParams';
 
 export class RouterScene extends BaseScene {
   @LogToLocal()
@@ -77,6 +80,11 @@ export class RouterScene extends BaseScene {
   @LogToLocal()
   public pageMounted(pageName: string) {
     return { pageName };
+  }
+
+  @LogToServer()
+  public webToAppOpened(params: ILoggerWebOpenParams) {
+    return params;
   }
 
   @LogToServer()

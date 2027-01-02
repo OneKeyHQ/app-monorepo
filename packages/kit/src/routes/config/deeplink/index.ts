@@ -26,6 +26,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { getLoggerUtmParamsFromUrl } from '@onekeyhq/shared/src/logger/utmParams';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EAppUpdateRoutes,
@@ -44,6 +45,7 @@ import { parseMarketWidgetLinkUrl } from '@onekeyhq/shared/src/utils/marketWidge
 import { dismissNativeInAppBrowser } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { buildSwapTabNavigationParams } from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { getWebOpenAttribution } from '@onekeyhq/shared/src/utils/webOpenInAppLinkCore';
 import type { IEarnUtmParams } from '@onekeyhq/shared/types/staking';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
@@ -468,6 +470,64 @@ async function processAppClipHandoff(
   }
 }
 
+/**
+ * Resolves the app.onekey.so page a `web_open` link (web "open in App"
+ * entries) carries to a native destination. Pages without one resolve to
+ * undefined and the App just opens; the link's UTM is reported either way by
+ * processDeepLinkUrl before routing.
+ */
+function parseWebOpenTarget(
+  parsedUrl: Linking.ParsedURL,
+): IProcessDeepLinkParams | undefined {
+  if (getOneKeyDeepLinkPath(parsedUrl) !== EOneKeyDeepLinkPath.web_open) {
+    return undefined;
+  }
+  const pageUrl = getStringQueryParam(parsedUrl.queryParams?.url);
+  if (!pageUrl || pageUrl.length > 4096 || hasUnsafeUrlChars(pageUrl)) {
+    return undefined;
+  }
+  try {
+    const pageParsedUrl = Linking.parse(pageUrl);
+    const host = pageParsedUrl.hostname?.toLowerCase();
+    if (
+      pageParsedUrl.scheme !== 'https' ||
+      !host ||
+      !ONEKEY_WEB_APP_UNIVERSAL_LINK_HOSTS.has(host) ||
+      // App Clip continuation links also report App Clip install attribution.
+      normalizeAppLinkPath(pageParsedUrl.path) === 'clip/market' ||
+      !parseOneKeyAppLinkTarget(pageParsedUrl)
+    ) {
+      return undefined;
+    }
+    return { url: pageUrl, parsedUrl: pageParsedUrl };
+  } catch {
+    return undefined;
+  }
+}
+
+async function processWebOpenDeepLink({
+  url,
+  parsedUrl,
+}: IProcessDeepLinkParams) {
+  const target = parseWebOpenTarget(parsedUrl);
+  const { queryParams } = parsedUrl;
+  // A launch-only link has no target. Reject invalid wrapped pages for attribution.
+  const attribution = getWebOpenAttribution(
+    queryParams?.click_id,
+    queryParams?.web_instance_id,
+  );
+  if (attribution && (target || queryParams?.url === undefined)) {
+    // UTM snapshots are de-duplicated separately. Each handoff needs its own event.
+    defaultLogger.app.router.webToAppOpened({
+      ...getLoggerUtmParamsFromUrl(url),
+      ...attribution,
+    });
+  }
+  if (target) {
+    await processOneKeyAppUniversalLink(target);
+  }
+}
+
 async function processDeepLinkUrlAccount(
   params: IProcessDeepLinkParams,
   times = 0,
@@ -778,6 +838,10 @@ const processDeepLinkUrl = memoizee(
       ) {
         return;
       }
+      if (getOneKeyDeepLinkPath(parsedUrl) === EOneKeyDeepLinkPath.web_open) {
+        await processWebOpenDeepLink({ url, parsedUrl });
+        return;
+      }
       if (await processOneKeyAppUniversalLink({ url, parsedUrl })) {
         return;
       }
@@ -847,6 +911,8 @@ function isSupportedOneKeyDeepLink(parsedUrl: Linking.ParsedURL): boolean {
         return false;
       }
     }
+    case EOneKeyDeepLinkPath.web_open:
+      return Boolean(parseWebOpenTarget(parsedUrl));
     case EOneKeyDeepLinkPath.swap_activity:
     case EOneKeyDeepLinkPath.invite_share:
     case EOneKeyDeepLinkPath.redeem_bitcoin_voucher:

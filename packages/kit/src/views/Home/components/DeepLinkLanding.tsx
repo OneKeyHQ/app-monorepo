@@ -120,7 +120,7 @@ export function DeepLinkLanding({
                       variant="secondary"
                       size="medium"
                       icon="DownloadOutline"
-                      onPress={redirectToStore}
+                      onPress={() => redirectToStore()}
                       testID={downloadTestID}
                     >
                       {intl.formatMessage({
