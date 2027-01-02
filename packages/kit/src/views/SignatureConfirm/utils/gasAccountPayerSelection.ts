@@ -118,7 +118,11 @@ export function resolveSendFeePayment({
 }: Partial<ISponsorPayerState> & {
   tronResourceRentalInfo: ITronResourceRentalInfo | undefined;
 }): ISendFeePayment {
-  return effectiveFeePayer === 'gasAccount' || selectedPayer === 'gasAccount'
-    ? { feePayer: 'gasAccount' }
-    : { feePayer: 'user', tronResourceRentalInfo };
+  const feePayer =
+    selectedPayer === 'gasAccount'
+      ? selectedPayer
+      : (effectiveFeePayer ?? 'user');
+  return feePayer === 'user'
+    ? { feePayer, tronResourceRentalInfo }
+    : { feePayer };
 }

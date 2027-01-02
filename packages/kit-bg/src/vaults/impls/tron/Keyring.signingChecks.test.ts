@@ -4,6 +4,7 @@ yarn jest packages/kit-bg/src/vaults/impls/tron/Keyring.signingChecks.test.ts
 Every TRON signer holds the transaction id and the raw bytes against the
 content of the tx before it asks for a signature.
 */
+import { cloneDeep } from 'lodash';
 import TronWeb from 'tronweb';
 
 import type { IEncodedTxTron } from '@onekeyhq/core/src/chains/tron/types';
@@ -54,15 +55,15 @@ function transfer(amount: number): IEncodedTxTron {
   const pb: unknown = TronWeb.utils.transaction.txJsonToPb(tx);
   return {
     ...tx,
-    raw_data_hex: TronWeb.utils.transaction
-      .txPbToRawDataHex(pb)
-      .replace(/^0x/, ''),
+    // In lower case, as a node writes it
+    raw_data_hex: TronWeb.utils.transaction.txPbToRawDataHex(pb).toLowerCase(),
     txID: TronWeb.utils.transaction.txPbToTxID(pb).replace(/^0x/, ''),
   } as unknown as IEncodedTxTron;
 }
 
 const encodedTx = transfer(1_500_000);
 const otherTx = transfer(9_000_000);
+const { raw_data_hex: _rawDataHex, ...withoutRawDataHex } = encodedTx;
 const signature = TronWeb.utils.crypto.signBytes(
   signerKey,
   Buffer.from(encodedTx.raw_data_hex, 'hex'),
@@ -118,14 +119,22 @@ const signers: [string, (sign: jest.Mock) => ISignerKeyring, string][] = [
         baseSignByQrcode: async (
           _params: unknown,
           {
+            signRequestUrBuilder,
             signedResultBuilder,
           }: {
+            signRequestUrBuilder: (request: unknown) => Promise<unknown>;
             signedResultBuilder: (answer: unknown) => Promise<unknown>;
           },
         ) => {
-          await sign();
+          await signRequestUrBuilder({
+            path,
+            account: { address },
+            requestId: 'r1',
+            xfp: 'aabbccdd',
+          });
           return signedResultBuilder({ signatureUr: {}, requestId: 'r1' });
         },
+        generateSignRequest: sign,
         parseSignature: async () => ({ signature, requestId: 'r1' }),
       }) as ISignerKeyring,
     'qr',
@@ -164,6 +173,34 @@ describe.each(signers)('%s', (_name, makeKeyring, vendor) => {
   });
 
   it.each<[string, unknown]>([
+    ['no such key', withoutRawDataHex],
+    ['undefined', { ...encodedTx, raw_data_hex: undefined }],
+    ['null', { ...encodedTx, raw_data_hex: null }],
+    ['an empty string', { ...encodedTx, raw_data_hex: '' }],
+  ])(
+    'signs the same without raw_data_hex as with it: %s',
+    async (_case, tx) => {
+      const sign = jest
+        .fn()
+        .mockResolvedValue({ success: true, payload: { signature } });
+      const before = cloneDeep(tx);
+
+      const signedTx = await signWith(sign, tx);
+      const expected = await signWith(sign, encodedTx);
+
+      // The device is asked for the same, down to the bytes
+      expect(sign).toHaveBeenCalledTimes(2);
+      expect(sign.mock.calls[0]).toEqual(sign.mock.calls[1]);
+      expect(signedTx.txid).toBe(expected.txid);
+      expect(stringUtils.stableStringify(JSON.parse(signedTx.rawTx))).toBe(
+        stringUtils.stableStringify({ ...encodedTx, signature: [signature] }),
+      );
+      // What was passed in is left as it was
+      expect(tx).toStrictEqual(before);
+    },
+  );
+
+  it.each<[string, unknown]>([
     ['the id of another tx', { ...encodedTx, txID: otherTx.txID }],
     [
       'the raw bytes of another tx',
@@ -191,7 +228,28 @@ describe.each(signers)('%s', (_name, makeKeyring, vendor) => {
         },
       },
     ],
-    ['no raw bytes', { ...encodedTx, raw_data_hex: undefined }],
+    [
+      'no raw bytes and the id of another tx',
+      { ...encodedTx, raw_data_hex: undefined, txID: otherTx.txID },
+    ],
+    [
+      'no raw bytes and no id',
+      { ...encodedTx, raw_data_hex: undefined, txID: undefined },
+    ],
+    [
+      'no raw bytes and a second contract',
+      {
+        ...encodedTx,
+        raw_data_hex: undefined,
+        raw_data: {
+          ...encodedTx.raw_data,
+          contract: [
+            ...encodedTx.raw_data.contract,
+            ...otherTx.raw_data.contract,
+          ],
+        },
+      },
+    ],
     ['no content', { ...encodedTx, raw_data: undefined }],
   ])('asks for no signature on a tx with %s', async (_case, tx) => {
     const sign = jest

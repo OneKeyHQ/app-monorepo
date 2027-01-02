@@ -1791,19 +1791,20 @@ describe('TxConfirmActions pre-send action', () => {
     };
 
     it.each([
-      ['sponsored', 'gasAccount', 'user'],
-      ['paid by the chosen Gas Account', 'user', 'gasAccount'],
-      ['both', 'gasAccount', 'gasAccount'],
+      ['sponsored', 'gasAccount', 'user', 'gasAccount'],
+      ['sponsored by megafuel', 'megafuel', 'user', 'megafuel'],
+      ['paid by the chosen Gas Account', 'user', 'gasAccount', 'gasAccount'],
+      ['both', 'gasAccount', 'gasAccount', 'gasAccount'],
     ])(
       'rents nothing while the fee is %s',
-      async (_name, effectiveFeePayer, selectedPayer) => {
+      async (_name, effectiveFeePayer, selectedPayer, feePayer) => {
         dueRental();
         mockEffectiveFeePayer = effectiveFeePayer;
         mockPayer = selectedPayer;
 
         await expect(confirm()).resolves.toEqual({
           rentals: [undefined, undefined, undefined],
-          feePayer: 'gasAccount',
+          feePayer,
         });
       },
     );

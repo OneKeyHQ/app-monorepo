@@ -342,6 +342,16 @@ describe('resolveSendFeePayment', () => {
     },
   );
 
+  it('rents nothing when the fee is sponsored by megafuel', () => {
+    expect(
+      resolveSendFeePayment({
+        effectiveFeePayer: 'megafuel',
+        selectedPayer: 'user',
+        tronResourceRentalInfo,
+      }),
+    ).toEqual({ feePayer: 'megafuel' });
+  });
+
   it.each([
     ['user', 'user'],
     [undefined, undefined],

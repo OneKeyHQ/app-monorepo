@@ -7,7 +7,7 @@ import type { IEncodedTxTron } from './types';
 declare const verifiedTronTx: unique symbol;
 
 // A tx whose `txID` and `raw_data_hex` were derived from the `raw_data` it
-// shows. Only the two functions below hand one out, and the TRON signers take
+// shows. Only the functions below hand one out, and the TRON signers take
 // nothing else: a tx that was not checked does not compile as one.
 export type IVerifiedTronTx = IEncodedTxTron & {
   readonly [verifiedTronTx]: true;
@@ -30,9 +30,32 @@ export function isVerifiedTronTx(
   }
 }
 
-// The one way from an unsigned tx to a signature.
+// `raw_data_hex` only repeats `raw_data`, and some builders leave it out. It
+// is then encoded here, on a copy, for the signers and the broadcast that read
+// it. Any value that is there stays as it is and has to match.
+function withRawDataHex(
+  transaction: IEncodedTxTron | null | undefined,
+): IEncodedTxTron | null | undefined {
+  if (!transaction?.raw_data || (transaction.raw_data_hex ?? '') !== '') {
+    return transaction;
+  }
+  try {
+    const { txJsonToPb, txPbToRawDataHex } = TronWeb.utils.transaction;
+    return {
+      ...transaction,
+      raw_data_hex: txPbToRawDataHex(txJsonToPb(transaction)).toLowerCase(),
+    };
+  } catch {
+    return transaction;
+  }
+}
+
+// The one way from an unsigned tx to a signature. The signers go on with the
+// tx this returns: it is the one that is sure to have its `raw_data_hex`.
 export function verifyTronTx(transaction: unknown): IVerifiedTronTx {
-  const encodedTx = transaction as IEncodedTxTron | null | undefined;
+  const encodedTx = withRawDataHex(
+    transaction as IEncodedTxTron | null | undefined,
+  );
   if (!isVerifiedTronTx(encodedTx)) {
     throw new OneKeyLocalError(
       'The transaction ID does not match the transaction content',
