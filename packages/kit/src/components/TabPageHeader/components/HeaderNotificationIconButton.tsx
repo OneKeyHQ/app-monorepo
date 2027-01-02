@@ -18,6 +18,7 @@ import { EModalNotificationsRoutes } from '@onekeyhq/shared/src/routes/notificat
 
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { NotificationListViewPopover } from '../../../views/Notifications/components/NotificationListView';
+import { recordRecentFeature } from '../../../views/RecentFeatures/utils/recordRecentFeature';
 
 export interface IHeaderNotificationIconButtonProps {
   size?: IIconButtonProps['size'];
@@ -59,6 +60,11 @@ export function HeaderNotificationIconButton({
     });
   }, [isTravelMode, navigation]);
 
+  const handlePopoverOpenChange = useCallback((isOpen: boolean) => {
+    // The popover is not a page, so navigation does not show its opening.
+    if (isOpen) recordRecentFeature('notif');
+  }, []);
+
   const isDesktopModeUI = useIsDesktopModeUIInTabPages();
 
   return isDesktopModeUI && !isTravelMode ? (
@@ -68,6 +74,7 @@ export function HeaderNotificationIconButton({
       placement="bottom-end"
       offset={6}
       keepChildrenMounted
+      onOpenChange={handlePopoverOpenChange}
       renderTrigger={
         <Tooltip
           triggerAsChild

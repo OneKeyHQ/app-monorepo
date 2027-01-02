@@ -39,6 +39,7 @@ import { PerpsUnifoldDepositTerminalDeliveryContainer } from './PerpsUnifoldDepo
 import { PrevCheckBeforeSendingContainer } from './PrevCheckBeforeSendingContainer';
 import { PrimeGlobalEffectLazy } from './PrimeGlobalEffectLazy';
 import { PrimeLoginContainerLazy } from './PrimeLoginContainer';
+import { RecentFeaturesContainer } from './RecentFeaturesContainer';
 import { RookieShareContainerLazy } from './RookieShareContainer/Lazy';
 import { SupportPanelContainer } from './SupportPanelContainer';
 import { ThirdPartyHardwareUiStateContainerLazy } from './ThirdPartyHardwareUiStateContainer/Lazy';
@@ -110,6 +111,7 @@ function DetailRouter() {
 
       {/* <PortalBodyContainer /> */}
       <PageTrackerContainer />
+      <RecentFeaturesContainer />
       <ErrorToastContainer />
       <PerpsUnifoldDepositTerminalDeliveryContainer />
       <PerpsFloatingChartContainer />

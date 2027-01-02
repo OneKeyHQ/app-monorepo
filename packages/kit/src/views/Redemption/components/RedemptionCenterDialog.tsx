@@ -31,6 +31,7 @@ import {
   EModalRoutes,
 } from '@onekeyhq/shared/src/routes';
 
+import { recordRecentFeature } from '../../RecentFeatures/utils/recordRecentFeature';
 import { RedemptionTestIDs } from '../testIDs';
 
 import { showRedemptionSuccessDialog } from './RedemptionSuccessDialog';
@@ -410,6 +411,8 @@ export function showRedemptionCenterDialog(
     source,
     hasInitialCode: Boolean(initialCode?.trim()),
   });
+
+  recordRecentFeature('redeem');
 
   let closed = false;
   const dialog = Dialog.show({

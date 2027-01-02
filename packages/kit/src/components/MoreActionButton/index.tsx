@@ -95,6 +95,7 @@ import { WalletXfpStatusReminder } from '../../views/Home/components/WalletXfpSt
 import { usePrimeAvailable } from '../../views/Prime/hooks/usePrimeAvailable';
 import { usePrimeFeatureAccess } from '../../views/Prime/hooks/usePrimeFeatureAccess';
 import { usePrimeToolNavigation } from '../../views/Prime/hooks/usePrimeToolNavigation';
+import { recordRecentFeature } from '../../views/RecentFeatures/utils/recordRecentFeature';
 import useScanQrCodeLazy from '../../views/ScanQrCode/hooks/useScanQrCodeLazy';
 import { logSettingCategoryOpened } from '../../views/Setting/pages/Tab/settingsAnalytics';
 import { AccountSelectorProviderMirror } from '../AccountSelector/AccountSelectorProvider';
@@ -242,6 +243,7 @@ function MoreActionContentHeader({
 
   const handleScan = useCallback(async () => {
     await closePopover?.();
+    recordRecentFeature('scan');
     await scanQrCode.start({
       handlers: scanQrCode.PARSE_HANDLER_NAMES.all,
       autoExecuteParsedAction: true,
@@ -1134,6 +1136,7 @@ function MoreActionGeneralGrid() {
   const { tokens, keys, map } = useHomeTokenListSnapshot();
 
   const handleScan = useCallback(async () => {
+    recordRecentFeature('scan');
     await scanQrCode.start({
       handlers: scanQrCode.PARSE_HANDLER_NAMES.all,
       autoExecuteParsedAction: true,

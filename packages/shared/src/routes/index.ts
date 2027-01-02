@@ -43,6 +43,7 @@ export * from './testModal';
 export * from './walletAddress';
 export * from './walletConnectPay';
 export * from './webView';
+export * from './recentFeatures';
 export * from './rewardCenter';
 export * from './bulkSend';
 export * from './bulkExportHistory';

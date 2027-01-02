@@ -27,6 +27,7 @@ import type { IOnboardingParamList } from './onboarding';
 import type { IModalPerpParamList } from './perp';
 import type { IPrimeGiftParamList, IPrimeParamList } from './prime';
 import type { IModalReceiveParamList } from './receive';
+import type { IModalRecentFeaturesParamList } from './recentFeatures';
 import type { IModalReferFriendsParamList } from './referFriends';
 import type { IModalRewardCenterParamList } from './rewardCenter';
 import type { IScanQrCodeModalParamList } from './scanQrCode';
@@ -112,6 +113,7 @@ export type IModalParamList = {
   [EModalRoutes.MainModal]: IModalAssetListParamList &
     IModalAssetDetailsParamList &
     IModalRewardCenterParamList &
+    IModalRecentFeaturesParamList &
     ITabHomeUrlAccountParamList;
   [EModalRoutes.MarketModal]: IModalMarketParamList;
   [EModalRoutes.NotificationsModal]: IModalNotificationsParamList;

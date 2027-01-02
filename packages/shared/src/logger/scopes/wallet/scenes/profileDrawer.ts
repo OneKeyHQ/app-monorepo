@@ -1,3 +1,5 @@
+import type { IRecentFeatureId } from '@onekeyhq/shared/src/consts/recentFeatures';
+
 import { BaseScene } from '../../../base/baseScene';
 import { LogToServer } from '../../../base/decorators';
 
@@ -13,6 +15,7 @@ export type IProfileDrawerItem =
   | 'referral'
   | 'subsidyCenter'
   | 'redeem'
+  | 'recent'
   | 'settings'
   | 'support';
 
@@ -43,5 +46,13 @@ export class ProfileDrawerScene extends BaseScene {
     hadMark: boolean;
   }) {
     return params;
+  }
+
+  /**
+   * A feature on the Recent page was tapped.
+   */
+  @LogToServer()
+  public recentFeatureClicked({ featureId }: { featureId: IRecentFeatureId }) {
+    return { featureId };
   }
 }

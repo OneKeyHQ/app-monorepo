@@ -14,6 +14,7 @@ import {
   toastIfError,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import type { IRecentFeatureId } from '@onekeyhq/shared/src/consts/recentFeatures';
 import {
   IMPL_BTC,
   IMPL_EVM,
@@ -95,6 +96,7 @@ import {
 
 import ServiceBase from './ServiceBase';
 import { KytIntroPromptClaimManager } from './ServiceSetting/kytIntroPromptClaim';
+import * as recentFeatures from './ServiceSetting/recentFeatures';
 import {
   TERMS_CONSENT_ACCEPT_PATH,
   TERMS_CONSENT_SETTING_KEY,
@@ -211,6 +213,23 @@ class ServiceSetting extends ServiceBase {
           },
         );
       });
+  }
+
+  @backgroundMethod()
+  public async getRecentFeatures() {
+    return recentFeatures.getRecentFeatures();
+  }
+
+  @backgroundMethod()
+  public async recordRecentFeature(params: { id: IRecentFeatureId }) {
+    await recentFeatures.recordRecentFeature(params);
+    appEventBus.emit(EAppEventBusNames.RecentFeaturesChanged, undefined);
+  }
+
+  @backgroundMethod()
+  public async clearRecentFeatures() {
+    await recentFeatures.clearRecentFeatures();
+    appEventBus.emit(EAppEventBusNames.RecentFeaturesChanged, undefined);
   }
 
   @backgroundMethod()

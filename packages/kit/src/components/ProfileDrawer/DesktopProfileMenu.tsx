@@ -28,15 +28,17 @@ import {
 } from '@onekeyhq/shared/src/routes';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
 import { shortcutsKeys } from '@onekeyhq/shared/src/shortcuts/shortcutsKeys.enum';
-import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../hooks/useAppNavigation';
 import { useOnLock } from '../../hooks/useOnLock';
 import { useActiveAccount } from '../../states/jotai/contexts/accountSelector';
 import { useHomeTokenListSnapshot } from '../../states/jotai/contexts/tokenList/cells';
+import { isTravelModeActive } from '../../utils/isTravelModeActive';
 import { WalletXfpStatusReminder } from '../../views/Home/components/WalletXfpStatusReminder/WalletXfpStatusReminder';
 import { showIntercom } from '../../views/Intercom/client';
+import { useRecentFeaturesEntry } from '../../views/RecentFeatures/hooks/useRecentFeaturesEntry';
+import { recordRecentFeature } from '../../views/RecentFeatures/utils/recordRecentFeature';
 import useScanQrCodeLazy from '../../views/ScanQrCode/hooks/useScanQrCodeLazy';
 import {
   HomeFirmwareUpdateDetectHost,
@@ -93,12 +95,6 @@ const UPDATE_LABEL_IDS: Record<IProfileDrawerAppUpdate, ETranslations> = {
   updating: ETranslations.global_updating,
   failed: ETranslations.global_update_failed,
 };
-
-function isTravelModeActive() {
-  return (
-    travelModeManager.getRuntimeEnvironmentSync().profile.kind === 'travel-mode'
-  );
-}
 
 function isPointerOver(element: HTMLElement, event: PointerEvent) {
   const { left, right, top, bottom } = element.getBoundingClientRect();
@@ -180,6 +176,7 @@ function MenuRow({
   badge,
   shortcutKeys,
   ignorePress,
+  skipLog,
   onPress,
 }: {
   icon: IKeyOfIcons;
@@ -193,6 +190,8 @@ function MenuRow({
   shortcutKeys?: string[];
   // Looks and presses as usual but does nothing, as in travel mode.
   ignorePress?: boolean;
+  // Opens as usual, but the press is not reported.
+  skipLog?: boolean;
   onPress: () => void;
 }) {
   const { closePopover } = usePopoverContext();
@@ -226,10 +225,12 @@ function MenuRow({
       // Taking `closeMenu` keeps the menu open when the press is ignored.
       onPress={async (closeMenu) => {
         if (ignorePress) return;
-        defaultLogger.wallet.profileDrawer.profileDrawerItemClicked({
-          item,
-          hadMark,
-        });
+        if (!skipLog) {
+          defaultLogger.wallet.profileDrawer.profileDrawerItemClicked({
+            item,
+            hadMark,
+          });
+        }
         await runAfterActionListClose(closeMenu, onPress, {
           waitForAnimation: false,
         });
@@ -379,6 +380,7 @@ function MenuBody({
   // Hidden in review builds, as on the More page.
   const showRedeem = useReviewControl();
   const scanQrCode = useScanQrCodeLazy();
+  const recentFeatures = useRecentFeaturesEntry();
   const {
     activeAccount: { account, network },
   } = useActiveAccount({ num: 0 });
@@ -408,6 +410,7 @@ function MenuBody({
         icon="ScanOutline"
         label={intl.formatMessage({ id: ETranslations.scan_scan_qr_code })}
         onPress={() => {
+          recordRecentFeature('scan');
           void scanQrCode.start({
             handlers: scanQrCode.PARSE_HANDLER_NAMES.all,
             autoExecuteParsedAction: true,
@@ -448,7 +451,9 @@ function MenuBody({
           trackID="wallet-redeem"
           item="redeem"
           icon="TicketOutline"
-          label={intl.formatMessage({ id: ETranslations.global_redeem })}
+          label={intl.formatMessage({
+            id: ETranslations.redemption_btc_label_code,
+          })}
           ignorePress={isTravelMode}
           onPress={() => {
             void import('../../views/Redemption/components/RedemptionCenterDialog').then(
@@ -457,6 +462,17 @@ function MenuBody({
               },
             );
           }}
+        />
+      ) : null}
+      {recentFeatures ? (
+        <MenuRow
+          testID="desktop-profile-menu-recent-features"
+          trackID="wallet-recent-features"
+          item="recent"
+          icon={recentFeatures.icon}
+          label={recentFeatures.label}
+          onPress={recentFeatures.open}
+          skipLog={isTravelMode}
         />
       ) : null}
       <Divider mx="$2" my="$1" borderColor="$borderSubdued" />

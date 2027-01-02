@@ -256,4 +256,5 @@ export enum EAppEventBusNames {
   TrayActionWillNavigate = 'TrayActionWillNavigate',
   MemoryPressureWarning = 'MemoryPressureWarning',
   ReferralPostConfigUpdated = 'ReferralPostConfigUpdated',
+  RecentFeaturesChanged = 'RecentFeaturesChanged',
 }

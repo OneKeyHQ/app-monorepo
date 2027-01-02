@@ -7,6 +7,8 @@ import { EModalRoutes, ERootRoutes } from '@onekeyhq/shared/src/routes';
 import { EIntercomRoutes } from '@onekeyhq/shared/src/routes/intercom';
 import type { IIntercomSupportRoute } from '@onekeyhq/shared/src/routes/intercom';
 
+import { recordRecentFeature } from '../../RecentFeatures/utils/recordRecentFeature';
+
 import { isSupportPanelOpen, openSupportPanel } from './supportPanel';
 
 // The desktop app, the web app and the extension in a full tab, from the width
@@ -73,6 +75,8 @@ export function presentIntercomSupportUi(
   };
   if (inPanel || isSupportPanelOpen()) {
     openSupportPanel({ screen, params });
+    // The panel is not a page, so navigation does not show its opening.
+    recordRecentFeature('support');
   } else if (isSupportPageOnTop()) {
     navigation.navigate({
       name: ERootRoutes.Modal,

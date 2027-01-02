@@ -900,6 +900,7 @@ export interface IAppEventBusPayload {
    * present that read schedules another refresh, which would emit again.
    */
   [EAppEventBusNames.ReferralPostConfigUpdated]: IInvitePostConfig;
+  [EAppEventBusNames.RecentFeaturesChanged]: undefined;
 }
 
 /**

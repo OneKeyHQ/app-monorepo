@@ -28,7 +28,6 @@ import {
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IVaultSettings } from '@onekeyhq/kit-bg/src/vaults/types';
-import { getNetworksSupportBulkRevokeApproval } from '@onekeyhq/shared/src/config/presetNetworks';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -46,6 +45,7 @@ import {
   LazyWalletActionBulkCopyAddresses,
 } from './LazyWalletActionPrimeTools';
 import { RawActions } from './RawActions';
+import { useIsApprovalSupported } from './useIsApprovalSupported';
 import { useWalletActionConfig } from './useWalletActionConfig';
 import { WalletActionAddressList } from './WalletActionAddressList';
 import { WalletActionApprovals } from './WalletActionApprovals';
@@ -173,27 +173,7 @@ export function WalletActionMore({ iconOnly }: { iconOnly?: boolean } = {}) {
     },
   );
 
-  const isApprovalEnabled = useMemo(() => {
-    const networksSupportApproval = getNetworksSupportBulkRevokeApproval();
-    if (network?.isAllNetworks) {
-      if (
-        accountUtils.isOthersAccount({
-          accountId: account?.id ?? '',
-        })
-      ) {
-        return networkUtils.isEvmNetwork({
-          networkId: account?.createAtNetwork ?? '',
-        });
-      }
-      return true;
-    }
-    return networksSupportApproval[network?.id ?? ''] ?? false;
-  }, [
-    network?.isAllNetworks,
-    network?.id,
-    account?.id,
-    account?.createAtNetwork,
-  ]);
+  const isApprovalEnabled = useIsApprovalSupported();
 
   const renderItems = useCallback(
     ({

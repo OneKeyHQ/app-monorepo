@@ -17,6 +17,7 @@ type IRoute = {
 const mockDispatch = jest.fn<void, [unknown]>();
 const mockNavigate = jest.fn<void, [unknown]>();
 const mockLogBranch = jest.fn<void, [unknown]>();
+const mockRecordRecent = jest.fn<void, [string]>();
 let mockReady = true;
 let mockRoot: { key: string; index: number; routes: IRoute[] };
 const mockNavigation = {
@@ -48,6 +49,14 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
     return mockPlatform;
   },
 }));
+jest.mock(
+  '@onekeyhq/kit/src/views/RecentFeatures/utils/recordRecentFeature',
+  () => ({
+    recordRecentFeature: (id: string) => {
+      mockRecordRecent(id);
+    },
+  }),
+);
 jest.mock('@react-navigation/native', () => ({
   StackActions: {
     push: (name: string, params: unknown) => ({
@@ -379,4 +388,15 @@ describe('support beside the pages', () => {
     expect(mockNavigate).toHaveBeenCalledTimes(1);
     expect(getSupportPanel()?.open).not.toBe(true);
   });
+});
+
+it('notes the panel as a recent feature, and leaves the page to navigation', () => {
+  openWindow({ isNative: true });
+  presentIntercomSupportUi({ userId: null });
+  expect(mockRecordRecent).not.toHaveBeenCalled();
+
+  openWindow({ isDesktop: true }, 1280);
+  presentIntercomSupportUi({ userId: null });
+  expect(getSupportPanel()).toBeDefined();
+  expect(mockRecordRecent.mock.calls).toEqual([['support']]);
 });
