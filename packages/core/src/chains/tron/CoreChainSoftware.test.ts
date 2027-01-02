@@ -1,3 +1,5 @@
+import { cloneDeep } from 'lodash';
+
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 import coreTestsUtils from '../../../@tests/coreTestsUtils';
@@ -166,7 +168,14 @@ describe('TRON Core tests', () => {
         'raw bytes',
         { ...encodedTx, raw_data_hex: `${encodedTx.raw_data_hex}00` },
       ],
-      ['missing raw bytes', { ...encodedTx, raw_data_hex: undefined }],
+      [
+        'id, without raw bytes',
+        { ...encodedTx, raw_data_hex: undefined, txID: 'ab'.repeat(32) },
+      ],
+      [
+        'missing id, without raw bytes',
+        { ...encodedTx, raw_data_hex: undefined, txID: undefined },
+      ],
       ['contract count', withContracts([contract, contract])],
       ['contract type', withContracts([{ ...contract, type: 'Unknown' }])],
       ['payer', withValue({ owner_address: other })],
@@ -189,6 +198,58 @@ describe('TRON Core tests', () => {
           }),
         ).rejects.toThrow('does not match the transaction content');
         expect(getSigner).not.toHaveBeenCalled();
+      }
+    });
+  });
+  describe('signTransaction of a tx without raw_data_hex', () => {
+    const encodedTx = txSamples[0].encodedTx as IEncodedTxTron;
+    const { raw_data_hex: _rawDataHex, ...withoutKey } = encodedTx;
+
+    it.each<[string, unknown]>([
+      ['no such key', withoutKey],
+      ['undefined', { ...encodedTx, raw_data_hex: undefined }],
+      ['null', { ...encodedTx, raw_data_hex: null }],
+      ['an empty string', { ...encodedTx, raw_data_hex: '' }],
+    ])('signs the same as with it: %s', async (_name, tx) => {
+      for (const coreApi of [new CoreChainHd(), new CoreChainImported()]) {
+        const sign = jest.fn(
+          async (_digest: Buffer): Promise<[Buffer, number]> => [
+            Buffer.alloc(64, 1),
+            0,
+          ],
+        );
+        jest
+          .spyOn(
+            coreApi as unknown as {
+              baseGetSingleSigner: () => Promise<{ sign: typeof sign }>;
+            },
+            'baseGetSingleSigner',
+          )
+          .mockResolvedValue({ sign });
+        const signTx = (unsigned: unknown) =>
+          coreApi.signTransaction({
+            networkInfo,
+            password: hdCredential.password,
+            credentials: { hd: hdCredential.hdCredentialHex },
+            account: hdAccounts[0],
+            unsignedTx: { encodedTx: unsigned as IEncodedTxTron },
+            relPaths: hdAccounts[0].relPaths,
+          });
+        const before = cloneDeep(tx);
+
+        const signed = await signTx(tx);
+        const expected = await signTx(encodedTx);
+
+        expect(sign).toHaveBeenCalledTimes(2);
+        expect(sign.mock.calls[0]).toEqual([
+          Buffer.from(encodedTx.txID, 'hex'),
+        ]);
+        expect(sign.mock.calls[0]).toEqual(sign.mock.calls[1]);
+        expect(signed.txid).toBe(expected.txid);
+        expect(signed.encodedTx).toEqual(encodedTx);
+        expect(JSON.parse(signed.rawTx)).toEqual(JSON.parse(expected.rawTx));
+        // What was passed in is left as it was
+        expect(tx).toStrictEqual(before);
       }
     });
   });

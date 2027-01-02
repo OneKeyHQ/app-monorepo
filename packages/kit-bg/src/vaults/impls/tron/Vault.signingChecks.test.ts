@@ -152,6 +152,9 @@ const withOtherRawDataHex: ITamper = (tx) => ({
   raw_data_hex: withValue({ owner_address: toHex(other) })(tx).raw_data_hex,
 });
 
+const withoutRawDataHex: ITamper = (tx) =>
+  ({ ...tx, raw_data_hex: undefined }) as unknown as ITx;
+
 // As a site may write it: the same bytes, so the same transaction id
 const prefixed = (data: string) => `0x${data}`;
 const upperCase = (data: string) => data.toUpperCase();
@@ -403,6 +406,7 @@ describe('energy rental payment', () => {
     ['an amount above the quote', withValue({ amount: 5_000_001 })],
     ['another transaction id', withOtherTxID],
     ['other raw bytes', withOtherRawDataHex],
+    ['no raw bytes', withoutRawDataHex],
     ['another currency', () => tokenPayment()],
   ])('does not sign a TRX payment with %s', async (_name, tamper) => {
     await refuses(tamper(trxPayment()), rentalInfo('TRX'));
@@ -451,6 +455,7 @@ describe('energy rental payment', () => {
     ],
     ['another transaction id', withOtherTxID],
     ['other raw bytes', withOtherRawDataHex],
+    ['no raw bytes', withoutRawDataHex],
     ['another currency', () => trxPayment(1)],
   ])('does not sign a token payment with %s', async (_name, tamper) => {
     await refuses(tamper(tokenPayment()), rentalInfo('USDT'));
