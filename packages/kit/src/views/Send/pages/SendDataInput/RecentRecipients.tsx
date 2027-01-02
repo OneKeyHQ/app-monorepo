@@ -15,12 +15,13 @@ import {
   XStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { isAddressOwnedByDeactivatedBotWallet } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import { getDeactivatedWalletReasonForAddress } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
 import { accountSelectorWalletVisualV2 } from '@onekeyhq/kit/src/views/AccountManagerStacks/pages/AccountSelectorStack/accountSelectorNativeListV2';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
@@ -471,6 +472,7 @@ function RecentRecipients(props: IRecentRecipientsProps) {
       { initResult: new Map(), undefinedResultIfError: true },
     );
 
+  const { isSunset: isKeylessSunset } = useKeylessSunset();
   // Pre-compute deactivated-bot-wallet status for every recent recipient so
   // the per-tap check is a sync map lookup instead of an IPC round-trip.
   // Recipients without a walletId are external addresses and can't belong
@@ -508,18 +510,26 @@ function RecentRecipients(props: IRecentRecipientsProps) {
     // precomputed set (no IPC). Recipients without a walletId
     // (e.g. BTC fresh addresses) still need the async lookup.
     if (item.walletId) {
-      if (deactivatedRecipientWalletIds.has(item.walletId)) {
-        showBotWalletDisabledToast('beReceiver');
+      if (
+        isKeylessSunset &&
+        accountUtils.isKeylessWallet({ walletId: item.walletId })
+      ) {
+        showBotWalletDisabledToast('beReceiver', 'keylessSunset');
         return;
       }
-    } else if (
-      await isAddressOwnedByDeactivatedBotWallet({
+      if (deactivatedRecipientWalletIds.has(item.walletId)) {
+        showBotWalletDisabledToast('beReceiver', 'bot');
+        return;
+      }
+    } else {
+      const blockReason = await getDeactivatedWalletReasonForAddress({
         networkId,
         address: item.address,
-      })
-    ) {
-      showBotWalletDisabledToast('beReceiver');
-      return;
+      });
+      if (blockReason) {
+        showBotWalletDisabledToast('beReceiver', blockReason);
+        return;
+      }
     }
     onSelect?.({
       address: item.address,

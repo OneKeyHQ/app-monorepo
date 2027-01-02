@@ -1,10 +1,13 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { isNil } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import type { IYStackProps } from '@onekeyhq/components';
 import {
+  Badge,
+  Dialog,
+  Icon,
   IconButton,
   SizableText,
   Stack,
@@ -14,6 +17,7 @@ import {
 import { useWalletLocalSecretEnvelopePreflight } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useWalletLocalSecretEnvelopePreflight';
 import { WalletLocalSecretEnvelopeStatus } from '@onekeyhq/kit/src/components/AccountSelector/WalletLocalSecretEnvelopeStatus';
 import AddressTypeSelector from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelector';
+import { useKeylessSunsetNotice } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import type { IListItemProps } from '@onekeyhq/kit/src/components/ListItem';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { WalletAvatar } from '@onekeyhq/kit/src/components/WalletAvatar';
@@ -28,6 +32,7 @@ import {
   WalletNotBackedUpBadge,
   WalletRenameButton,
 } from '@onekeyhq/kit/src/views/AccountManagerStacks/components/WalletRename';
+import { useOpenKeylessMigration } from '@onekeyhq/kit/src/views/KeylessMigration/useOpenKeylessMigration';
 import { WALLET_TYPE_HD } from '@onekeyhq/shared/src/consts/dbConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -87,6 +92,25 @@ export function WalletDetailsHeader({
     () => accountUtils.isHdWallet({ walletId: wallet?.id }) && editable,
     [wallet, editable],
   );
+
+  const keylessSunsetCopy = useKeylessSunsetNotice(walletId, wallet?.isKeyless);
+  const { openKeylessMigration } = useOpenKeylessMigration();
+
+  const handleOpenKeylessSunsetDialog = useCallback(() => {
+    if (!keylessSunsetCopy || !wallet?.id) {
+      return;
+    }
+    const sourceWalletId = wallet.id;
+    Dialog.confirm({
+      icon: 'ErrorOutline',
+      title: keylessSunsetCopy.title,
+      description: keylessSunsetCopy.description,
+      onConfirmText: keylessSunsetCopy.transferButtonText,
+      onConfirm: () => {
+        void openKeylessMigration({ sourceWalletId });
+      },
+    });
+  }, [keylessSunsetCopy, openKeylessMigration, wallet?.id]);
 
   const firmwareType = useMemo(() => {
     return wallet?.firmwareTypeAtCreated;
@@ -155,11 +179,43 @@ export function WalletDetailsHeader({
                 credentialId={wallet.id}
                 compact
                 fallback={
-                  <WalletNotBackedUpBadge
-                    wallet={wallet}
-                    alignSelf="flex-start"
-                    ml="$1.5"
-                  />
+                  keylessSunsetCopy ? (
+                    <Badge
+                      testID="wallet-keyless-sunset-badge"
+                      render={
+                        <button
+                          type="button"
+                          aria-label={keylessSunsetCopy.badgeLabel}
+                        />
+                      }
+                      accessible
+                      accessibilityLabel={keylessSunsetCopy.badgeLabel}
+                      accessibilityRole="button"
+                      badgeSize="sm"
+                      badgeType="warning"
+                      borderWidth={0}
+                      alignSelf="flex-start"
+                      ml="$1.5"
+                      gap="$1"
+                      cursor="pointer"
+                      focusable
+                      pressStyle={{ opacity: 0.8 }}
+                      onPress={handleOpenKeylessSunsetDialog}
+                    >
+                      <Badge.Text>{keylessSunsetCopy.badgeLabel}</Badge.Text>
+                      <Icon
+                        name="ChevronRightSmallOutline"
+                        size="$3.5"
+                        color="$iconCaution"
+                      />
+                    </Badge>
+                  ) : (
+                    <WalletNotBackedUpBadge
+                      wallet={wallet}
+                      alignSelf="flex-start"
+                      ml="$1.5"
+                    />
+                  )
                 }
               />
             </YStack>

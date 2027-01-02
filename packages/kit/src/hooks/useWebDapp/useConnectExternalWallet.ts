@@ -10,6 +10,7 @@ import type { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/auth
 import { WALLET_TYPE_EXTERNAL } from '@onekeyhq/shared/src/consts/dbConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IKeylessPendingLogin } from '@onekeyhq/shared/src/keylessWallet/keylessWebTypes';
+import { withKeylessWebLoginGuard } from '@onekeyhq/shared/src/keylessWallet/keylessWebUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -116,9 +117,23 @@ export function useConnectExternalWallet() {
     async (
       connectionInfo: IExternalConnectionInfo,
       options?: IConnectToWalletOptions,
+      isKeylessLoginCurrent?: () => boolean,
     ) => {
       connectGenerationRef.current += 1;
       const generation = connectGenerationRef.current;
+      const pendingLogin = options?.webKeylessPendingLogin;
+      const isCurrentConnection = () => {
+        if (generation !== connectGenerationRef.current) return false;
+        if (isKeylessLoginCurrent && !isKeylessLoginCurrent()) return false;
+        if (!pendingLogin) return true;
+        // Sunset can clear the pending login while the extension is replying.
+        const current = keylessWebPendingLoginCache.readKeylessPendingLogin();
+        return (
+          current?.status === 'pending' &&
+          current.nonce === pendingLogin.nonce &&
+          current.provider === pendingLogin.provider
+        );
+      };
       try {
         const beforeConnectInfo = getExternalWalletConnectionDetails({
           externalConnectionInfo: connectionInfo,
@@ -141,7 +156,7 @@ export function useConnectExternalWallet() {
             connectionInfo,
             connectToWalletOptions: options,
           });
-        if (generation !== connectGenerationRef.current) return false;
+        if (!isCurrentConnection()) return false;
 
         // if (
         //   !loadingRef.current &&
@@ -173,12 +188,24 @@ export function useConnectExternalWallet() {
           );
         }
 
-        const r = await backgroundApiProxy.serviceAccount.addExternalAccount({
-          connectResult,
-        });
-        if (generation !== connectGenerationRef.current) return false;
+        // Legacy Keyless alerts can omit the provider and pending login.
+        const isWebKeyless = !!isKeylessLoginCurrent || !!pendingLogin;
+        const r = isWebKeyless
+          ? await withKeylessWebLoginGuard(
+              isCurrentConnection,
+              (webKeylessLoginId) =>
+                backgroundApiProxy.serviceAccount.addExternalAccount({
+                  connectResult,
+                  webKeylessLoginId,
+                }),
+            )
+          : await backgroundApiProxy.serviceAccount.addExternalAccount({
+              connectResult,
+            });
+        if (!isCurrentConnection()) return false;
+        if (isWebKeyless && !r) return false;
         const account = r?.accounts?.[0];
-        if (!account) {
+        if (!r || !account) {
           throw new OneKeyLocalError('Failed to create external account');
         }
         if (platformEnv.isWebDappMode) {
@@ -199,10 +226,10 @@ export function useConnectExternalWallet() {
             networkId: usedNetworkId,
             walletId: WALLET_TYPE_EXTERNAL,
             othersWalletAccountId: account.id,
-            shouldCommit: () => generation === connectGenerationRef.current,
+            shouldCommit: isCurrentConnection,
           },
         );
-        if (generation !== connectGenerationRef.current) return false;
+        if (!isCurrentConnection()) return false;
         // Atomically drop OnboardingModal (the wallet-add sub-page sits
         // inside it) in one reset dispatch. Avoids the popStack() animated
         // dismiss that causes the iOS RNSScreenStack window=NIL retry storm,
@@ -210,8 +237,9 @@ export function useConnectExternalWallet() {
         // Swap, Perp, etc.) the user may have come from.
         resetOnboardingModal();
         await timerUtils.wait(150);
-        if (generation !== connectGenerationRef.current) return false;
+        if (!isCurrentConnection()) return false;
         await dialogRef.current?.close();
+        if (!isCurrentConnection()) return false;
 
         let finalConnectionInfo: IExternalConnectionInfo;
         try {
@@ -288,16 +316,20 @@ export function useConnectExternalWallet() {
         }
       }
 
-      const connected = await connectToWallet(connectionInfo, {
-        allowEmptyAuthorizedAddresses: true,
-        suppressDeniedToast: true,
-        skipDisconnectConnector: true,
-        webKeylessPendingLogin,
-      });
+      const connected = await connectToWallet(
+        connectionInfo,
+        {
+          allowEmptyAuthorizedAddresses: true,
+          suppressDeniedToast: true,
+          skipDisconnectConnector: true,
+          webKeylessPendingLogin,
+        },
+        keylessWebPendingLoginCache.captureKeylessLoginGuard(),
+      );
 
       if (connected) {
         keylessWebPendingLoginCache.clearKeylessPendingLogin({
-          nonce: webKeylessPendingLogin?.nonce,
+          nonce: webKeylessPendingLogin?.nonce ?? options?.nonce,
         });
       }
 

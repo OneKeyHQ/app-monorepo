@@ -8,6 +8,11 @@ import type {
   IDBWallet,
 } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
+import type {
+  IKeylessMigrationMissingAddressesSummary,
+  IMigrationExecutionRequest,
+  IMigrationScanScope,
+} from '@onekeyhq/shared/types/keylessMigration';
 
 export enum EAccountManagerStacksRoutes {
   AccountSelectorStack = 'AccountSelectorStack',
@@ -18,6 +23,15 @@ export enum EAccountManagerStacksRoutes {
   PageResolveSameWallets = 'PageResolveSameWallets',
   BotWalletManager = 'BotWalletManager',
   PrivacyNetworks = 'PrivacyNetworks',
+  KeylessMigrationSourceAccounts = 'KeylessMigrationSourceAccounts',
+  KeylessMigrationTargetSetup = 'KeylessMigrationTargetSetup',
+  KeylessMigrationTargetAccount = 'KeylessMigrationTargetAccount',
+  KeylessMigrationNetworks = 'KeylessMigrationNetworks',
+  KeylessMigrationAddressSetup = 'KeylessMigrationAddressSetup',
+  KeylessMigrationScanning = 'KeylessMigrationScanning',
+  KeylessMigrationPreview = 'KeylessMigrationPreview',
+  KeylessMigrationPreTransfer = 'KeylessMigrationPreTransfer',
+  KeylessMigrationProgress = 'KeylessMigrationProgress',
 }
 
 export type IAccountSelectorRouteParamsExtraConfig = {
@@ -71,5 +85,80 @@ export type IAccountManagerStacksParamList = {
     walletId: string;
     // Set when opened from one chain's token page: show only that chain.
     networkId?: string;
+  };
+  [EAccountManagerStacksRoutes.KeylessMigrationSourceAccounts]: {
+    sourceWalletId: string;
+    selectedWalletId?: string | null;
+    selectedAccountIdsByWallet?: Record<string, string | null>;
+  };
+  [EAccountManagerStacksRoutes.KeylessMigrationTargetSetup]: {
+    sourceWalletId: string;
+    sourceIndexedAccountIds?: string[];
+  };
+  [EAccountManagerStacksRoutes.KeylessMigrationTargetAccount]: {
+    sourceWalletId: string;
+    sourceIndexedAccountIds?: string[];
+    targetWalletId: string;
+    targetWalletName?: string;
+  };
+  [EAccountManagerStacksRoutes.KeylessMigrationNetworks]: {
+    sourceWalletId: string;
+    sourceIndexedAccountIds?: string[];
+    targetWalletId: string;
+    targetIndexedAccountId?: string;
+    targetWalletName?: string;
+  };
+  [EAccountManagerStacksRoutes.KeylessMigrationAddressSetup]: {
+    sourceWalletId: string;
+    sourceIndexedAccountIds?: string[];
+    networkIds: string[];
+    targetWalletId: string;
+    targetIndexedAccountId?: string;
+    initialMissingSummary?: IKeylessMigrationMissingAddressesSummary;
+  };
+  [EAccountManagerStacksRoutes.KeylessMigrationScanning]: {
+    sourceWalletId: string;
+    sourceIndexedAccountIds?: string[];
+    networkIds: string[];
+    fullNetworkIds?: string[];
+    scanRemainingOnly?: boolean;
+    targetWalletId: string;
+    targetIndexedAccountId?: string;
+    skipAutoCreateMissingAccounts?: boolean;
+    mergeWithPreviousScan?: boolean;
+    excludedItemIds?: string[];
+  };
+  [EAccountManagerStacksRoutes.KeylessMigrationPreview]: {
+    nativeConfirmation?: IMigrationExecutionRequest['nativeConfirmation'];
+    sourceWalletId: string;
+    sourceIndexedAccountIds?: string[];
+    networkIds?: string[];
+    targetWalletId: string;
+    targetIndexedAccountId?: string;
+    planId: string;
+    remainingNetworkIds?: string[];
+    hasFailedScans?: boolean;
+  };
+  [EAccountManagerStacksRoutes.KeylessMigrationPreTransfer]: {
+    nativeConfirmation?: IMigrationExecutionRequest['nativeConfirmation'];
+    planId: string;
+    afterSimulation?: { includeNativeGasSweep: boolean };
+    retryAfterFeeChange?: boolean;
+    sourceWalletId: string;
+    sourceIndexedAccountIds?: string[];
+    networkIds?: string[];
+    targetWalletId: string;
+    targetIndexedAccountId?: string;
+    remainingNetworkIds?: string[];
+    acknowledgedSkippedUnsupportedCount?: number;
+    acknowledgedSkippedInsufficientGasCount?: number;
+  };
+  [EAccountManagerStacksRoutes.KeylessMigrationProgress]: IMigrationScanScope & {
+    planId: string;
+    signOnly: boolean;
+    sourceWalletId: string;
+    targetWalletId: string;
+    targetIndexedAccountId?: string;
+    includeNativeGasSweep: boolean;
   };
 };

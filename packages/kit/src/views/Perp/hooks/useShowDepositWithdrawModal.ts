@@ -9,12 +9,18 @@ import { useIntl } from 'react-intl';
 import { useInTabDialog, useMedia } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import {
+  blockIfKeylessSunset,
+  getKeylessDestinationWalletId,
+} from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import {
+  type IPerpsActiveAccountAtom,
   perpsActiveAccountAtom,
   perpsCommonConfigPersistAtom,
   usePerpsActiveAccountAtom,
   usePerpsCommonConfigPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { TPerpDepositEntrySource } from '@onekeyhq/shared/src/logger/scopes/perp/type';
@@ -33,6 +39,45 @@ import {
 import { usePerpsTradingUiMode } from './usePerpsTradingUiMode';
 
 type IPerpsDepositWithdrawActionType = 'deposit' | 'withdraw';
+
+function getCurrentPerpsAccount() {
+  return jotaiDefaultStore.get(perpsActiveAccountAtom.atom());
+}
+
+// Re-read the active account after async phase checks. An open menu or form
+// must never authorize a deposit on behalf of a newly selected account.
+export async function blockPerpsDeposit(
+  selected: IPerpsActiveAccountAtom = getCurrentPerpsAccount(),
+) {
+  const current = getCurrentPerpsAccount();
+  if (isUnifoldDepositAccountDisabled(current.accountId)) return true;
+  const walletId =
+    getKeylessDestinationWalletId(selected) ??
+    getKeylessDestinationWalletId(current);
+  if (walletId && (await blockIfKeylessSunset({ walletId }))) return true;
+  const latest = getCurrentPerpsAccount();
+  return (
+    latest.accountId !== selected.accountId ||
+    latest.indexedAccountId !== selected.indexedAccountId ||
+    latest.accountAddress?.toLowerCase() !==
+      selected.accountAddress?.toLowerCase()
+  );
+}
+
+export function getPerpsDepositConfirmGuards(
+  selected: IPerpsActiveAccountAtom,
+) {
+  const checkDeposit = async () => {
+    if (await blockPerpsDeposit(selected)) {
+      throw new BeforeSendAbortError(
+        'Perps deposit is no longer available',
+        () => true,
+      );
+    }
+  };
+  // Confirmation and fee review can each outlive the selected account or phase.
+  return { onBeforePreActions: checkDeposit, onBeforeSend: checkDeposit };
+}
 
 function isUnifoldDepositFeatureEnabled(remoteEnabled: boolean | undefined) {
   return remoteEnabled === true;
@@ -85,9 +130,7 @@ export function useShowUnifoldDepositTracker() {
     }
     const { perpConfigCommon: latestPerpConfigCommon } =
       await perpsCommonConfigPersistAtom.get();
-    const latestActiveAccount = jotaiDefaultStore.get(
-      perpsActiveAccountAtom.atom(),
-    );
+    const latestActiveAccount = getCurrentPerpsAccount();
     const latestSafeRecipient = getSafeUnifoldRecipient({
       recipient: latestActiveAccount.accountAddress,
       activeAccountAddress: latestActiveAccount.accountAddress,
@@ -131,25 +174,32 @@ export function useShowDepositWithdrawModal(
   const depositMenuPage =
     hostKey && ownerKey && !enclosingOverlay ? dialogInTab : undefined;
   const [activeAccount] = usePerpsActiveAccountAtom();
+  // Existing disabled buttons swallow taps. Keep the Keyless check in the
+  // press handler so every entry can explain why deposits are unavailable.
   const isDepositDisabled = useMemo(
     () => isUnifoldDepositAccountDisabled(activeAccount.accountId),
     [activeAccount.accountId],
   );
-  const getLatestDepositDisabled = useCallback(() => {
-    const latestActiveAccount = jotaiDefaultStore.get(
-      perpsActiveAccountAtom.atom(),
-    );
-    return isUnifoldDepositAccountDisabled(latestActiveAccount.accountId);
-  }, []);
 
   const openDepositWithdrawForm = useCallback(
-    async (actionType: IPerpsDepositWithdrawActionType = 'deposit') => {
-      if (actionType === 'deposit' && getLatestDepositDisabled()) {
+    async (
+      actionType: IPerpsDepositWithdrawActionType,
+      selectedAccount?: IPerpsActiveAccountAtom,
+    ) => {
+      if (
+        actionType === 'deposit' &&
+        (await blockPerpsDeposit(selectedAccount))
+      ) {
         return;
       }
       if (gtMd) {
         const { showDepositWithdrawDialog } =
           await loadPerpsDepositWithdrawModal();
+        if (
+          actionType === 'deposit' &&
+          (await blockPerpsDeposit(selectedAccount))
+        )
+          return;
         await showDepositWithdrawDialog(
           {
             actionType,
@@ -165,35 +215,22 @@ export function useShowDepositWithdrawModal(
         });
       }
     },
-    [
-      gtMd,
-      getLatestDepositDisabled,
-      dialogInTab,
-      intl,
-      navigation,
-      tradingUiMode,
-    ],
+    [gtMd, dialogInTab, intl, navigation, tradingUiMode],
   );
 
   const showModal = useCallback(
     async (actionType: IPerpsDepositWithdrawActionType = 'deposit') => {
-      if (actionType === 'deposit' && getLatestDepositDisabled()) {
-        return;
-      }
       if (actionType !== 'deposit') {
         await openDepositWithdrawForm(actionType);
         return;
       }
 
+      const selectedAccount = getCurrentPerpsAccount();
+      if (await blockPerpsDeposit(selectedAccount)) return;
+
       // Persisted atoms must be read through the async accessor: the raw
       // store read can still hold the pre-hydration value.
       const { perpConfigCommon } = await perpsCommonConfigPersistAtom.get();
-      const selectedAccount = jotaiDefaultStore.get(
-        perpsActiveAccountAtom.atom(),
-      );
-      if (isUnifoldDepositAccountDisabled(selectedAccount.accountId)) {
-        return;
-      }
       const safeRecipient = getSafeUnifoldRecipient({
         recipient: selectedAccount.accountAddress,
         activeAccountAddress: selectedAccount.accountAddress,
@@ -202,7 +239,7 @@ export function useShowDepositWithdrawModal(
         perpConfigCommon?.unifoldDepositEnabled,
       );
       if (!isUnifoldDepositEnabled || !safeRecipient) {
-        await openDepositWithdrawForm(actionType);
+        await openDepositWithdrawForm(actionType, selectedAccount);
         return;
       }
 
@@ -211,6 +248,7 @@ export function useShowDepositWithdrawModal(
         showUnifoldTransferDialog,
         showUnifoldTrackerDialog,
       } = await loadPerpsUnifoldDepositModals();
+      if (await blockPerpsDeposit(selectedAccount)) return;
       const walletName = accountUtils.isExternalAccount({
         accountId: selectedAccount.accountId ?? '',
       })
@@ -230,13 +268,18 @@ export function useShowDepositWithdrawModal(
         intl,
         walletName,
         showTrackerAction: false,
-        onAction: (action) => {
+        onAction: async (action) => {
+          if (
+            action !== 'tracker' &&
+            (await blockPerpsDeposit(selectedAccount))
+          )
+            return;
           if (action === 'onekey') {
             defaultLogger.perp.deposit.perpDepositMethodSelect({
               ...analyticsContext,
               depositMethod: 'connectedWallet',
             });
-            void openDepositWithdrawForm('deposit');
+            await openDepositWithdrawForm('deposit', selectedAccount);
             return;
           }
           if (action === 'transfer') {
@@ -290,7 +333,6 @@ export function useShowDepositWithdrawModal(
       defaultLogger.perp.deposit.perpDepositMethodPanelView(analyticsContext);
     },
     [
-      getLatestDepositDisabled,
       openDepositWithdrawForm,
       depositMenuPage,
       entrySource,

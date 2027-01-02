@@ -12,7 +12,6 @@ import { useCopyAddressWithDeriveType } from '@onekeyhq/kit/src/hooks/useCopyAcc
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
-import { shouldBlockBotWalletCopyAddress } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -49,19 +48,14 @@ export function WalletActionCopy({ onClose }: { onClose: () => void }) {
 
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
-      walletId: wallet?.id,
-    },
-  );
-  const isCopyBlocked = shouldBlockBotWalletCopyAddress({
-    isBotWallet,
-    isBotWalletDeactivated,
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: wallet?.id,
   });
+  const isCopyBlocked = !!blockReason;
 
   const handleCopyAddress = useCallback(async () => {
-    if (isCopyBlocked) {
-      showBotWalletDisabledToast('copyAddress');
+    if (blockReason) {
+      showBotWalletDisabledToast('copyAddress', blockReason);
       return;
     }
     if (
@@ -165,8 +159,8 @@ export function WalletActionCopy({ onClose }: { onClose: () => void }) {
     account?.address,
     indexedAccount?.id,
     copyAddressWithDeriveType,
+    blockReason,
     deriveInfoItems,
-    isCopyBlocked,
   ]);
 
   return (

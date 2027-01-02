@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 
 import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
@@ -13,15 +13,14 @@ import {
 } from '@onekeyhq/components';
 import { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import type { IOnboardingParamListV2 } from '@onekeyhq/shared/src/routes';
-import { EOnboardingPagesV2 } from '@onekeyhq/shared/src/routes';
+import type {
+  EOnboardingPagesV2,
+  IOnboardingParamListV2,
+} from '@onekeyhq/shared/src/routes';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
-import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
-import { useKeylessWalletFeatureIsEnabled } from '../../../components/KeylessWallet/useKeylessWallet';
-import useAppNavigation from '../../../hooks/useAppNavigation';
+import { useKeylessSunset } from '../../../components/KeylessWallet/useKeylessSunset';
 import {
   OnboardingHeading,
   OnboardingIconBadge,
@@ -31,10 +30,12 @@ import {
   OnboardingSidebar,
 } from '../components/Layout';
 import { useAutoStartKeylessProvider } from '../hooks/useAutoStartKeylessProvider';
+import { useCreateSeedPhraseWallet } from '../hooks/useCreateSeedPhraseWallet';
 import { useKeylessLocalExistenceLogin } from '../hooks/useKeylessLocalExistenceLogin';
 import { OnboardingTestIDs } from '../testIDs';
 
 import { KeylessOnboardingDebugPanel } from './KeylessOnboardingDebugPanel';
+import OneKeyIDLoginPage from './OneKeyIDLoginPage';
 
 import type { RouteProp } from '@react-navigation/core';
 
@@ -62,7 +63,6 @@ const bullets: ReadonlyArray<{
 
 function CreateNewWallet() {
   const intl = useIntl();
-  const navigation = useAppNavigation();
   const route =
     useRoute<
       RouteProp<IOnboardingParamListV2, EOnboardingPagesV2.CreateNewWallet>
@@ -70,10 +70,12 @@ function CreateNewWallet() {
 
   const autoLoginKeylessProvider = route?.params?.autoLoginKeylessProvider;
   const autoConnectNonce = route?.params?.autoConnectNonce;
+  const { canCreate: isKeylessWalletEnabled, canRecover } = useKeylessSunset();
   const isWebKeylessSidePanelMode = Boolean(
-    route?.params?.fromExt && autoLoginKeylessProvider,
+    isKeylessWalletEnabled &&
+    route?.params?.fromExt &&
+    autoLoginKeylessProvider,
   );
-  const isKeylessWalletEnabled = useKeylessWalletFeatureIsEnabled();
   const [isResetMode, setIsResetMode] = useState(false);
 
   const {
@@ -87,34 +89,12 @@ function CreateNewWallet() {
     onResetModeChange: setIsResetMode,
   });
 
-  const handleCreateSeedPhraseWallet = useCallback(async () => {
-    const mnemonic = await backgroundApiProxy.serviceAccount.generateMnemonic();
-    const encodedMnemonic =
-      await backgroundApiProxy.servicePassword.encodeSensitiveText({
-        text: mnemonic,
-      });
-    const hasCachedPassword =
-      await backgroundApiProxy.servicePassword.hasCachedPassword();
-    if (hasCachedPassword) {
-      navigation.push(EOnboardingPagesV2.FinalizeWalletSetup, {
-        mnemonic: encodedMnemonic,
-        isWalletBackedUp: false,
-      });
-      defaultLogger.account.wallet.onboard({ onboardMethod: 'createWallet' });
-      return;
-    }
-    navigation.push(EOnboardingPagesV2.CreatePasscode, {
-      mnemonic: encodedMnemonic,
-      isWalletBackedUp: false,
-    });
-  }, [navigation]);
+  const handleCreateSeedPhraseWallet = useCreateSeedPhraseWallet();
 
   useAutoStartKeylessProvider({
     autoStartProvider: autoLoginKeylessProvider,
     autoStartTriggerKey: autoConnectNonce,
-    enabled:
-      (isKeylessWalletEnabled || isWebKeylessSidePanelMode) &&
-      !enableKeylessWalletLoading,
+    enabled: isKeylessWalletEnabled && !enableKeylessWalletLoading,
     onGoogleLogin: handleGoogleLogin,
     onAppleLogin: handleAppleLogin,
   });
@@ -177,6 +157,7 @@ function CreateNewWallet() {
           {!md && isKeylessWalletEnabled ? <OnboardingOrDivider /> : null}
           <OnboardingIconButton
             testID={OnboardingTestIDs.createNewWalletSeedPhraseBtn}
+            variant={isKeylessWalletEnabled ? 'secondary' : 'primary'}
             icon="SecretPhraseOutline"
             onPress={handleCreateSeedPhraseWallet}
           >
@@ -195,10 +176,20 @@ function CreateNewWallet() {
     </YStack>
   );
 
+  // Websites open this page to sign in with Google or Apple. Once creating is
+  // turned off, that can only mean signing in to an existing wallet.
+  if (!isKeylessWalletEnabled && canRecover && autoLoginKeylessProvider) {
+    return <OneKeyIDLoginPage />;
+  }
+
   // A phone-class window pins the actions under a scrolling page: a long
   // locale on a short screen used to push the last button off a fixed page.
   return (
-    <OnboardingPage scrollable={md} footer={md ? actions : undefined}>
+    <OnboardingPage
+      scrollable={md}
+      footer={md ? actions : undefined}
+      narrow={!isKeylessWalletEnabled}
+    >
       <OnboardingHeading>
         {intl.formatMessage({
           id: ETranslations.onboarding_create_new_wallet,

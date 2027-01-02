@@ -2,7 +2,7 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 export type IBotWalletNameBadge = {
   key: 'deactivated';
-  label: '已停用';
+  label: string;
   tone: 'subdued' | 'caution';
 };
 

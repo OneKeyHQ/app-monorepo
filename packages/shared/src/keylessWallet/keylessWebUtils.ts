@@ -6,6 +6,29 @@ import {
   KEYLESS_WEB_OPEN_SIDE_PANEL_MESSAGE_TYPE,
 } from './keylessWebTypes';
 
+// Web runs the UI and background in one JS runtime. Keep the live login
+// check here for the duration of the write and send only its ID over RPC.
+const loginGuards = new Map<number, () => boolean>();
+let nextLoginId = 0;
+
+export async function withKeylessWebLoginGuard<T>(
+  isCurrent: () => boolean,
+  save: (loginId: number) => Promise<T>,
+): Promise<T> {
+  nextLoginId += 1;
+  const loginId = nextLoginId;
+  loginGuards.set(loginId, isCurrent);
+  try {
+    return await save(loginId);
+  } finally {
+    loginGuards.delete(loginId);
+  }
+}
+
+export function isKeylessWebLoginCurrent(loginId: number): boolean {
+  return loginGuards.get(loginId)?.() ?? false;
+}
+
 export function isKeylessWebConnectAlertMessage(
   payload: unknown,
 ): payload is IKeylessWebConnectAlertMessage {

@@ -1291,6 +1291,7 @@ export interface IPerpsUnifoldTerminalDelivery {
 
 export interface IPerpsUnifoldActiveRecipientState {
   accountAddress: IHex | null;
+  isKeyless?: boolean;
 }
 
 export const { target: perpsUnifoldActiveRecipientAtom } =

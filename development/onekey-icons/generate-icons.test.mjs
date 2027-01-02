@@ -597,11 +597,15 @@ test('web assetUrls provider resolves sidebar symbols synchronously and preserve
     sameOriginProvider.iconResourceHref('EmptyNftIllus'),
     'https://app.onekey.so/static/js/assets/EmptyNftIllus.svg#onekey-EmptyNftIllus',
   );
-  // The icons that carry an alert's severity never wait for a download.
+  // The icons that carry an alert's severity or wallet avatar corner badges
+  // never wait for a download.
   for (const name of [
+    'AppleBrand',
+    'BotIllus',
     'CheckRadioOutline',
     'ErrorOutline',
     'ErrorSolid',
+    'GoogleIllus',
     'InfoCircleOutline',
   ])
     assert.equal(sameOriginProvider.iconResourceHref(name), `#onekey-${name}`);

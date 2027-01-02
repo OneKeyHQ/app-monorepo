@@ -42,12 +42,10 @@ function WalletActionBuyMain({
     fiatCryptoType: 'sell',
   });
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
-      walletId: wallet?.id,
-    },
-  );
-  const isAddMoneyBlockedByBotWallet = isBotWallet && isBotWalletDeactivated;
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: wallet?.id,
+  });
+  const isAddMoneyBlockedByBotWallet = !!blockReason;
 
   const shouldOpenSellForBotWallet =
     !customization?.onPress && isAddMoneyBlockedByBotWallet && isSellSupported;
@@ -76,8 +74,8 @@ function WalletActionBuyMain({
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
 
   const handleBuyToken = useCallback(async () => {
-    if (isAddMoneyBlockedByBotWallet && !shouldOpenSellForBotWallet) {
-      showBotWalletDisabledToast('addMoney');
+    if (blockReason && !shouldOpenSellForBotWallet) {
+      showBotWalletDisabledToast('addMoney', blockReason);
       return;
     }
     if (isBuyAndSellDisabled) return;
@@ -105,7 +103,7 @@ function WalletActionBuyMain({
       handleBuyFiatCrypto({});
     }
   }, [
-    isAddMoneyBlockedByBotWallet,
+    blockReason,
     shouldOpenSellForBotWallet,
     isBuyAndSellDisabled,
     handleBuyFiatCrypto,

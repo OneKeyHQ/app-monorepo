@@ -34,7 +34,6 @@ import {
   useSelectedAccount,
 } from '../../states/jotai/contexts/accountSelector';
 import { showBotWalletDisabledToast } from '../../utils/botWalletDisabledToast';
-import { shouldBlockBotWalletCopyAddress } from '../../utils/botWalletStatusUtils';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '../LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 
 import {
@@ -103,18 +102,13 @@ const AllNetworkAccountSelector = ({
     useAllNetworkCopyAddressHandler({
       activeAccount,
     });
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
-      walletId: activeAccount?.wallet?.id,
-    },
-  );
-  const isCopyDisabled = shouldBlockBotWalletCopyAddress({
-    isBotWallet,
-    isBotWalletDeactivated,
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: activeAccount?.wallet?.id,
   });
+  const isCopyDisabled = !!blockReason;
   const handleCopyAddress = useCallback(async () => {
-    if (isCopyDisabled) {
-      showBotWalletDisabledToast('copyAddress');
+    if (blockReason) {
+      showBotWalletDisabledToast('copyAddress', blockReason);
       return;
     }
 
@@ -140,7 +134,7 @@ const AllNetworkAccountSelector = ({
     activeAccount?.dbAccount?.id,
     activeAccount?.wallet?.id,
     handleAllNetworkCopyAddress,
-    isCopyDisabled,
+    blockReason,
   ]);
 
   if (!isAllNetworkEnabled) {
@@ -302,18 +296,13 @@ export function AccountSelectorActiveAccountHome({
   const navigation =
     useAppNavigation<IPageNavigationProp<IModalReceiveParamList>>();
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
-      walletId: wallet?.id,
-    },
-  );
-  const isCopyDisabled = shouldBlockBotWalletCopyAddress({
-    isBotWallet,
-    isBotWalletDeactivated,
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: wallet?.id,
   });
+  const isCopyDisabled = !!blockReason;
   const handleAllNetworkCopyAddressOnPress = useCallback(async () => {
-    if (isCopyDisabled) {
-      showBotWalletDisabledToast('copyAddress');
+    if (blockReason) {
+      showBotWalletDisabledToast('copyAddress', blockReason);
       return;
     }
     if (
@@ -329,7 +318,7 @@ export function AccountSelectorActiveAccountHome({
     account?.id,
     activeAccount?.dbAccount?.id,
     handleAllNetworkCopyAddress,
-    isCopyDisabled,
+    blockReason,
     wallet?.id,
   ]);
 
@@ -348,13 +337,8 @@ export function AccountSelectorActiveAccountHome({
       return;
     }
 
-    if (
-      shouldBlockBotWalletCopyAddress({
-        isBotWallet,
-        isBotWalletDeactivated,
-      })
-    ) {
-      showBotWalletDisabledToast('copyAddress');
+    if (blockReason) {
+      showBotWalletDisabledToast('copyAddress', blockReason);
       return;
     }
 
@@ -449,8 +433,7 @@ export function AccountSelectorActiveAccountHome({
     network,
     vaultSettings?.mergeDeriveAssetsEnabled,
     wallet,
-    isBotWallet,
-    isBotWalletDeactivated,
+    blockReason,
   ]);
 
   useShortcutsOnRouteFocused(

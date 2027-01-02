@@ -21,6 +21,7 @@ import type {
   IFeeInfoUnit,
   IServerBatchEstimateFeeResponse,
 } from '@onekeyhq/shared/types/fee';
+import { KEYLESS_MIGRATION_SUBSIDY_SCENARIO } from '@onekeyhq/shared/types/keylessMigration';
 import type {
   ISubsidyHistory,
   ISubsidyHistoryParams,
@@ -213,7 +214,8 @@ class ServiceGas extends ServiceBase {
       devSettingsPersistAtom.get(),
     ]);
     if (
-      useGasAccountByDefault === false ||
+      (useGasAccountByDefault === false &&
+        scenario !== KEYLESS_MIGRATION_SUBSIDY_SCENARIO) ||
       !getDevSettingsSwapGasAccountApproveSequenceEnabled(devSettings)
     ) {
       return undefined;
@@ -327,7 +329,10 @@ class ServiceGas extends ServiceBase {
     // downstream code naturally falls back to user-paid.
     const { useGasAccountByDefault, currencyInfo } =
       await settingsPersistAtom.get();
-    if (useGasAccountByDefault === false) {
+    if (
+      useGasAccountByDefault === false &&
+      rest.scenario !== KEYLESS_MIGRATION_SUBSIDY_SCENARIO
+    ) {
       rest.gasAccountEnabled = false;
     }
 
@@ -420,6 +425,14 @@ class ServiceGas extends ServiceBase {
       gasAccountQuote: feeInfo.gasAccountQuote,
       gasAccountScenarioReason: feeInfo.gasAccountScenarioReason,
       gasAccountSkipReason: feeInfo.gasAccountSkipReason,
+      ...('tronResourceRental' in feeInfo &&
+      (feeInfo as { tronResourceRental?: unknown }).tronResourceRental !==
+        undefined
+        ? {
+            tronResourceRental: (feeInfo as { tronResourceRental?: unknown })
+              .tronResourceRental,
+          }
+        : {}),
     };
 
     // Since FIL's fee structure is similar to EIP1559, map FIL fees to EIP1559 format to reuse related logic

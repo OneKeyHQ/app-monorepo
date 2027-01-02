@@ -105,7 +105,7 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   ) => ({ result: options?.initResult, isLoading: false, run: jest.fn() }),
 }));
 jest.mock('@onekeyhq/kit/src/utils/botWalletAccountUtils', () => ({
-  isAddressOwnedByDeactivatedBotWallet: async () => false,
+  getDeactivatedWalletReasonForAddress: async () => undefined,
 }));
 jest.mock('@onekeyhq/kit/src/utils/botWalletDisabledToast', () => ({
   showBotWalletDisabledToast: jest.fn(),

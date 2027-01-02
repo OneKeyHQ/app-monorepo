@@ -1,4 +1,9 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import {
+  blockIfKeylessSunset,
+  getKeylessDestinationWalletId,
+} from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { canUseHeadless } from '@onekeyhq/shared/src/modules3rdParty/onramper/canUseHeadless';
@@ -9,12 +14,14 @@ import { createTimeoutPromise } from '@onekeyhq/shared/src/utils/promiseUtils';
 import type {
   EHeadlessBuyEntry,
   IFiatCryptoToken,
+  IGenerateWidgetUrlWithAccountId,
 } from '@onekeyhq/shared/types/fiatCrypto';
 
 export type ITryOpenHeadlessBuyParams = {
   networkId: string;
   tokenAddress: string;
   accountId?: string;
+  walletId?: string;
   // Provided when navigating from the token list; direct-buy entries omit it and
   // the token is resolved from the cached list.
   token?: IFiatCryptoToken;
@@ -25,6 +32,30 @@ export type ITryOpenHeadlessBuyParams = {
   // Launching surface — analytics only.
   entryFrom: EHeadlessBuyEntry;
 };
+
+// Undefined consumes the action. An ordinary empty URL still uses the
+// caller's existing error or fallback UI.
+export async function getFiatCryptoWidget({
+  walletId,
+  ...params
+}: IGenerateWidgetUrlWithAccountId & { walletId?: string }) {
+  const destination = { walletId, accountId: params.accountId };
+  const isKeylessBuy =
+    params.type === 'buy' && getKeylessDestinationWalletId(destination);
+  try {
+    const result =
+      await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl(params);
+    if (params.type === 'buy' && result.blockedByKeylessSunset) {
+      showBotWalletDisabledToast('addMoney', 'keylessSunset');
+      return;
+    }
+    if (isKeylessBuy && (await blockIfKeylessSunset(destination))) return;
+    return result;
+  } catch (error) {
+    if (isKeylessBuy && (await blockIfKeylessSunset(destination))) return;
+    throw error;
+  }
+}
 
 type IEntryDecision = Parameters<
   typeof defaultLogger.fiatCrypto.onramper.entryDecided
@@ -100,10 +131,8 @@ function logEntryDecision(
   });
 }
 
-// The single choke point for every buy entry. Returns true if it navigated to
-// the native Headless buy page (the caller must stop); returns false when the
-// native path isn't available, so the caller runs its existing web-widget flow
-// unchanged. Buy-only — sell always stays on the web widget.
+// Returns true when the tap was handled (native navigation or a policy block).
+// Only false allows the caller to fall back to the web widget.
 //
 // Spliced in ahead of `generateWidgetUrl` at every buy entry — keep this list
 // in sync when adding an 8th: ActionBuy's openFiatCryptoWidget (also serves
@@ -121,6 +150,8 @@ export async function tryOpenHeadlessBuy(
     tokenFetchedAt,
     entryFrom,
   } = params;
+  const keylessWalletId = getKeylessDestinationWalletId(params);
+  if (keylessWalletId && (await blockIfKeylessSunset(params))) return true;
   if (!canUseHeadless()) {
     logEntryDecision(params, 'headlessUnavailable');
     return false;
@@ -151,6 +182,10 @@ export async function tryOpenHeadlessBuy(
         ? undefined
         : HEADLESS_BUY_ROW_RECHECK_TIMEOUT_MS,
     );
+    // Revalidate before acting on either a native result or a fallback.
+    if (keylessWalletId && (await blockIfKeylessSunset(params))) {
+      return true;
+    }
     if (lookup.answered) {
       resolvedToken = lookup.token;
       tokenSource = 'lookup';

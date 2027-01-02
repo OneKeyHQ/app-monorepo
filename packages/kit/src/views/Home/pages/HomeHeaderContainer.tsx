@@ -17,6 +17,7 @@ import {
   useAccountSelectorSceneInfo,
   useActiveAccount,
 } from '../../../states/jotai/contexts/accountSelector';
+import { KeylessSunsetHomeBanner } from '../../KeylessMigration/KeylessSunsetHomeBanner';
 import { HomeHeaderGesture } from '../components/HomeHeaderGesture';
 import { onHomePageRefresh } from '../components/PullToRefresh';
 import { WalletActions } from '../components/WalletActions';
@@ -281,6 +282,7 @@ function BaseHomeHeaderContainer({ layout }: IHomeHeaderContainerProps) {
           a fresh install + first import. The visual hide on
           zero-balance / not-backed-up still works via the `hidden`
           prop. */}
+      <KeylessSunsetHomeBanner />
       <WalletBanner hidden={!shouldShowBanner} />
     </HeaderFrame>
   );

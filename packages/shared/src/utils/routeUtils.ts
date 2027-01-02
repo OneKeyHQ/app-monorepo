@@ -343,6 +343,8 @@ export const buildAllowList = (
 
   if (platformEnv.isDev) {
     Object.values(EGalleryRoutes).forEach((pageName) => {
+      // The migration preview opens over the current page in FullScreenPush.
+      if (pageName === EGalleryRoutes.ComponentKeylessMigration) return;
       rules[pagePath`${ERootRoutes.Main}${ETabRoutes.Developer}${pageName}`] = {
         showUrl: true,
         showParams: true,

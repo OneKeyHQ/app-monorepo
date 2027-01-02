@@ -2,6 +2,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import type { IPro2FirmwareUpdateTarget } from '@onekeyhq/shared/types/device';
 import type { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
+import type { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import { EAtomNames } from '../atomNames';
 import { globalAtom } from '../utils';
@@ -81,6 +82,8 @@ export interface IDevSettings {
   allowDeleteKeylessKey?: boolean;
   // show Keyless-related debug dialogs/logs in UI (dev only)
   enableKeylessDebugInfo?: boolean;
+  // Override remote KEYLESS_SUNSET_CONFIG phase in dev mode ('remote' follows server)
+  keylessSunsetPhaseOverride?: EKeylessSunsetPhase | 'remote';
   // enable BotWallet management entry for Keyless wallet
   enableBotWalletFeature?: boolean;
 

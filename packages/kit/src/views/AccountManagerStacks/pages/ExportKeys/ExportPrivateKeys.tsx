@@ -25,10 +25,16 @@ import {
   ControlledNetworkSelectorTrigger,
 } from '@onekeyhq/kit/src/components/AccountSelector';
 import { DeriveTypeSelectorFormField } from '@onekeyhq/kit/src/components/AccountSelector/DeriveTypeSelectorTrigger';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import useRecoveryPhraseProtected from '@onekeyhq/kit/src/hooks/useRecoveryPhraseProtected';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import {
+  blockIfKeylessSunset,
+  getKeylessDestinationWalletId,
+} from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { getRetiredPresetNetwork } from '@onekeyhq/shared/src/config/presetNetworks';
@@ -94,6 +100,12 @@ function ExportPrivateKeysPage({
 
   const [secureEntry, setSecureEntry] = useState(true);
   const clipboard = useClipboard();
+  const keylessWalletId = getKeylessDestinationWalletId({
+    walletId: indexedAccount?.walletId,
+    accountId: account?.id,
+    indexedAccountId: indexedAccount?.id,
+  });
+  const blocked = useKeylessSunset().isSunset && !!keylessWalletId;
 
   const isImportedAccount = useMemo(
     () =>
@@ -212,6 +224,8 @@ function ExportPrivateKeysPage({
           });
         if (key) {
           form.setValue('rawKeyContent', key);
+        } else if (keylessWalletId) {
+          showBotWalletDisabledToast('export', 'keylessSunset');
         }
       } catch (error) {
         const ignoreErrorClasses: Array<EOneKeyErrorClassNames | undefined> = [
@@ -228,7 +242,7 @@ function ExportPrivateKeysPage({
         throw error;
       }
     },
-    [accountName, exportType, form, isHdAccount, reset],
+    [accountName, exportType, form, isHdAccount, keylessWalletId, reset],
   );
   const generateKeyDebounced = useDebouncedCallback(generateKey, 600);
 
@@ -252,6 +266,27 @@ function ExportPrivateKeysPage({
     ],
   );
 
+  // A key revealed before sunset may already be cached in the open form.
+  const getKeyForAction = useCallback(async () => {
+    if (blocked) {
+      showBotWalletDisabledToast('export', 'keylessSunset');
+      return;
+    }
+    const cached = form.getValues('rawKeyContent');
+    if (!cached || cached === SECURE_ENTRY_PLACEHOLDER) {
+      await refreshKey({ noDebouncedCall: true });
+    }
+    if (!form.getValues('rawKeyContent')) return;
+    if (
+      keylessWalletId &&
+      (await blockIfKeylessSunset({ walletId: keylessWalletId }, 'export'))
+    ) {
+      reset();
+      return;
+    }
+    return form.getValues('rawKeyContent');
+  }, [blocked, form, keylessWalletId, refreshKey, reset]);
+
   const actions: IPropsWithTestId<{
     iconName?: IKeyOfIcons;
     onPress?: () => void;
@@ -262,15 +297,10 @@ function ExportPrivateKeysPage({
         testID: 'account-key-show-btn',
         iconName: secureEntry ? 'EyeOutline' : 'EyeOffOutline',
         onPress: async () => {
-          const rawKeyValue = form.getValues('rawKeyContent') || '';
-          if (!rawKeyValue || rawKeyValue === SECURE_ENTRY_PLACEHOLDER) {
-            await refreshKey({ noDebouncedCall: true });
-          }
-          const nextSecureEntry = !secureEntry;
-          if (nextSecureEntry) {
+          if (!secureEntry) {
             reset();
-          } else {
-            setSecureEntry(nextSecureEntry);
+          } else if (await getKeyForAction()) {
+            setSecureEntry(false);
           }
         },
       },
@@ -278,11 +308,8 @@ function ExportPrivateKeysPage({
         iconName: 'Copy3Outline',
         testID: 'account-key-copy-btn',
         onPress: async () => {
-          let keyContent = form.getValues('rawKeyContent') || '';
-          if (!keyContent) {
-            await refreshKey({ noDebouncedCall: true });
-          }
-          keyContent = form.getValues('rawKeyContent') || '';
+          const keyContent = await getKeyForAction();
+          if (!keyContent) return;
           if (exportType === 'privateKey') {
             showCopyPrivateKeysDialog({
               title: intl.formatMessage({
@@ -301,7 +328,7 @@ function ExportPrivateKeysPage({
         },
       },
     ],
-    [clipboard, exportType, form, intl, refreshKey, reset, secureEntry],
+    [clipboard, exportType, getKeyForAction, intl, reset, secureEntry],
   );
 
   useEffect(() => {
@@ -312,9 +339,9 @@ function ExportPrivateKeysPage({
   }, [form, networkIdValue]);
 
   useEffect(() => {
-    noopObject(networkIdValue, deriveTypeValue);
+    noopObject(networkIdValue, deriveTypeValue, blocked);
     reset();
-  }, [deriveTypeValue, networkIdValue, reset]);
+  }, [blocked, deriveTypeValue, networkIdValue, reset]);
 
   // use manual refreshKey instead of auto refreshKey
   // useEffect(() => {
@@ -364,7 +391,7 @@ function ExportPrivateKeysPage({
 
           <Form.Field label={keyLabel} name="rawKeyContent">
             <SecureEntryTextArea
-              secureEntry={secureEntry}
+              secureEntry={secureEntry || blocked}
               testID="account-key-input"
               size={media.gtMd ? 'medium' : 'large'}
               editable={false}

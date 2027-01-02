@@ -105,7 +105,11 @@ export type IIdentityExitPlan =
           };
       confirmation:
         | { type: 'normal' }
-        | { type: 'keylessRemovalAcknowledgement' };
+        | {
+            type: 'keylessRemovalAcknowledgement';
+            // Only an explicit true authorizes irreversible removal.
+            expectedKeylessRetired?: boolean;
+          };
     };
 
 export type IExecuteIdentityExitParams = {
@@ -132,5 +136,6 @@ export type IIdentityExitReceipt =
   | {
       status: 'blocked';
       code: 'STATE_CHANGED';
+      reason?: 'keylessRecoveryRetired';
       message: string;
     };

@@ -61,6 +61,10 @@ import {
 } from '@onekeyhq/shared/types/tx';
 
 import { getEndpointInfo } from '../../../endpoints';
+import {
+  MigrationInterrupted,
+  checkMigrationSend,
+} from '../../../services/ServiceKeylessMigration/migrationSendGuard';
 import { VaultBase } from '../../base/VaultBase';
 
 import { KeyringExternal } from './KeyringExternal';
@@ -74,9 +78,14 @@ import {
   createSuiGrpcCustomRpcClient,
 } from './sdkSui/ClientSui';
 import transactionUtils, { ESuiTransactionType } from './sdkSui/transactions';
-import { getProposalBytes, waitPendingTransaction } from './sdkSui/utils';
+import {
+  getProposalBytes,
+  normalizeSuiCoinType,
+  waitPendingTransaction,
+} from './sdkSui/utils';
 
 import type { IDBWalletType } from '../../../dbs/local/types';
+import type { IMigrationBroadcastContext } from '../../../services/ServiceSend';
 import type { KeyringBase } from '../../base/KeyringBase';
 import type {
   IBroadcastTransactionByCustomRpcParams,
@@ -544,6 +553,63 @@ export default class Vault extends VaultBase {
       // feeBudget values are integer MIST; setGas* strictly validate u64 since @mysten/sui 2.x
       newTx.setGasPrice(BigInt(feeInfo.feeBudget.gasPrice));
       newTx.setGasBudget(BigInt(feeInfo.feeBudget.budget));
+      if (params.approvedGrossBalance !== undefined) {
+        // tx.gas transfers the entire resolved payment. Pin those inputs
+        // now so a later deposit cannot be picked up by the signer.
+        const transaction = await newTx.build({ client });
+        const { sender, gasData, commands } = newTx.getData();
+        const sendsGasCoin = commands.some((command) =>
+          command.TransferObjects?.objects.some(
+            (object) => object.$kind === 'GasCoin',
+          ),
+        );
+        const simulation = await client.core.simulateTransaction({
+          transaction,
+          doGasSelection: false,
+          include: { balanceChanges: true, effects: true },
+        });
+        const debits = simulation.Transaction?.balanceChanges.filter(
+          (change) =>
+            normalizeSuiAddress(change.address) === sender &&
+            normalizeSuiCoinType(change.coinType) === SUI_TYPE_ARG,
+        );
+        const spent = new BigNumber(debits?.[0]?.amount ?? '').negated();
+        const limit = new BigNumber(params.approvedGrossBalance).shiftedBy(
+          presetNetworksMap.sui.decimals,
+        );
+        // Gas selection can stop at the input limit. The selected coins
+        // must cover the reviewed transfer even if the full budget is used.
+        // Address-only sends withdraw a fixed amount and pay actual gas.
+        const amount = new BigNumber(
+          unsignedTx.transfersInfo?.[0]?.amount ?? '',
+        ).shiftedBy(presetNetworksMap.sui.decimals);
+        const gas = simulation.Transaction?.effects?.gasUsed;
+        const fee =
+          !sendsGasCoin && gas
+            ? new BigNumber(gas.computationCost)
+                .plus(gas.storageCost)
+                .minus(gas.storageRebate)
+            : feeInfo.feeBudget.budget;
+        if (
+          !newTx.isFullyResolved() ||
+          sender !== normalizeSuiAddress(encodedTx.sender) ||
+          gasData.budget !== feeInfo.feeBudget.budget ||
+          simulation.gasPaymentMocked ||
+          !simulation.Transaction?.status.success ||
+          debits?.length !== 1 ||
+          !spent.gt(0) ||
+          !amount.isInteger() ||
+          !amount.gt(0) ||
+          !spent.gte(amount.plus(fee)) ||
+          !limit.isFinite() ||
+          spent.gt(limit)
+        ) {
+          throw new OneKeyLocalError({
+            message: 'Review the available balance and network fee again.',
+            data: { failureReason: 'amountChanged' },
+          });
+        }
+      }
       const newEncodedTx = {
         ...encodedTx,
         rawTx: await newTx.toJSON({ client }),
@@ -656,8 +722,10 @@ export default class Vault extends VaultBase {
   }
 
   override async broadcastTransaction(
-    params: IBroadcastTransactionParams,
+    params: IBroadcastTransactionParams & IMigrationBroadcastContext,
   ): Promise<ISignedTxPro> {
+    const { migrationAttempt } = params;
+    if (migrationAttempt) migrationAttempt.dispatched = false;
     try {
       const { signature, publicKey, rawTx, encodedTx } = params.signedTx;
 
@@ -687,6 +755,7 @@ export default class Vault extends VaultBase {
         txid,
       };
     } catch (error: any) {
+      if (error instanceof MigrationInterrupted) throw error;
       const { errorCode, message = '' }: { errorCode?: any; message?: string } =
         error || {};
 
@@ -774,8 +843,10 @@ export default class Vault extends VaultBase {
   }
 
   override async broadcastTransactionFromCustomRpc(
-    params: IBroadcastTransactionByCustomRpcParams,
+    params: IBroadcastTransactionByCustomRpcParams & IMigrationBroadcastContext,
   ): Promise<ISignedTxPro> {
+    const { migrationAttempt } = params;
+    if (migrationAttempt) migrationAttempt.dispatched = false;
     try {
       const { customRpcInfo, signedTx } = params;
       const { signature, publicKey, rawTx } = signedTx;
@@ -793,9 +864,11 @@ export default class Vault extends VaultBase {
       }
 
       const client = await this.getCustomRpcClient(rpcUrl);
-
+      const transaction = fromBase64(rawTx);
+      checkMigrationSend(params.migrationRunId);
+      if (migrationAttempt) migrationAttempt.dispatched = true;
       const response = await client.executeTransaction({
-        transaction: fromBase64(rawTx),
+        transaction,
         signatures: [signature],
         include: { effects: true },
       });
@@ -822,6 +895,7 @@ export default class Vault extends VaultBase {
         txid,
       };
     } catch (error: any) {
+      if (error instanceof MigrationInterrupted) throw error;
       const { errorCode, message = '' }: { errorCode?: any; message?: string } =
         error || {};
 

@@ -36,11 +36,15 @@ import {
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
+import { blockIfKeylessSunset } from '../../../utils/botWalletAccountUtils';
 import {
   EarnNavigation,
   useCanOpenEarnOffersPanel,
 } from '../../Earn/earnUtils';
-import { tryOpenHeadlessBuy } from '../../FiatCrypto/utils/openFiatCryptoOrHeadless';
+import {
+  getFiatCryptoWidget,
+  tryOpenHeadlessBuy,
+} from '../../FiatCrypto/utils/openFiatCryptoOrHeadless';
 import { getLegacyMarketPrimaryNetwork } from '../utils/legacyMarketNetwork';
 
 export const useMarketTradeNetwork = (
@@ -128,8 +132,20 @@ export const useMarketTradeActions = (
     [activeAccount, networkId],
   );
 
+  const blockBuy = useCallback(
+    (resolvedAccountId?: string) =>
+      blockIfKeylessSunset({
+        walletId: activeAccount?.wallet?.id,
+        accountId: resolvedAccountId ?? activeAccount?.account?.id,
+        indexedAccountId: activeAccount?.indexedAccount?.id,
+      }),
+    [activeAccount],
+  );
+
   const handleBuyOrSell = useCallback(
     async (type: IFiatCryptoType) => {
+      const walletId = activeAccount?.wallet?.id;
+      if (type === 'buy' && (await blockBuy())) return;
       const networkAccount = await createAccountIfNotExists({
         allowWatchAccount: type === 'buy',
       });
@@ -137,6 +153,7 @@ export const useMarketTradeActions = (
         return;
       }
 
+      if (type === 'buy' && (await blockBuy(networkAccount.id))) return;
       const isSupported =
         await backgroundApiProxy.serviceFiatCrypto.isTokenSupported({
           networkId,
@@ -145,6 +162,7 @@ export const useMarketTradeActions = (
         });
 
       if (!isSupported) {
+        if (type === 'buy' && (await blockBuy(networkAccount.id))) return;
         remindUnsupportedToken(type);
         return;
       }
@@ -155,19 +173,22 @@ export const useMarketTradeActions = (
           networkId,
           tokenAddress: realContractAddress,
           accountId: networkAccount?.id,
+          walletId,
           entryFrom: EHeadlessBuyEntry.Market,
         }))
       ) {
         return;
       }
 
-      const { url, build } =
-        await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl({
-          networkId,
-          tokenAddress: realContractAddress,
-          accountId: networkAccount?.id,
-          type,
-        });
+      const widget = await getFiatCryptoWidget({
+        walletId,
+        networkId,
+        tokenAddress: realContractAddress,
+        accountId: networkAccount?.id,
+        type,
+      });
+      if (!widget) return;
+      const { url, build } = widget;
       if (!url || !build) {
         remindUnsupportedToken(type);
         return;
@@ -179,6 +200,8 @@ export const useMarketTradeActions = (
       }
     },
     [
+      activeAccount,
+      blockBuy,
       createAccountIfNotExists,
       networkId,
       realContractAddress,
@@ -312,6 +335,7 @@ export const useMarketTradeActions = (
 
   return useMemo(
     () => ({
+      blockBuy,
       onSwap: handleSwap,
       onStaking: handleStaking,
       onBuy: () => {
@@ -324,6 +348,7 @@ export const useMarketTradeActions = (
       canStaking,
     }),
     [
+      blockBuy,
       canStaking,
       createAccountIfNotExists,
       handleBuyOrSell,
@@ -353,6 +378,8 @@ export const useLazyMarketTradeActions = (coinGeckoId: string) => {
   const compose = useCallback(
     (actionName: IActionName) => {
       const callback = async () => {
+        if (actionName === 'onBuy' && (await actionsRef.current.blockBuy()))
+          return;
         await fetchMarketTokenDetail();
         // wait for token detail loaded and actionsRef updated
         await timerUtils.wait(80);

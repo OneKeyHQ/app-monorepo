@@ -13,6 +13,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import type { IIconProps, ISizableTextProps } from '@onekeyhq/components';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { Section } from '@onekeyhq/kit/src/components/Section';
 import { usePrimeCloudSyncPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/prime';
 import { isHardwareCloudSyncPlatformSupported } from '@onekeyhq/shared/src/consts/hardwareCloudSyncConsts';
@@ -188,6 +189,7 @@ function SourceCodeLink({
 function SecurityContent() {
   const intl = useIntl();
   const [config] = usePrimeCloudSyncPersistAtom();
+  const { isSunset } = useKeylessSunset();
   const hasUsedKeylessSyncBefore =
     !!config.hasEverEnabledKeylessSync ||
     !!config.lastSyncTimeKeyless ||
@@ -198,13 +200,14 @@ function SecurityContent() {
     (!!config.lastSyncTime && !config.lastSyncTimeKeyless);
   const isKeylessMode =
     !config.isCloudSyncEnabled &&
-    (hasUsedKeylessSyncBefore || !hasUsedOneKeyIdSyncBefore);
+    (isSunset || hasUsedKeylessSyncBefore || !hasUsedOneKeyIdSyncBefore);
   // A selected hardware key stands in for the Keyless wallet, so its data is
   // encrypted with a key from the hardware wallet instead.
   const isHardwareKeyMode =
     isKeylessMode &&
-    isHardwareCloudSyncPlatformSupported() &&
-    !!config.hardwareCloudSyncKeySource;
+    (isSunset ||
+      (isHardwareCloudSyncPlatformSupported() &&
+        !!config.hardwareCloudSyncKeySource));
   let keyDescriptionId =
     ETranslations.prime_end_to_end_encryption_protection_description;
   let keyWarningId = ETranslations.prime_password_as_key_warning;

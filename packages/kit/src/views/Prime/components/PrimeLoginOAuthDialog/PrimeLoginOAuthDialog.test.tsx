@@ -14,6 +14,7 @@ import {
   OneKeyErrorPrimeUserBanned,
   OneKeyLocalError,
 } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
 import type { IPrimeFreeTrialPublicConfig } from '@onekeyhq/shared/types/prime/primeFreeTrialTypes';
@@ -21,6 +22,8 @@ import type { IPrimeFreeTrialPublicConfig } from '@onekeyhq/shared/types/prime/p
 import PrimeLoginOAuthDialog from './PrimeLoginOAuthDialog';
 
 const mockUsageOpenChange: { current?: (open: boolean) => void } = {};
+const mockUsageContent: { current?: ReactNode } = {};
+let mockIsKeylessSunset = false;
 const mockFirstEmailChange: {
   current?: (email: string | undefined) => void;
 } = {};
@@ -262,8 +265,12 @@ jest.mock('@onekeyhq/components', () => {
     Icon: () => null,
     // Keeps the latest onOpenChange: the popover's own closes reach the
     // dialog through it.
-    Popover: (props: { onOpenChange: (open: boolean) => void }) => {
+    Popover: (props: {
+      onOpenChange: (open: boolean) => void;
+      renderContent: ReactNode;
+    }) => {
       mockUsageOpenChange.current = props.onOpenChange;
+      mockUsageContent.current = props.renderContent;
       return null;
     },
     SizableText: Container,
@@ -287,6 +294,13 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
     default: { servicePrime },
   };
 });
+
+jest.mock(
+  '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset',
+  () => ({
+    useKeylessSunset: () => ({ isSunset: mockIsKeylessSunset }),
+  }),
+);
 
 jest.mock(
   '@onekeyhq/kit/src/components/OneKeyAuth/extOneKeyIdAuthExpandTab',
@@ -415,6 +429,25 @@ function getBackgroundApiMocks() {
 }
 
 describe('PrimeLoginOAuthDialog', () => {
+  test.each([
+    ['lists Keyless among the uses of OneKey ID', false],
+    ['drops Keyless from the uses once the sunset starts', true],
+  ])('%s', (_, isSunset) => {
+    mockIsKeylessSunset = isSunset;
+    render(<PrimeLoginOAuthDialog onComplete={jest.fn()} />);
+    render(<>{mockUsageContent.current}</>);
+    mockIsKeylessSunset = false;
+
+    const uses = [
+      ETranslations.keyless_wallet,
+      ETranslations.global_prime,
+      ETranslations.id_refer_a_friend,
+    ];
+    expect(uses.filter((id) => screen.queryByText(id))).toEqual(
+      isSunset ? uses.slice(1) : uses,
+    );
+  });
+
   describe('free use login', () => {
     beforeEach(() => {
       mockFreeTrialConfig = {

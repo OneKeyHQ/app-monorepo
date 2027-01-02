@@ -98,6 +98,7 @@ export type IKeylessJuiceboxShare = {
 };
 
 export type ISupabaseJWTPayload = JWTPayload & {
+  email?: string;
   app_metadata: {
     /*
      Do not use this field as the final Provider. If a user uses the same Gmail address for both Apple and Google, this field will always default to the first platform used for login.

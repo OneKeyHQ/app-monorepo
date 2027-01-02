@@ -13,6 +13,7 @@ import {
   isShowAppUpdateUIWhenUpdating,
   useAppUpdateInfo,
 } from '@onekeyhq/kit/src/components/AppUpdate';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { useKeylessWalletExistsLocal } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
 import { LazyLoadPage } from '@onekeyhq/kit/src/components/LazyLoadPage';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
@@ -246,7 +247,8 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
   const { cloudBackupFeatureInfo, startBackup, goToPageBackupList } =
     useCloudBackup();
 
-  const isKeylessWalletExistsLocal = useKeylessWalletExistsLocal();
+  const { canRecover } = useKeylessSunset();
+  const canResetKeylessPin = useKeylessWalletExistsLocal() && canRecover;
 
   return useMemo(() => {
     const isTravelMode =
@@ -767,7 +769,7 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
                       }),
                       renderElement: <ChangeOrSetPasswordListItem />,
                     },
-                platformEnv.isWebDappMode || !isKeylessWalletExistsLocal
+                platformEnv.isWebDappMode || !canResetKeylessPin
                   ? undefined
                   : {
                       id: 'reset-pin',
@@ -1282,7 +1284,7 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
     settings.hardwareTransportType,
     shouldShowUpdate,
     devSettings.enabled,
-    isKeylessWalletExistsLocal,
+    canResetKeylessPin,
     startBackup,
     goToPageBackupList,
     onPressAddressBook,

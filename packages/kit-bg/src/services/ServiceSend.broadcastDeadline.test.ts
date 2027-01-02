@@ -6,6 +6,8 @@ broadcast, including ordinary and Gas Account retry attempts.
 */
 /* cspell:ignore Infini */
 
+import axios from 'axios';
+
 // No browser wallet discovery in the provider boundary tests.
 jest.mock('@wagmi/core', () => ({}));
 
@@ -68,7 +70,13 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
     GasAccountSubmitRetryCleared: 'GasAccountSubmitRetryCleared',
     GasAccountSubmitRetryScheduled: 'GasAccountSubmitRetryScheduled',
   },
-  appEventBus: { emit: jest.fn() },
+  appEventBus: { emit: jest.fn(), on: jest.fn() },
+}));
+
+jest.mock('@onekeyhq/shared/src/request/Interceptor', () => ({
+  HEADER_REQUEST_ID_KEY: 'x-onekey-request-id',
+  checkRequestIsOneKeyDomain: async () => true,
+  getRequestHeaders: jest.fn(),
 }));
 
 jest.mock('./ServiceBase', () => ({
@@ -144,6 +152,8 @@ import type { ISignTransactionParams, ITransferPayload } from '../vaults/types';
 import { vaultFactory } from '../vaults/factory';
 // eslint-disable-next-line import-js/order, import/first
 import EvmVault from '../vaults/impls/evm/Vault';
+// eslint-disable-next-line import-js/order, import/first
+import { withMigrationGuard } from './ServiceKeylessMigration/migrationSendGuard';
 // eslint-disable-next-line import-js/order, import/first
 import ServiceSend from './ServiceSend';
 
@@ -424,6 +434,260 @@ function createDeferred<T>() {
   });
   return { promise, reject, resolve };
 }
+
+describe('migration dispatch boundaries', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('rate limits redacted migration reconciliation failures per stage without blocking retries', async () => {
+    const { service, vault, broadcastRecords } =
+      makeServiceWithBroadcastRecords();
+    const params = { uuid: 'migration-attempt', networkId, accountId };
+    const record = {
+      ...params,
+      signedTx: { ...signedTx, txid: 'original' },
+      attemptedAt: 1,
+      isBroadcast: false,
+      isSettled: false,
+    };
+    await broadcastRecords.upsertRecord(record);
+    const log = jest
+      .spyOn(
+        defaultLogger.wallet.keylessMigration,
+        'broadcastReconciliationFailed',
+      )
+      .mockImplementation((payload) => payload);
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+    const reconcile = () => service.reconcileMigrationBroadcast(params);
+    const pending = { status: 'unknown' };
+    await expect(reconcile()).resolves.toEqual(pending);
+    expect(log).not.toHaveBeenCalled();
+
+    const read = jest.spyOn(broadcastRecords, 'getRecord');
+    const rpcError = {
+      name: '0xaccount',
+      code: 'ETIMEDOUT',
+      message: signedTx.rawTx,
+      response: record,
+    };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      read.mockRejectedValueOnce(new TypeError(params.uuid));
+      await expect(reconcile()).resolves.toEqual(pending);
+      jest.mocked(vaultFactory.getVault).mockRejectedValueOnce({
+        name: 'Error',
+        code: record.signedTx.txid,
+        message: accountId,
+      });
+      await expect(reconcile()).resolves.toEqual(pending);
+      vault.checkSignedTxBroadcastStatus.mockRejectedValueOnce(rpcError);
+      await expect(reconcile()).resolves.toEqual(pending);
+      expect(await broadcastRecords.getRecord(params.uuid)).toEqual(record);
+    }
+    expect(log.mock.calls).toEqual([
+      [{ stage: 'readRecord', errorName: 'TypeError' }],
+      [{ stage: 'getVault', errorName: 'Error', errorCode: '[redacted]' }],
+      [
+        {
+          stage: 'resolveBroadcast',
+          errorName: '[redacted]',
+          errorCode: 'ETIMEDOUT',
+        },
+      ],
+    ]);
+    clock.mockReturnValue(now + 60_000);
+    vault.checkSignedTxBroadcastStatus.mockRejectedValueOnce(rpcError);
+    await expect(reconcile()).resolves.toEqual(pending);
+    expect(log).toHaveBeenCalledTimes(4);
+    vault.checkSignedTxBroadcastStatus.mockResolvedValueOnce('broadcast');
+    await expect(reconcile()).resolves.toEqual({
+      status: 'broadcast',
+      txid: 'original',
+    });
+  });
+
+  test.each([
+    'broadcast',
+    'notBroadcast',
+    'unknown',
+    'missing',
+    'wrongAccount',
+    'offline',
+  ])(
+    'reconciles a migration payload without exposing its bytes (%s)',
+    async (status) => {
+      const { service, vault, backgroundApi } = makeService();
+      const uuid = 'migration';
+      const record = {
+        uuid,
+        networkId,
+        accountId: status === 'wrongAccount' ? 'other' : accountId,
+        signedTx: { ...signedTx, txid: 'original' },
+        isBroadcast: false,
+        isSettled: false,
+        attemptedAt: 1,
+      };
+      const broadcastRecords = {
+        getRecord: jest
+          .fn()
+          .mockResolvedValue(status === 'missing' ? undefined : record),
+        updateRecord: jest.fn(),
+        deleteRecord: jest.fn(),
+      };
+      Object.assign(backgroundApi.simpleDb, { broadcastRecords });
+      if (status === 'offline')
+        vault.checkSignedTxBroadcastStatus.mockRejectedValue(
+          new Error('offline'),
+        );
+      else vault.checkSignedTxBroadcastStatus.mockResolvedValue(status);
+      const result = await service.reconcileMigrationBroadcast({
+        uuid,
+        networkId,
+        accountId,
+      });
+      if (status === 'broadcast')
+        expect(result).toEqual({ status, txid: 'original' });
+      else
+        expect(result).toEqual({
+          status: status === 'notBroadcast' ? 'notBroadcast' : 'unknown',
+        });
+      expect(broadcastRecords.deleteRecord).toHaveBeenCalledTimes(
+        status === 'notBroadcast' ? 1 : 0,
+      );
+      expect(vault.signTransaction).not.toHaveBeenCalled();
+      expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+    },
+  );
+  test.each([false, true])(
+    'flags only an unresolved migration submission for manual reconciliation (refused %s)',
+    async (refused) => {
+      const { service, vault, backgroundApi } = makeService();
+      const onUncertain = jest.fn();
+      const broadcastRecords = {
+        getRecord: jest.fn(),
+        upsertRecord: jest.fn(),
+        deleteRecord: jest.fn(),
+      };
+      Object.assign(backgroundApi.simpleDb, { broadcastRecords });
+      vault.isSignedTxRejectedByBroadcast.mockResolvedValue(refused);
+      vault.broadcastTransaction.mockRejectedValue(
+        new Error('network unavailable'),
+      );
+      await expect(
+        withMigrationGuard(
+          {
+            isStopped: () => false,
+            beforeBroadcast: async () => {},
+            onUncertain,
+          },
+          async (migrationRunId) =>
+            service.signAndSendTransaction({
+              accountId,
+              networkId,
+              unsignedTx: { ...unsignedTx, uuid: 'migration' },
+              migrationRunId,
+              signOnly: false,
+            }),
+        ),
+      ).rejects.toThrow();
+      expect(onUncertain).toHaveBeenCalledTimes(refused ? 0 : 1);
+    },
+  );
+  test.each(['storing an accepted receipt', 'checking a rejection'])(
+    'protects the original attempt after a failure while %s',
+    async (stage) => {
+      const { service, vault, backgroundApi } = makeService();
+      const onUncertain = jest.fn();
+      const records = {
+        getRecord: jest.fn(),
+        upsertRecord: jest.fn(),
+        updateRecord: jest.fn().mockRejectedValue(new Error('write failed')),
+        deleteRecord: jest.fn(),
+      };
+      Object.assign(backgroundApi.simpleDb, { broadcastRecords: records });
+      if (stage === 'checking a rejection') {
+        vault.broadcastTransaction.mockRejectedValue(
+          new Error('lost response'),
+        );
+        vault.isSignedTxRejectedByBroadcast.mockRejectedValue(
+          new Error('RPC unavailable'),
+        );
+      }
+      await expect(
+        withMigrationGuard(
+          {
+            isStopped: () => false,
+            beforeBroadcast: async () => {},
+            onUncertain,
+          },
+          async (migrationRunId) =>
+            service.signAndSendTransaction({
+              accountId,
+              networkId,
+              unsignedTx: { ...unsignedTx, uuid: 'migration' },
+              signOnly: false,
+              migrationRunId,
+            }),
+        ),
+      ).rejects.toThrow();
+      expect(vault.broadcastTransaction).toHaveBeenCalledTimes(1);
+      expect(onUncertain).toHaveBeenCalledTimes(1);
+      expect(records.deleteRecord).not.toHaveBeenCalled();
+    },
+  );
+  test.each([
+    'beforeSign',
+    'afterSign',
+    'beforeBroadcast',
+    'beforeRetry',
+  ] as const)('does not dispatch after a stop at %s', async (stage) => {
+    const { service, vault, backgroundApi } = makeService();
+    let stopped = false;
+    if (stage === 'beforeSign')
+      backgroundApi.serviceBinanceDeposit.assertSigningPayload.mockImplementationOnce(
+        async () => {
+          stopped = true;
+        },
+      );
+    if (stage === 'afterSign')
+      vault.signTransaction.mockImplementationOnce(async () => {
+        stopped = true;
+        return signedTx;
+      });
+    if (stage === 'beforeRetry') {
+      vault.checkShouldRetryBroadcastTx.mockResolvedValueOnce(true);
+      vault.broadcastTransaction.mockImplementationOnce(async () => {
+        stopped = true;
+        throw new OneKeyLocalError('busy');
+      });
+    }
+    await expect(
+      withMigrationGuard(
+        {
+          isStopped: () => stopped,
+          beforeBroadcast: async () => {
+            if (stage === 'beforeBroadcast') stopped = true;
+          },
+        },
+        async (migrationRunId) =>
+          service.signAndSendTransaction({
+            accountId,
+            networkId,
+            unsignedTx,
+            signOnly: false,
+            migrationRunId,
+          }),
+      ),
+    ).rejects.toThrow('Migration authorization');
+    expect(vault.signTransaction).toHaveBeenCalledTimes(
+      stage === 'beforeSign' ? 0 : 1,
+    );
+    expect(vault.broadcastTransaction).toHaveBeenCalledTimes(
+      stage === 'beforeRetry' ? 1 : 0,
+    );
+  });
+});
 
 describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
   afterEach(() => {
@@ -1644,6 +1908,109 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
     },
   );
 
+  test.each([
+    ['pause during Axios headers', 'first attempt'],
+    ['pause during Axios headers', 'after timeout'],
+    ['RPC settings failure', 'first attempt'],
+    ['RPC settings failure', 'after 90212'],
+    ['Axios header failure', 'first attempt'],
+  ] as const)(
+    'keeps only unresolved EVM migration payloads on %s (%s)',
+    async (reason, stage) => {
+      const { service, vault, backgroundApi, broadcastRecords } =
+        makeServiceWithBroadcastRecords();
+      const uuid = 'migration-transport-stop';
+      const onUncertain = jest.fn();
+      const adapter = jest
+        .fn()
+        .mockRejectedValue(new OneKeyLocalError('timeout'));
+      const paused = reason === 'pause during Axios headers';
+      const sponsored = stage === 'after 90212';
+      const dispatches = stage === 'first attempt' ? 0 : 1;
+      const { getCustomRpcForNetwork } = backgroundApi.serviceCustomRpc;
+      if (sponsored) {
+        getCustomRpcForNetwork.mockResolvedValueOnce(undefined);
+        adapter.mockRejectedValueOnce(
+          Object.assign(new OneKeyServerApiError({ code: 90_212 }), {
+            retryAfterSec: 1,
+          }),
+        );
+      }
+      if (reason === 'RPC settings failure') {
+        getCustomRpcForNetwork.mockRejectedValueOnce(
+          new OneKeyLocalError(reason),
+        );
+      }
+      // Use the app's async request interceptor and count only adapter calls.
+      await import('@onekeyhq/shared/src/request/axiosInterceptor');
+      const { getRequestHeaders } =
+        await import('@onekeyhq/shared/src/request/Interceptor');
+      let headerReads = 0;
+      jest.mocked(getRequestHeaders).mockImplementation(async () => {
+        if (reason === 'Axios header failure')
+          throw new OneKeyLocalError(reason);
+        headerReads += 1;
+        return {};
+      });
+      const client = axios.create({ adapter });
+      Object.assign(service, { getClient: async () => client });
+      Object.assign(backgroundApi, {
+        serviceSend: service,
+        serviceGas: { getGasAccountRequestHeaders: async () => ({}) },
+      });
+      const evm = new EvmVault({
+        accountId,
+        networkId,
+        backgroundApi: service.backgroundApi,
+      });
+      vault.broadcastTransaction.mockImplementation(
+        evm.broadcastTransaction.bind(evm),
+      );
+      vault.isSignedTxRejectedByBroadcast.mockImplementation(
+        evm.isSignedTxRejectedByBroadcast.bind(evm),
+      );
+      vault.checkShouldRetryBroadcastTx.mockResolvedValue(paused);
+
+      await expect(
+        withMigrationGuard(
+          {
+            isStopped: () => paused && headerReads > dispatches,
+            beforeBroadcast: async () => {},
+            onUncertain,
+          },
+          async (migrationRunId) =>
+            service.signAndSendTransaction({
+              accountId,
+              networkId,
+              unsignedTx: { ...unsignedTx, uuid },
+              signOnly: false,
+              migrationRunId,
+              preserveBroadcastTxIdOnError: true,
+              useDefaultRpc: sponsored,
+              gasAccountUiState: sponsored
+                ? ({
+                    selectedPayer: 'gasAccount',
+                    gasAccountQuote: { quoteId: 'quote-1' },
+                  } as IGasAccountUiState)
+                : undefined,
+            }),
+        ),
+      ).rejects.toThrow(paused ? 'Migration authorization' : reason);
+
+      expect(vault.signTransaction).toHaveBeenCalledTimes(1);
+      expect(vault.broadcastTransaction).toHaveBeenCalledTimes(dispatches + 1);
+      expect(adapter).toHaveBeenCalledTimes(dispatches);
+      const lostResponse = stage === 'after timeout';
+      expect(onUncertain).toHaveBeenCalledTimes(lostResponse ? 1 : 0);
+      const record = await broadcastRecords.getRecord(uuid);
+      if (lostResponse) {
+        expect(record).toMatchObject({ signedTx, isBroadcast: false });
+      } else {
+        expect(record).toBeUndefined();
+      }
+    },
+  );
+
   test('verifies and durably claims a native ETH payment before broadcasting', async () => {
     const { service, vault, backgroundApi } = makeService();
     const native = createNativePaymentFixture();
@@ -1797,6 +2164,41 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
     expect(vault.signTransaction).toHaveBeenCalledWith(
       expect.objectContaining({ unsignedTx: refreshedUnsignedTx }),
     );
+  });
+
+  test('signs a migration request without reaching the broadcast boundary', async () => {
+    const { service, vault, backgroundApi } = makeService();
+    await service.signAndSendTransaction({
+      accountId,
+      networkId,
+      unsignedTx,
+      signOnly: true,
+    });
+    expect(
+      backgroundApi.serviceBinanceDeposit.assertSigningPayload,
+    ).toHaveBeenCalledTimes(1);
+    expect(vault.signTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ unsignedTx, signOnly: true }),
+    );
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+  });
+
+  test('does not treat developer sign-only as a successful transfer when a broadcast is required', async () => {
+    const { service, vault, backgroundApi } = makeService();
+    backgroundApi.serviceDevSetting.getDevSetting.mockResolvedValueOnce({
+      enabled: true,
+      settings: { alwaysSignOnlySendTx: true },
+    });
+    await expect(
+      service.signAndSendTransaction({
+        accountId,
+        networkId,
+        unsignedTx,
+        signOnly: false,
+        requireBroadcast: true,
+      }),
+    ).rejects.toThrow('not broadcast');
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
   });
 
   test('leaves a sign-only tx untouched before signing', async () => {

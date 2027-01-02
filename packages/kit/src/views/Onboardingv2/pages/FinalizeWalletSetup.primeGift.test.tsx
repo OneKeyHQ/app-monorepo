@@ -245,6 +245,9 @@ jest.mock('../../../hooks/useWebDapp/useKeylessWebFlow', () => ({
 jest.mock('../../../components/KeylessWallet/useKeylessWallet', () => ({
   getKeylessOnboardingPin: jest.fn(),
 }));
+jest.mock('../../../components/KeylessWallet/useKeylessSunset', () => ({
+  useKeylessSunset: () => ({ isSunset: false }),
+}));
 jest.mock(
   '../../../provider/Container/DeviceStageContainer/waitForDeviceStageExit',
   () => ({ waitForDeviceStageExit: jest.fn() }),

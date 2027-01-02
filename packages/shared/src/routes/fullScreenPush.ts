@@ -1,5 +1,6 @@
 export enum EFullScreenPushRoutes {
   ActionCenter = 'ActionCenter',
+  KeylessMigrationGallery = 'KeylessMigrationGallery',
 }
 
 export enum EActionCenterPages {

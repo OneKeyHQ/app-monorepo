@@ -4,7 +4,10 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import { EHardwareTransportType, EOnekeyDomain } from '@onekeyhq/shared/types';
 import { EAlignPrimaryAccountMode } from '@onekeyhq/shared/types/dappConnection';
-import type { ITermsConsentState } from '@onekeyhq/shared/types/setting';
+import type {
+  IKeylessSunsetConfig,
+  ITermsConsentState,
+} from '@onekeyhq/shared/types/setting';
 import { swapSlippageAutoValue } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import { ESwapSlippageSegmentKey } from '@onekeyhq/shared/types/swap/types';
 
@@ -34,6 +37,7 @@ export type ISettingsPersistAtom = {
   version: string;
   buildNumber?: string;
   reviewControl?: boolean;
+  keylessSunsetConfig?: IKeylessSunsetConfig;
   instanceId: string;
   instanceIdBackup?: {
     v4MigratedInstanceId: string | undefined;

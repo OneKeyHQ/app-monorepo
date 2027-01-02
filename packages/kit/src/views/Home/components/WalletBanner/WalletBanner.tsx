@@ -52,7 +52,7 @@ import {
   useWalletTopBannersAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountOverview';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { shouldBlockBotWalletReceive } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
+import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
 import { WALLET_BANNER_IMAGE_SIZE } from '@onekeyhq/kit/src/utils/coldStartImagePreload';
 import { beginHomeHeaderMotion } from '@onekeyhq/kit/src/views/Home/pages/homeHeaderMotion';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
@@ -2583,14 +2583,8 @@ function WalletBanner({ hidden = false }: { hidden?: boolean } = {}) {
   const { gtMd } = useMedia();
   const isStripLayout = !platformEnv.isNative && gtMd;
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
-      walletId: wallet?.id,
-    },
-  );
-  const isBotWalletReceiveBlocked = shouldBlockBotWalletReceive({
-    isBotWallet,
-    isBotWalletDeactivated,
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: wallet?.id,
   });
 
   const wrappedHandleBannerOnPress = useCallback(
@@ -2605,15 +2599,13 @@ function WalletBanner({ hidden = false }: { hidden?: boolean } = {}) {
         href.includes('deposit') ||
         href.includes('/buy') ||
         href.includes('fund');
-      if (isBotWalletReceiveBlocked && looksLikeDepositTarget) {
-        Toast.error({
-          title: '该钱包已停用，无法接收资产',
-        });
+      if (looksLikeDepositTarget && blockReason) {
+        showBotWalletDisabledToast('receive', blockReason);
         return;
       }
       void handleBannerOnPress(item);
     },
-    [handleBannerOnPress, handleReferralBannerPress, isBotWalletReceiveBlocked],
+    [blockReason, handleBannerOnPress, handleReferralBannerPress],
   );
 
   if (hidden) {

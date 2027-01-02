@@ -12,6 +12,8 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
+import { getKeylessTransferAssetsLabel } from '@onekeyhq/kit/src/components/KeylessWallet/keylessSunsetNotice';
+import { useKeylessSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import {
   useKeylessWallet,
   useVerifyKeylessPinChecking,
@@ -24,6 +26,7 @@ import {
   useActiveAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { shouldShowMnemonicBackupEntryForWallet } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
+import { useOpenKeylessMigration } from '@onekeyhq/kit/src/views/KeylessMigration/useOpenKeylessMigration';
 import { useWalletBoundReferralCode } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -31,7 +34,6 @@ import { getVendorProfile } from '@onekeyhq/shared/src/hardware/config/vendorPro
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
-  EAccountManagerStacksRoutes,
   EModalRoutes,
   EOnboardingV2OneKeyIDLoginMode,
 } from '@onekeyhq/shared/src/routes';
@@ -72,6 +74,7 @@ function WalletEditButtonView({
   } = useActiveAccount({ num: num ?? 0 });
   const isKeyless = useMemo(() => wallet?.isKeyless, [wallet]);
   const [devSettings] = useDevSettingsPersistAtom();
+  const { isSunset, canRecover } = useKeylessSunset();
 
   const { isPrimeAvailable } = usePrimeAvailable();
   const { isPrimeActive, isPrimeSubscriptionActive } = useOneKeyAuth();
@@ -159,20 +162,12 @@ function WalletEditButtonView({
     accountUtils.isHwWallet({ walletId: wallet.id }),
   );
 
-  const isBotWalletFeatureEnabled = useMemo(
-    () =>
-      Boolean(
-        devSettings.enabled && devSettings.settings?.enableBotWalletFeature,
-      ),
-    [devSettings.enabled, devSettings.settings?.enableBotWalletFeature],
-  );
-
-  const showBotWalletManagerButton = useMemo(
-    () => Boolean(isKeyless && wallet?.id && isBotWalletFeatureEnabled),
-    [isKeyless, wallet?.id, isBotWalletFeatureEnabled],
-  );
+  const showKeylessPinActions = Boolean(isKeyless && canRecover);
+  const showKeylessCloudSyncAction = Boolean(isKeyless && !isSunset);
+  const showKeylessMigrationAction = Boolean(isKeyless && isSunset);
 
   const navigation = useAppNavigation();
+  const { openKeylessMigration } = useOpenKeylessMigration();
 
   const handleKeylessWalletAction = useCallback(
     async ({
@@ -227,6 +222,17 @@ function WalletEditButtonView({
       return (
         // fix missing context in popover
         <AccountSelectorProviderMirror enabledNum={[0]} config={config}>
+          {showKeylessMigrationAction && wallet?.id ? (
+            <ActionList.Item
+              icon="ArrowTopRightOutline"
+              label={getKeylessTransferAssetsLabel(intl.locale)}
+              onClose={handleActionListClose}
+              onPress={() => {
+                void openKeylessMigration({ sourceWalletId: wallet.id });
+              }}
+            />
+          ) : null}
+
           {isThirdPartyVendorWallet ? null : (
             <WalletBoundReferralCodeButton
               wallet={wallet}
@@ -235,7 +241,7 @@ function WalletEditButtonView({
             />
           )}
 
-          {isKeyless ? (
+          {showKeylessPinActions ? (
             <ActionList.Item
               icon="InputOutline"
               label={intl.formatMessage({ id: ETranslations.reset_pin })}
@@ -251,7 +257,7 @@ function WalletEditButtonView({
           ) : null}
 
           {/* Keyless wallet: Verify PIN */}
-          {isKeyless && devSettings.enabled ? (
+          {showKeylessPinActions && devSettings.enabled ? (
             <ActionList.Item
               icon="ChecklistOutline"
               label="Verify PIN"
@@ -295,19 +301,6 @@ function WalletEditButtonView({
             />
           ) : null}
 
-          {showBotWalletManagerButton ? (
-            <ActionList.Item
-              icon="WalletOutline"
-              label="Bot Wallets"
-              onClose={handleActionListClose}
-              onPress={() => {
-                navigation.push(EAccountManagerStacksRoutes.BotWalletManager, {
-                  parentKeylessWalletId: wallet?.id || '',
-                });
-              }}
-            />
-          ) : null}
-
           {showAddHiddenWalletButton ? (
             <AddHiddenWalletButton
               wallet={wallet}
@@ -315,7 +308,7 @@ function WalletEditButtonView({
             />
           ) : null}
 
-          {isKeyless ? (
+          {showKeylessCloudSyncAction ? (
             <ActionList.Item
               icon="CloudOutline"
               label={intl.formatMessage({
@@ -330,7 +323,8 @@ function WalletEditButtonView({
             />
           ) : null}
 
-          {isKeyless ||
+          {showKeylessPinActions ||
+          showKeylessCloudSyncAction ||
           showDeviceManagementButton ||
           showAddHiddenWalletButton ||
           showMockedWalletBulkCopyAddressesButton ? (
@@ -358,7 +352,10 @@ function WalletEditButtonView({
       config,
       bindWalletInviteCode,
       wallet,
-      isKeyless,
+      showKeylessPinActions,
+      showKeylessCloudSyncAction,
+      showKeylessMigrationAction,
+      openKeylessMigration,
       intl,
       isResetPinLoading,
       isVerifyPinLoading,
@@ -366,7 +363,6 @@ function WalletEditButtonView({
       showBackupButton,
       showDeviceManagementButton,
       showMockedWalletBulkCopyAddressesButton,
-      showBotWalletManagerButton,
       network?.id,
       isPrimeActive,
       isPrimeUser,

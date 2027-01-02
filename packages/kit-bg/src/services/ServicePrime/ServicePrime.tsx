@@ -2805,11 +2805,8 @@ class ServicePrime extends ServiceBase {
       }
       if (identityExitOAuthHandoff && provider) {
         const tokenProvider =
-          this.backgroundApi.serviceKeylessWallet.buildKeylessProviderFromSocialToken(
-            {
-              token: accessToken,
-              skipFixedProvider: true,
-            },
+          await this.backgroundApi.serviceKeylessWallet.getOAuthHandoffProvider(
+            accessToken,
           );
         if (tokenProvider !== provider) {
           throw new OneKeyLocalError(

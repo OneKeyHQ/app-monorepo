@@ -51,11 +51,20 @@ function addBeforeUnloadListener() {
   }
 }
 
+// Create for the supplied wallet without changing the home selection or closing the caller.
+export type IInlineAccountCreation = {
+  walletId: string;
+  onCreated: (indexedAccountId: string) => Promise<void>;
+  onAddingChange: (adding: boolean) => void;
+};
+
 export function useAddAccount({
   num,
   isOthersUniversal,
   focusedWalletInfo,
+  inline,
 }: {
+  inline?: IInlineAccountCreation;
   num: number;
   isOthersUniversal: boolean;
   focusedWalletInfo:
@@ -114,13 +123,15 @@ export function useAddAccount({
         }
         return;
       }
-      if (!focusedWalletInfo || !canAddAccount) {
-        return;
-      }
-      return runAddAccountFlowOnce(focusedWalletInfo.wallet.id, async () => {
+      const walletId = inline?.walletId ?? focusedWalletInfo?.wallet.id;
+      if (!walletId || !canAddAccount) return;
+      return runAddAccountFlowOnce(walletId, async () => {
+        inline?.onAddingChange(true);
+        let device = focusedWalletInfo?.device;
+        let createdId: string | undefined;
         let isNavigationPopped = false;
         const popNavigation = () => {
-          if (isNavigationPopped) {
+          if (inline || isNavigationPopped) {
             return;
           }
           isNavigationPopped = true;
@@ -128,78 +139,102 @@ export function useAddAccount({
         };
 
         try {
-          const focusedWallet = focusedWalletInfo?.wallet;
-          const focusedWalletId = focusedWallet?.id;
-
+          const focusedWallet = inline
+            ? await serviceAccount.getWallet({ walletId })
+            : focusedWalletInfo?.wallet;
+          if (
+            !focusedWallet ||
+            accountUtils.isWalletDeprecatedOrMocked(focusedWallet)
+          ) {
+            return;
+          }
+          if (inline && accountUtils.isHwWallet({ walletId })) {
+            device = await serviceAccount.getWalletDeviceSafe({
+              walletId,
+              dbWallet: focusedWallet,
+            });
+          }
           await serviceAccount.generateWalletsMissingMetaWithUserInteraction({
-            walletId: focusedWalletId || '',
+            walletId,
           });
           const c = await serviceAccount.addHDNextIndexedAccount({
-            walletId: focusedWalletId || '',
+            walletId,
           });
-          await actions.current.updateSelectedAccountForHdOrHwAccount({
-            num,
-            walletId: focusedWalletId,
-            indexedAccountId: c.indexedAccountId,
-          });
+          if (!inline) {
+            await actions.current.updateSelectedAccountForHdOrHwAccount({
+              num,
+              walletId,
+              indexedAccountId: c.indexedAccountId,
+            });
+          }
           const indexedAccount = await serviceAccount.getIndexedAccountSafe({
             id: c.indexedAccountId,
           });
-          if (indexedAccount && focusedWallet) {
-            const walletIdFromIndexedId = accountUtils.getWalletIdFromAccountId(
-              {
-                accountId: indexedAccount?.id,
-              },
-            );
-            if (walletIdFromIndexedId === focusedWalletId) {
-              addBeforeUnloadListener();
-              await indexedAccountAddressCreationStateAtom.set({
-                walletId: focusedWalletId,
-                indexedAccountId: indexedAccount?.id,
-              });
-              await timerUtils.wait(1500);
-              popNavigation();
-              const addDefaultNetworkAccounts = async () =>
-                actions.current.addDefaultNetworkAccounts({
-                  wallet: focusedWallet,
-                  indexedAccount,
-                  autoHandleExitError: true,
-                });
-              const result = await addDefaultNetworkAccounts();
-              const isQrWallet = accountUtils.isQrWallet({
-                walletId: focusedWalletId,
-              });
-              if (
-                isQrWallet &&
-                (activeAccount?.network?.id !== getNetworkIdsMap().onekeyall
-                  ? result?.failedAccounts?.find(
-                      (account) =>
-                        account.networkId === activeAccount?.network?.id,
-                    )
-                  : result?.failedAccounts?.length)
-              ) {
-                await createQrWalletAccount({
-                  walletId: focusedWalletId,
-                  networkId:
-                    activeAccount?.network?.id || getNetworkIdsMap().onekeyall,
-                  indexedAccountId: indexedAccount.id,
-                });
-                await addDefaultNetworkAccounts();
-              }
-            }
+          if (
+            !indexedAccount ||
+            accountUtils.getWalletIdFromAccountId({
+              accountId: indexedAccount.id,
+            }) !== walletId
+          ) {
+            return;
+          }
+          createdId = indexedAccount.id;
+          if (!inline) {
+            addBeforeUnloadListener();
+            await indexedAccountAddressCreationStateAtom.set({
+              walletId,
+              indexedAccountId: indexedAccount.id,
+            });
+            await timerUtils.wait(1500);
+            popNavigation();
+          }
+          const addDefaultNetworkAccounts = async () =>
+            actions.current.addDefaultNetworkAccounts({
+              wallet: focusedWallet,
+              indexedAccount,
+              autoHandleExitError: true,
+              useAllNetworks: !!inline,
+            });
+          const result = await addDefaultNetworkAccounts();
+          const isQrWallet = accountUtils.isQrWallet({
+            walletId,
+          });
+          const networkId = inline
+            ? getNetworkIdsMap().onekeyall
+            : activeAccount?.network?.id;
+          if (
+            isQrWallet &&
+            (networkId !== getNetworkIdsMap().onekeyall
+              ? result?.failedAccounts?.find(
+                  (account) => account.networkId === networkId,
+                )
+              : result?.failedAccounts?.length)
+          ) {
+            await createQrWalletAccount({
+              walletId,
+              networkId: networkId || getNetworkIdsMap().onekeyall,
+              indexedAccountId: indexedAccount.id,
+            });
+            await addDefaultNetworkAccounts();
           }
         } finally {
-          resetAddressCreationState();
-          if (focusedWalletInfo.device?.connectId) {
-            await backgroundApiProxy.serviceHardwareUI.closeHardwareUiStateDialog(
-              {
-                connectId: focusedWalletInfo.device?.connectId,
-                hardClose: true,
-              },
-            );
+          if (!inline) resetAddressCreationState();
+          try {
+            if (device?.connectId) {
+              await backgroundApiProxy.serviceHardwareUI.closeHardwareUiStateDialog(
+                {
+                  connectId: device.connectId,
+                  hardClose: true,
+                },
+              );
+            }
+            appEventBus.emit(EAppEventBusNames.AccountDataUpdate, undefined);
+            popNavigation();
+            // An indexed account may already exist even if address creation was cancelled.
+            if (createdId) await inline?.onCreated(createdId);
+          } finally {
+            inline?.onAddingChange(false);
           }
-          appEventBus.emit(EAppEventBusNames.AccountDataUpdate, undefined);
-          popNavigation();
         }
       });
     },

@@ -22,6 +22,7 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { IKeylessCloudSyncCredential } from '@onekeyhq/shared/types/keylessCloudSync';
 import { ECloudSyncMode } from '@onekeyhq/shared/types/keylessCloudSync';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import localDb from '../../dbs/local/localDb';
 import { LocalDbBase } from '../../dbs/local/LocalDbBase';
@@ -321,6 +322,11 @@ function setup(items: Array<Partial<IDBCloudSyncItem>> = []) {
     }): Promise<void> => undefined,
   );
   const backgroundApi = {
+    serviceSetting: {
+      getEffectiveKeylessSunsetConfig: jest.fn(async () => ({
+        phase: EKeylessSunsetPhase.Active,
+      })),
+    },
     serviceAccount: {
       getKeylessWallet: jest.fn(async () => ({ id: 'hd-keyless-test' })),
       getAllWallets: jest.fn(async () => ({ wallets: [] })),
@@ -1047,6 +1053,96 @@ describe('hardware Cloud key source lifecycle', () => {
     expect(mockStored).toEqual(active);
   });
 
+  test('sunset cleanup preserves a hardware commit that won the source lock during a stale read', async () => {
+    const { service, backgroundApi } = setup();
+    backgroundApi.serviceSetting.getEffectiveKeylessSunsetConfig.mockResolvedValue(
+      {
+        phase: EKeylessSunsetPhase.Retired,
+      },
+    );
+    mockConfig.currentCloudSyncKeylessWalletId = 'hd-keyless-test';
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    jest
+      .mocked(primeCloudSyncPersistAtom.get)
+      .mockImplementationOnce(async () => {
+        const previous = { ...mockConfig };
+        entered.resolve();
+        await release.promise;
+        return previous;
+      });
+    const cleanup = service.disableSoftwareKeylessCloudSyncIfSunset();
+    await entered.promise;
+    await service.enableHardwareCloudSync({ connectId });
+    const afterCommit = mockConfig;
+    const saved = mockStored;
+    expect(saved).toEqual(expect.objectContaining(credential));
+    backgroundApi.servicePrimeCloudSync.clearCachedSyncCredential.mockClear();
+    release.resolve();
+    await expect(cleanup).resolves.toBe(false);
+    expect(mockConfig).toEqual(afterCommit);
+    expect(mockConfig.hardwareCloudSyncKeySource).toEqual(source);
+    expect(mockConfig.isCloudSyncEnabledKeyless).toBe(true);
+    expect(
+      service.getKeylessCloudSyncCredentialCacheSync(source.credentialId),
+    ).toEqual(saved);
+    expect(mockStored).toEqual(saved);
+    expect(
+      backgroundApi.servicePrimeCloudSync.clearCachedSyncCredential,
+    ).not.toHaveBeenCalled();
+    expect(
+      keylessSyncCredentialStorage.removeAllCredentials,
+    ).not.toHaveBeenCalled();
+  });
+
+  test('holds off a hardware commit until the last sunset credential deletion finishes', async () => {
+    const { service, backgroundApi } = setup();
+    backgroundApi.serviceSetting.getEffectiveKeylessSunsetConfig.mockResolvedValue(
+      { phase: EKeylessSunsetPhase.RecoveryOnly },
+    );
+    mockConfig.isCloudSyncEnabledKeyless = true;
+    mockConfig.currentCloudSyncKeylessWalletId = 'hd-keyless-test';
+    mockStored = {
+      ...credential,
+      source: undefined,
+      keylessWalletId: 'hd-keyless-test',
+    };
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    jest
+      .mocked(keylessSyncCredentialStorage.removeAllCredentials)
+      .mockImplementationOnce(async () => {
+        entered.resolve();
+        await release.promise;
+        mockStored = undefined;
+      });
+    const cleanup = service.disableSoftwareKeylessCloudSyncIfSunset();
+    await entered.promise;
+    const enable = service.enableHardwareCloudSync({ connectId });
+    try {
+      // The device can finish signing, but the source commit must wait.
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+      expect(
+        backgroundApi.servicePrimeCloudSync.prepareLocalSyncWallets,
+      ).toHaveBeenCalled();
+      expect(
+        keylessSyncCredentialStorage.saveCredential,
+      ).not.toHaveBeenCalled();
+      expect(mockConfig.isCloudSyncEnabledKeyless).toBe(false);
+    } finally {
+      release.resolve();
+      await Promise.all([cleanup, enable]);
+    }
+    await expect(cleanup).resolves.toBe(true);
+    expect(mockConfig.hardwareCloudSyncKeySource).toEqual(source);
+    expect(mockStored).toEqual(expect.objectContaining(credential));
+    expect(
+      service.getKeylessCloudSyncCredentialCacheSync(source.credentialId),
+    ).toEqual(mockStored);
+  });
+
   test('activates one source using the existing credential storage and cache', async () => {
     const { service, initLocalSyncItemsDB } = setup();
     await service.enableHardwareCloudSync({ connectId });
@@ -1690,6 +1786,29 @@ describe('hardware Cloud key source lifecycle', () => {
     expect(initLocalSyncItemsDB).toHaveBeenCalled();
     expect(mockConfig.hardwareCloudSyncKeySource).toEqual(source);
     expect(mockConfig.isCloudSyncEnabledKeyless).toBe(true);
+  });
+
+  test('a phase change while looking up the software wallet keeps the selected hardware key', async () => {
+    const { service, backgroundApi } = setup([{ pwdHash: credential.pwdHash }]);
+    mockConfig.hardwareCloudSyncKeySource = source;
+    mockConfig.currentCloudSyncKeylessWalletId = source.credentialId;
+    mockStored = credential;
+    backgroundApi.serviceAccount.getKeylessWallet.mockImplementationOnce(
+      async () => {
+        backgroundApi.serviceSetting.getEffectiveKeylessSunsetConfig.mockResolvedValue(
+          {
+            phase: EKeylessSunsetPhase.RecoveryOnly,
+          },
+        );
+        return { id: 'hd-keyless-test' };
+      },
+    );
+    await expect(service.selectKeylessCloudSyncKey()).resolves.toBe(false);
+    expect(mockStored).toBe(credential);
+    expect(mockConfig.hardwareCloudSyncKeySource).toEqual(source);
+    expect(mockConfig.currentCloudSyncKeylessWalletId).toBe(
+      source.credentialId,
+    );
   });
 
   test('switching to Keyless keeps records synced with the hardware key for rebuilding', async () => {
@@ -3017,19 +3136,31 @@ describe('hardware Cloud key source lifecycle', () => {
     },
   );
 
-  test('a hardware key needs no wallet record in the App', async () => {
-    const { service, backgroundApi } = setup();
-    mockConfig.hardwareCloudSyncKeySource = source;
-    mockConfig.currentCloudSyncKeylessWalletId = source.credentialId;
-    mockStored = credential;
-    await expect(service.getKeylessWallet()).resolves.toBeNull();
-    await expect(service.setCloudSyncEnabledKeyless(true)).resolves.toBe(true);
-    expect(mockConfig.isCloudSyncEnabledKeyless).toBe(true);
-    expect(
-      backgroundApi.serviceAccount.getKeylessWallet,
-    ).not.toHaveBeenCalled();
-    expect(backgroundApi.serviceApp.showToast).not.toHaveBeenCalled();
-  });
+  test.each([
+    EKeylessSunsetPhase.Active,
+    EKeylessSunsetPhase.RecoveryOnly,
+    EKeylessSunsetPhase.Retired,
+  ])(
+    'a hardware key needs no wallet record in the App in %s',
+    async (phase) => {
+      const { service, backgroundApi } = setup();
+      backgroundApi.serviceSetting.getEffectiveKeylessSunsetConfig.mockResolvedValue(
+        { phase },
+      );
+      mockConfig.hardwareCloudSyncKeySource = source;
+      mockConfig.currentCloudSyncKeylessWalletId = source.credentialId;
+      mockStored = credential;
+      await expect(service.getKeylessWallet()).resolves.toBeNull();
+      await expect(service.setCloudSyncEnabledKeyless(true)).resolves.toBe(
+        true,
+      );
+      expect(mockConfig.isCloudSyncEnabledKeyless).toBe(true);
+      expect(
+        backgroundApi.serviceAccount.getKeylessWallet,
+      ).not.toHaveBeenCalled();
+      expect(backgroundApi.serviceApp.showToast).not.toHaveBeenCalled();
+    },
+  );
 
   test('does not acknowledge cancellation once the atomic commit has started', async () => {
     const { service } = setup();
@@ -3050,6 +3181,7 @@ describe('hardware Cloud key source lifecycle', () => {
       .spyOn(service, 'selectKeylessCloudSyncKey')
       .mockImplementation(async () => {
         mockConfig.hardwareCloudSyncKeySource = undefined;
+        return true;
       });
     const enable = jest
       .spyOn(service, 'enableKeylessCloudSyncWithMigrationIfNeeded')
@@ -3398,6 +3530,93 @@ describe('hardware Cloud key source lifecycle', () => {
     expect(initLocalSyncItemsDB).not.toHaveBeenCalled();
   });
 
+  function queueSoftwareRollback({
+    service,
+    backgroundApi,
+  }: ReturnType<typeof setupKeylessPrepare>) {
+    const queued = Promise.withResolvers<void>();
+    const lock = service.runWithCloudSyncKeyLock.bind(service);
+    jest
+      .spyOn(service, 'runWithCloudSyncKeyLock')
+      .mockImplementationOnce((task) => {
+        queued.resolve();
+        return lock(task);
+      });
+    const rejected = new OneKeyLocalError('Software prompt rejected');
+    backgroundApi.servicePassword.promptPasswordVerify.mockRejectedValueOnce(
+      rejected,
+    );
+    const rollback = service
+      .toggleCloudSyncKeyless({ enabled: true, silentEnable: true })
+      .catch((error: unknown) => error);
+    return { queued: queued.promise, rollback, rejected };
+  }
+
+  test('a rejected software prompt cannot remove a hardware key committed ahead of its rollback', async () => {
+    const context = setupKeylessPrepare();
+    const saving = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    jest
+      .mocked(keylessSyncCredentialStorage.saveCredential)
+      .mockImplementationOnce(async (value) => {
+        saving.resolve();
+        await release.promise;
+        mockStored = value;
+      });
+    const activation = context.service.enableHardwareCloudSync({ connectId });
+    await saving.promise;
+    const { queued, rollback, rejected } = queueSoftwareRollback(context);
+    try {
+      await queued;
+      expect(mockConfig.hardwareCloudSyncKeySource).toBeUndefined();
+    } finally {
+      release.resolve();
+      await activation;
+    }
+    await expect(rollback).resolves.toBe(rejected);
+    expect(mockConfig.hardwareCloudSyncKeySource).toEqual(source);
+    expect(mockConfig.isCloudSyncEnabledKeyless).toBe(true);
+    expect(mockStored).toEqual(expect.objectContaining(credential));
+    expect(
+      keylessSyncCredentialStorage.removeAllCredentials,
+    ).not.toHaveBeenCalled();
+  });
+
+  test.each(['reselection', 'newer enable'])(
+    'a queued software rollback preserves credentials after %s',
+    async (change) => {
+      const context = setupKeylessPrepare();
+      const { service } = context;
+      const releaseLock = holdCloudSyncKeyLock(service);
+      const { queued, rollback, rejected } = queueSoftwareRollback(context);
+      let retry;
+      try {
+        await queued;
+        if (change === 'reselection') {
+          await service.setPersistedCurrentCloudSyncKeylessWalletId(null);
+          await service.setPersistedCurrentCloudSyncKeylessWalletId(
+            keylessCredential.keylessWalletId,
+          );
+          mockConfig.isCloudSyncEnabledKeyless = true;
+        } else {
+          retry = service.toggleCloudSyncKeyless({
+            enabled: true,
+            silentEnable: true,
+          });
+        }
+      } finally {
+        await releaseLock();
+      }
+      await expect(rollback).resolves.toBe(rejected);
+      await retry;
+      expect(mockConfig.isCloudSyncEnabledKeyless).toBe(true);
+      expect(mockStored).toBe(keylessCredential);
+      expect(
+        keylessSyncCredentialStorage.removeAllCredentials,
+      ).not.toHaveBeenCalled();
+    },
+  );
+
   test('a failed Keyless enable does not roll back a hardware key selected meanwhile', async () => {
     const { service } = setup();
     const disable = jest.spyOn(service, 'setCloudSyncEnabledKeyless');
@@ -3426,7 +3645,10 @@ describe('hardware Cloud key source lifecycle', () => {
     await expect(
       service.toggleCloudSyncKeyless({ enabled: true, silentEnable: true }),
     ).rejects.toThrow('Synthetic prepare failure');
-    expect(disable).toHaveBeenCalledWith(false);
+    expect(disable).toHaveBeenCalledWith(
+      false,
+      expect.objectContaining({ isCurrentSelection: expect.any(Function) }),
+    );
   });
 
   test('wallet reads and repair inside the locked commit do not deadlock', async () => {

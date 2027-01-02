@@ -59,6 +59,8 @@ import {
   EARN_PHONE_ROLLOUT,
   isEarnPhonePhaseOn,
 } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
+import { openKeylessMigrationGallery } from '@onekeyhq/kit/src/views/KeylessMigration/openKeylessMigrationGallery';
+import { useOpenLocalMigration } from '@onekeyhq/kit/src/views/KeylessMigration/useOpenLocalMigration';
 import { getPrimeFreeTrialQuotaOfUser } from '@onekeyhq/kit/src/views/Prime/utils/primeFreeTrialAccess';
 import {
   usePrimeFreeTrialAtom,
@@ -73,6 +75,7 @@ import type {
   IEarnPhonePhaseName,
   ITradingViewKLineMockEmptyInterval,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
+import { resolveKeylessSunsetConfig } from '@onekeyhq/kit-bg/src/utils/keylessSunset';
 import appDeviceInfo from '@onekeyhq/shared/src/appDeviceInfo/appDeviceInfo';
 import {
   ONEKEY_API_HOST,
@@ -121,6 +124,7 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { EMessageTypesBtc } from '@onekeyhq/shared/types/message';
 import type { IPrimeFreeTrialFeatureId } from '@onekeyhq/shared/types/prime/primeFreeTrialTypes';
 import { PRIME_FREE_TRIAL_FEATURE_IDS } from '@onekeyhq/shared/types/prime/primeFreeTrialTypes';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import { showApiEndpointDialog } from '../../../components/ApiEndpointDialog';
 import { SettingTestIDs } from '../../../testIDs';
@@ -158,8 +162,21 @@ import { SentryCrashSettings } from './SentryCrashSettings';
 import { showDevOnlyPasswordDialog } from './showDevOnlyPasswordDialog';
 import { SwapLiveActivityPanel } from './SwapLiveActivityPanel';
 import { TestAccountsDevSetting } from './TestAccountsDevSetting';
+import { useDevSettingsRecentItems } from './useDevSettingsRecentItems';
 
 // The Earn phone design's phases, as PHONE-BUILD-PLAN numbers them
+const KEYLESS_PHASE_OPTIONS = [
+  { label: '跟随服务器', value: 'remote' },
+  { label: '强制正常使用', value: EKeylessSunsetPhase.Active },
+  { label: '强制过渡期', value: EKeylessSunsetPhase.RecoveryOnly },
+  { label: '强制完全下线期', value: EKeylessSunsetPhase.Retired },
+];
+const KEYLESS_PHASE_DESCRIPTIONS: Record<EKeylessSunsetPhase, string> = {
+  [EKeylessSunsetPhase.Active]: '正常使用 · 可新建和恢复',
+  [EKeylessSunsetPhase.RecoveryOnly]: '过渡期 · 可恢复，不可新建',
+  [EKeylessSunsetPhase.Retired]: '完全下线期 · 不可新建或恢复',
+};
+
 const EARN_PHONE_PHASE_TITLES: Record<IEarnPhonePhaseName, string> = {
   earnSheet: 'Phase 1 Earn 面板',
   sheets: 'Phase 2 取款、完成页、管理贷款、储备页',
@@ -267,6 +284,49 @@ const DevSettingsAccordionTrigger = ({
     )}
   </Accordion.Trigger>
 );
+
+function DevSettingsGroups({
+  children,
+  sectionKeys,
+  searching,
+}: {
+  children: ReactNode;
+  sectionKeys: string[];
+  searching: boolean;
+}) {
+  const { sections, recent } = useDevSettingsRecentItems(children);
+  return (
+    <Accordion
+      width="100%"
+      type="multiple"
+      defaultValue={
+        searching ? sectionKeys : ['recent', ...sectionKeys.slice(0, 1)]
+      }
+      key={`${searching ? 'searching' : 'idle'}-${sectionKeys.join(',')}`}
+    >
+      {!searching && recent.length ? (
+        <Accordion.Item value="recent" key="recent">
+          <DevSettingsAccordionTrigger
+            title="Recent Actions"
+            description="最近操作的项目"
+            icon="ClockTimeHistoryOutline"
+          />
+          <Accordion.HeightAnimator transition="quick">
+            <Accordion.Content
+              testID="dev-settings-recent-items"
+              transition="quick"
+              animateOnly={ANIMATE_ONLY_OPACITY}
+              exitStyle={{ opacity: 0 }}
+            >
+              {recent}
+            </Accordion.Content>
+          </Accordion.HeightAnimator>
+        </Accordion.Item>
+      ) : null}
+      {sections}
+    </Accordion>
+  );
+}
 
 function DevSettingsSavedSearchItem({
   searchText,
@@ -690,10 +750,15 @@ const BaseDevSettingsSection = () => {
   const [settings] = useSettingsPersistAtom();
   const [primeUserInfo] = usePrimePersistAtom();
   const [devSettings, setDevSettings] = useDevSettingsPersistAtom();
+  const keylessSunset = resolveKeylessSunsetConfig(
+    settings?.keylessSunsetConfig,
+    devSettings,
+  );
   const intl = useIntl();
   const navigation = useAppNavigation();
   const { copyText } = useClipboard();
   const { loginOneKeyIdWithLegacyEmail } = useOneKeyAuth();
+  const openLocalMigration = useOpenLocalMigration();
   const { run: runIdentityExit } = useIdentityExitFlow();
   const injectingUnknownAvatarRef = useRef(false);
   const handleInjectUnknownWalletAvatar = useCallback(async () => {
@@ -1242,7 +1307,7 @@ const BaseDevSettingsSection = () => {
         title: 'UI Galleries',
         description: 'UI Galleries',
         keywords:
-          'Hardware Derivation Path Test 硬件 派生路径 签名 OK-66332 DesktopApiProxy Test PerpGallery CryptoGallery SesGallery SES lockdown harden AuthGallery KeylessWalletGallery StorageGallery CloudBackupGallery',
+          'Hardware Derivation Path Test 硬件 派生路径 签名 OK-66332 DesktopApiProxy Test PerpGallery CryptoGallery SesGallery SES lockdown harden AuthGallery KeylessWalletGallery KeylessMigrationGallery StorageGallery CloudBackupGallery',
       },
       {
         key: 'account',
@@ -1286,7 +1351,7 @@ const BaseDevSettingsSection = () => {
       {devSettingsSearchHistory.length ? (
         <YStack px="$3" pb="$2" gap="$2">
           <SizableText size="$bodySmMedium" color="$textSubdued">
-            {intl.formatMessage({ id: ETranslations.global_recents })}
+            {intl.formatMessage({ id: ETranslations.global_recent_searched })}
           </SizableText>
           <XStack gap="$2" flexWrap="wrap">
             {devSettingsSearchHistory.map((savedSearchText) => (
@@ -1333,15 +1398,9 @@ const BaseDevSettingsSection = () => {
       {normalizedSearchText ? (
         <BundleCommitSearch searchText={debouncedSearchText} />
       ) : null}
-      <Accordion
-        width="100%"
-        type="multiple"
-        defaultValue={
-          normalizedSearchText
-            ? visibleSectionKeys
-            : visibleSectionKeys.slice(0, 1)
-        }
-        key={`${normalizedSearchText ? 'searching' : 'idle'}-${visibleSectionKeys.join(',')}`}
+      <DevSettingsGroups
+        sectionKeys={visibleSectionKeys}
+        searching={!!normalizedSearchText}
       >
         {visibleSectionKeys.map((sectionKey) => {
           const isPinned = pinnedSections.includes(sectionKey);
@@ -3000,6 +3059,13 @@ const BaseDevSettingsSection = () => {
                             }}
                           />
                           <SectionPressItem
+                            icon="ArrowRightOutline"
+                            title="KeylessMigrationGallery"
+                            onPress={() => {
+                              openKeylessMigrationGallery();
+                            }}
+                          />
+                          <SectionPressItem
                             icon="StorageOutline"
                             title="StorageGallery"
                             onPress={() => {
@@ -3064,13 +3130,32 @@ const BaseDevSettingsSection = () => {
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
 
+                      {platformEnv.isLocalDevelopmentBuild ? (
+                        <SectionPressItem
+                          icon="WalletOutline"
+                          title="强制进入 Keyless 资产转移"
+                          subtitle="选择转出钱包，默认模拟转账"
+                          testID="keyless-migration-dev-entry"
+                          searchKeywords="keyless migration transfer 强制进入 转移资产 一键迁移 转账 来源钱包 任意钱包"
+                          onPress={openLocalMigration}
+                        />
+                      ) : null}
+
                       <SectionFieldItem
                         icon="WalletOutline"
-                        name="enableBotWalletFeature"
-                        title="启用 BotWallet 功能"
-                        subtitle="开启后，Keyless 钱包更多菜单显示 BotWallets 管理入口"
+                        name="keylessSunsetPhaseOverride"
+                        testID="keyless-sunset-phase"
+                        title="Keyless 下线阶段"
+                        subtitle={
+                          KEYLESS_PHASE_DESCRIPTIONS[keylessSunset.phase]
+                        }
+                        searchKeywords="keyless sunset phase active recovery_only retired KEYLESS_SUNSET_CONFIG 强制正常使用 强制过渡期 强制完全下线期 跟随服务器 调试"
                       >
-                        <Switch size={ESwitchSize.small} />
+                        <Select
+                          title="Keyless 下线阶段"
+                          placeholder="跟随服务器"
+                          items={KEYLESS_PHASE_OPTIONS}
+                        />
                       </SectionFieldItem>
 
                       <SectionPressItem
@@ -3439,7 +3524,7 @@ const BaseDevSettingsSection = () => {
               return null;
           }
         })}
-      </Accordion>
+      </DevSettingsGroups>
     </Section>
   );
 };

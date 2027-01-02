@@ -10,6 +10,8 @@ const mockUnifoldPrivateMethod = jest.fn(async () => undefined);
 const mockStakingConstructor = jest.fn();
 const mockStakingGetEarnFunding = jest.fn(async (_scope: string) => undefined);
 const mockIdentityExitConstructor = jest.fn();
+const mockKeylessWalletConstructor = jest.fn();
+const mockKeylessMigrationConstructor = jest.fn();
 const mockTravelModeConstructor = jest.fn();
 const mockStarknetPrivacyConstructor = jest.fn();
 const mockStarknetPrivacyClearViewingKeyCache = jest.fn(async () => undefined);
@@ -23,6 +25,8 @@ let mockDemoModuleLoadCount = 0;
 let mockUnifoldModuleLoadCount = 0;
 let mockStakingModuleLoadCount = 0;
 let mockIdentityExitModuleLoadCount = 0;
+let mockKeylessWalletModuleLoadCount = 0;
+let mockKeylessMigrationModuleLoadCount = 0;
 let mockTravelModeModuleLoadCount = 0;
 let mockStarknetPrivacyModuleLoadCount = 0;
 
@@ -131,6 +135,28 @@ jest.mock('../services/ServiceIdentityExit/ServiceIdentityExit', () => {
   };
 });
 
+jest.mock('../services/ServiceKeylessWallet/ServiceKeylessWallet', () => {
+  mockKeylessWalletModuleLoadCount += 1;
+  return {
+    __esModule: true,
+    default: function ServiceKeylessWallet(params: unknown) {
+      mockKeylessWalletConstructor(params);
+      return { cleanupLocalKeylessOAuthTokens: async () => undefined };
+    },
+  };
+});
+
+jest.mock('../services/ServiceKeylessMigration', () => {
+  mockKeylessMigrationModuleLoadCount += 1;
+  return {
+    __esModule: true,
+    default: function ServiceKeylessMigration(params: unknown) {
+      mockKeylessMigrationConstructor(params);
+      return { resetIdleProgressIfNotExecuting: async () => undefined };
+    },
+  };
+});
+
 jest.mock('../services/ServiceStarknetPrivacy', () => {
   mockStarknetPrivacyModuleLoadCount += 1;
   return {
@@ -156,8 +182,36 @@ describe('BackgroundApi lazy services', () => {
     mockUnifoldModuleLoadCount = 0;
     mockStakingModuleLoadCount = 0;
     mockIdentityExitModuleLoadCount = 0;
+    mockKeylessWalletModuleLoadCount = 0;
+    mockKeylessMigrationModuleLoadCount = 0;
     mockTravelModeModuleLoadCount = 0;
     mockStarknetPrivacyModuleLoadCount = 0;
+  });
+
+  test('loads Keyless wallet and migration independently on first use', async () => {
+    const { default: BackgroundApi } = await import('./BackgroundApi');
+    const backgroundApi = new BackgroundApi();
+    const { serviceKeylessWallet, serviceKeylessMigration } = backgroundApi;
+    expect(mockKeylessWalletModuleLoadCount).toBe(0);
+    expect(mockKeylessMigrationModuleLoadCount).toBe(0);
+
+    await Promise.all([
+      serviceKeylessWallet.cleanupLocalKeylessOAuthTokens(),
+      backgroundApi.serviceKeylessWallet.cleanupLocalKeylessOAuthTokens(),
+    ]);
+    expect(mockKeylessWalletModuleLoadCount).toBe(1);
+    expect(mockKeylessWalletConstructor).toHaveBeenCalledTimes(1);
+    expect(mockKeylessWalletConstructor).toHaveBeenCalledWith({
+      backgroundApi,
+    });
+    expect(mockKeylessMigrationModuleLoadCount).toBe(0);
+
+    await serviceKeylessMigration.resetIdleProgressIfNotExecuting();
+    expect(mockKeylessMigrationModuleLoadCount).toBe(1);
+    expect(mockKeylessMigrationConstructor).toHaveBeenCalledTimes(1);
+    expect(mockKeylessMigrationConstructor).toHaveBeenCalledWith({
+      backgroundApi,
+    });
   });
 
   test('loads Staking on the first call and shares it across concurrent calls', async () => {

@@ -29,6 +29,7 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector/AccountSelectorProvider';
+import { useKeylessSunset } from '../../../components/KeylessWallet/useKeylessSunset';
 import { useKeylessWallet } from '../../../components/KeylessWallet/useKeylessWallet';
 import { ListItem } from '../../../components/ListItem';
 import { useOneKeyAuth } from '../../../components/OneKeyAuth/useOneKeyAuth';
@@ -48,6 +49,7 @@ function OptionItem({
   iconProps,
   title,
   isLoading,
+  disabled,
   onPress,
   mt,
 }: {
@@ -55,6 +57,7 @@ function OptionItem({
   iconProps?: IIconProps;
   title: string;
   isLoading?: boolean;
+  disabled?: boolean;
   onPress?: () => void;
   mt?: ComponentProps<typeof ListItem>['mt'];
 }) {
@@ -84,6 +87,7 @@ function OptionItem({
       m="$0"
       mt={mt}
       nativePressableStyle={optionItemNativePressableStyle}
+      disabled={disabled}
       onPress={onPress}
       userSelect="none"
     >
@@ -139,19 +143,35 @@ function OneKeyIDLoginPage() {
   const [isResetMode, setIsResetMode] = useState(false);
   const route = useAppRoute<
     IOnboardingParamListV2,
-    EOnboardingPagesV2.OneKeyIDLogin
+    EOnboardingPagesV2.OneKeyIDLogin | EOnboardingPagesV2.CreateNewWallet
   >();
   const loggingInProviderRef = useRef<EOAuthSocialLoginProvider | null>(null);
   loggingInProviderRef.current = loggingInProvider;
-  const mode: EOnboardingV2OneKeyIDLoginMode | undefined = route?.params?.mode;
-  const requiredProvider = route?.params?.provider;
+  // The extension can also open CreateNewWallet, which embeds this page.
+  const params = route?.params;
+  const mode =
+    params && 'mode' in params
+      ? params.mode
+      : EOnboardingV2OneKeyIDLoginMode.KeylessCreateOrRestore;
+  const extensionProvider =
+    params && 'fromExt' in params && params.fromExt
+      ? params.autoLoginKeylessProvider
+      : undefined;
+  const requiredProvider =
+    params && 'provider' in params ? params.provider : extensionProvider;
   const intl = useIntl();
+  const { canCreate, canRecover } = useKeylessSunset();
 
   const isVerifyMode =
     mode === EOnboardingV2OneKeyIDLoginMode.KeylessResetPin ||
     mode === EOnboardingV2OneKeyIDLoginMode.KeylessVerifyPinOnly;
   const isCreateOrRestoreMode =
     mode === EOnboardingV2OneKeyIDLoginMode.KeylessCreateOrRestore;
+  const isRecoveryOnly = isCreateOrRestoreMode && !canCreate;
+  const recoveryDisabled = isRecoveryOnly && !canRecover;
+  // The other-provider dialog retains the callback from the first attempt.
+  const recoveryDisabledRef = useRef(recoveryDisabled);
+  recoveryDisabledRef.current = recoveryDisabled;
 
   const { signInWithSocialLogin } = useOneKeyAuth();
   const {
@@ -161,7 +181,7 @@ function OneKeyIDLoginPage() {
 
   const handleSocialLogin = useCallback(
     async (provider: EOAuthSocialLoginProvider) => {
-      if (loggingInProviderRef.current) {
+      if (loggingInProviderRef.current || recoveryDisabledRef.current) {
         return;
       }
       // Close the same-tick re-entry window before React state updates commit.
@@ -191,6 +211,19 @@ function OneKeyIDLoginPage() {
         if (isCreateOrRestoreMode && !isResetMode) {
           await checkKeylessWalletLocalExistence({
             signInProvider: provider,
+            onTryOtherProvider: requiredProvider
+              ? undefined
+              : (otherProvider) => {
+                  if (recoveryDisabledRef.current) {
+                    Toast.error({
+                      title: intl.formatMessage({
+                        id: ETranslations.global_not_available,
+                      }),
+                    });
+                    return;
+                  }
+                  void handleSocialLogin(otherProvider);
+                },
           });
           return;
         }
@@ -244,6 +277,7 @@ function OneKeyIDLoginPage() {
       isResetMode,
       isVerifyMode,
       mode,
+      requiredProvider,
       signInWithSocialLogin,
     ],
   );
@@ -261,19 +295,24 @@ function OneKeyIDLoginPage() {
     : intl.formatMessage({
         id: ETranslations.choose_keyless_account__title,
       });
-  const desc = isVerifyMode
-    ? intl.formatMessage(
-        { id: ETranslations.keyless_verify_identity_desc },
-        {
-          provider:
-            requiredProvider === EOAuthSocialLoginProvider.Apple
-              ? 'Apple'
-              : 'Google',
-        },
-      )
-    : intl.formatMessage({
-        id: ETranslations.choose_keyless_account__desc,
-      });
+  let desc = intl.formatMessage({
+    id: ETranslations.choose_keyless_account__desc,
+  });
+  if (isVerifyMode || (isRecoveryOnly && requiredProvider)) {
+    desc = intl.formatMessage(
+      { id: ETranslations.keyless_verify_identity_desc },
+      {
+        provider:
+          requiredProvider === EOAuthSocialLoginProvider.Apple
+            ? 'Apple'
+            : 'Google',
+      },
+    );
+  } else if (isRecoveryOnly) {
+    desc = intl.formatMessage({
+      id: ETranslations.keyless_wallet_linked_account__desc,
+    });
+  }
 
   return (
     <OnboardingPage
@@ -293,6 +332,7 @@ function OneKeyIDLoginPage() {
           <OptionItem
             icon="GoogleIllus"
             title="Google"
+            disabled={recoveryDisabled}
             onPress={loggingInProvider ? undefined : handleGoogleLogin}
             isLoading={loggingInProvider === EOAuthSocialLoginProvider.Google}
           />
@@ -302,6 +342,7 @@ function OneKeyIDLoginPage() {
           <OptionItem
             icon="AppleBrand"
             title="Apple"
+            disabled={recoveryDisabled}
             mt={!requiredProvider ? '$3' : undefined}
             iconProps={{
               color: '$iconActive',

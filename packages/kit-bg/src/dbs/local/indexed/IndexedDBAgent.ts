@@ -450,16 +450,19 @@ export class IndexedDBAgent extends LocalDbAgentBase implements ILocalDBAgent {
 
     const observe = options?.observeIndexedTransaction;
     const assertCanCommit = options?.assertCanCommit;
-    if (assertCanCommit && typeof dbTx.nativeTx.commit !== 'function') {
-      // No operations have been issued: even auto-committing this empty
-      // transaction cannot affect the existing confirmed-local fallback.
+    const explicitCommit =
+      !!assertCanCommit && typeof dbTx.nativeTx.commit === 'function';
+    if (assertCanCommit && !explicitCommit) {
+      // Callers that require explicit commit can decline before any writes.
       assertCanCommit(false);
     }
     try {
       const result = await task(tx);
       if (assertCanCommit) {
-        assertCanCommit(true);
-        dbTx.commit();
+        // Stay in the last request's microtask so a veto can still abort
+        // the transaction before the browser auto-commits it.
+        assertCanCommit(explicitCommit);
+        if (explicitCommit) dbTx.commit();
       }
       await dbTx.done;
       observe?.('transaction_done_resolved');

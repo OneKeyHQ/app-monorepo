@@ -60,7 +60,9 @@ export function watchRouteLeave() {
   };
 }
 
-export function useCloudBackup() {
+export function useCloudBackup({
+  returnToSource,
+}: { returnToSource?: boolean } = {}) {
   const intl = useIntl();
   const navigation = useAppNavigation();
   const [checkLoading, setCheckLoading] = useState(false);
@@ -292,10 +294,12 @@ export function useCloudBackup() {
                 id: ETranslations.backup_success_toast_title,
               }),
             });
-            navigation.pop();
-            navigation.navigate(ERootRoutes.Main, undefined, {
-              pop: true,
-            });
+            if (returnToSource) {
+              navigation.popStack();
+            } else {
+              navigation.pop();
+              navigation.navigate(ERootRoutes.Main, undefined, { pop: true });
+            }
           }
         } catch (error) {
           handleBackupError(error);
@@ -633,7 +637,11 @@ export function useCloudBackup() {
         screen: EOnboardingV2Routes.OnboardingV2,
         params: {
           screen: EOnboardingPagesV2.ICloudBackupDetails,
-          params: { actionType: 'backup', backupTime: Date.now() },
+          params: {
+            actionType: 'backup',
+            backupTime: Date.now(),
+            returnToSource,
+          },
         },
       });
     } catch (error) {
@@ -641,7 +649,7 @@ export function useCloudBackup() {
       unsubscribe();
       throw error;
     }
-  }, []);
+  }, [returnToSource]);
 
   const startBackupInPage = useThrottledCallback(
     async () => {

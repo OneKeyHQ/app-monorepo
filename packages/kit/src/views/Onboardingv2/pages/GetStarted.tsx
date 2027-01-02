@@ -22,10 +22,12 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
+import { useKeylessSunset } from '../../../components/KeylessWallet/useKeylessSunset';
 import { useColdStart } from '../../../routes/config/coldStartOnboardingState';
 import { TermsAndPrivacy } from '../../Onboarding/pages/GetStarted/components';
 import { HeroAtmosphere } from '../components/HeroAtmosphere';
 import { OnboardingPage } from '../components/Layout';
+import { useCreateSeedPhraseWallet } from '../hooks/useCreateSeedPhraseWallet';
 import { OnboardingTestIDs } from '../testIDs';
 
 // English fallbacks kept for dev/unsynced-locale resilience.
@@ -409,8 +411,20 @@ function GetStarted() {
       .catch(() => undefined);
   };
 
+  const { canCreate: canCreateKeyless } = useKeylessSunset();
+  const createSeedPhraseWallet = useCreateSeedPhraseWallet();
+  // On a first launch the phase is not known yet.
+  useEffect(() => {
+    void backgroundApiProxy.serviceSetting.fetchKeylessSunsetConfig?.();
+  }, []);
+
   const handleCreateNewWallet = () => {
     acceptTerms();
+    if (!canCreateKeyless) {
+      // Without Keyless there is nothing left to choose on the next page.
+      void createSeedPhraseWallet();
+      return;
+    }
     navigation.push(EOnboardingPagesV2.CreateNewWallet);
   };
 

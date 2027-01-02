@@ -5,6 +5,7 @@ import BigNumber from 'bignumber.js';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { blockIfKeylessSunset } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { showRiskNoticeDialogBeforeDepositOrWithdraw } from '@onekeyhq/kit/src/views/Earn/components/RiskNoticeDialog';
 import { showConfirmDialogAsync } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/showKYCDialog';
 import { EModalReceiveRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
@@ -154,8 +155,9 @@ export function AdaManageContent({
     };
   }, [holdings?.token]);
 
-  const handleReceive = useCallback(() => {
+  const handleReceive = useCallback(async () => {
     if (!token || !earnAccount) return;
+    if (await blockIfKeylessSunset(earnAccount, 'receive')) return;
 
     appNavigation.pushModal(EModalRoutes.ReceiveModal, {
       screen: EModalReceiveRoutes.ReceiveToken,

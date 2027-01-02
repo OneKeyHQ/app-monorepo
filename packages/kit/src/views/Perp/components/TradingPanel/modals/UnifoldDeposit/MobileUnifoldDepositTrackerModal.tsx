@@ -9,6 +9,7 @@ import {
   NavBackButton,
   Page,
 } from '@onekeyhq/components';
+import { blockPerpsDeposit } from '@onekeyhq/kit/src/views/Perp/hooks/useShowDepositWithdrawModal';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   EModalPerpRoutes,
@@ -52,7 +53,8 @@ export default function MobileUnifoldDepositTrackerModal() {
   const tradingUiMode = route.params?.tradingUiMode;
   const analyticsEntrySource = route.params?.analyticsEntrySource;
   const openedFromTransfer = route.params?.openedFromTransfer === true;
-  const handleDepositPress = useCallback(() => {
+  const handleDepositPress = useCallback(async () => {
+    if (await blockPerpsDeposit()) return;
     if (!expectedRecipient) {
       return;
     }

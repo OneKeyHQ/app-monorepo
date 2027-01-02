@@ -8,6 +8,7 @@ import type { IDialogShowProps } from '@onekeyhq/components/src/composite/Dialog
 import { useKeylessWalletExistsLocal } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import { OnboardingTestIDs } from '../testIDs';
 
@@ -31,9 +32,12 @@ const mockPasswordDialogShow = jest.fn<
 const mockCopyText = jest.fn();
 const mockFormatMessage = jest.fn();
 let mockDevSettingsEnabled = true;
+let mockPhase = EKeylessSunsetPhase.Active;
+let mockLocale = 'en-US';
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
+    locale: mockLocale,
     formatMessage: (...args: unknown[]) => {
       mockFormatMessage(...args);
       return 'translated message';
@@ -113,6 +117,7 @@ jest.mock(
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useDevSettingsPersistAtom: () => [{ enabled: mockDevSettingsEnabled }],
+  useSettingsPersistAtom: () => [{ keylessSunsetConfig: { phase: mockPhase } }],
 }));
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -164,6 +169,8 @@ describe('KeylessWalletBackupInfo', () => {
     platformEnv.isNative = false;
     platformEnv.isDev = true;
     mockDevSettingsEnabled = true;
+    mockPhase = EKeylessSunsetPhase.Active;
+    mockLocale = 'en-US';
     platformEnv.isNativeIOS = false;
     platformEnv.isNativeAndroid = false;
     platformEnv.isDesktopMac = false;
@@ -187,6 +194,36 @@ describe('KeylessWalletBackupInfo', () => {
     expect(
       queryByTestId(OnboardingTestIDs.iCloudBackupKeylessWalletHint),
     ).toBeNull();
+  });
+
+  it('replaces recovery instructions in the hint and dialog when Keyless retires', () => {
+    platformEnv.isNativeIOS = true;
+    mockPhase = EKeylessSunsetPhase.RecoveryOnly;
+    const page = render(<KeylessWalletBackupInfo />);
+    const hint = page.getByTestId(
+      OnboardingTestIDs.iCloudBackupKeylessWalletHint,
+    );
+    expect(mockFormatMessage).toHaveBeenCalledWith({
+      id: ETranslations.backup_keyless_not_in_cloud_hint,
+    });
+    mockPhase = EKeylessSunsetPhase.Retired;
+    page.rerender(<KeylessWalletBackupInfo />);
+    expect(hint.textContent).toContain(
+      'Cloud recovery for Keyless wallets has ended',
+    );
+    expect(hint.textContent).toContain(
+      'Do not uninstall the app or wipe your device',
+    );
+    fireEvent.click(hint);
+    mockLocale = 'zh-CN';
+    const options: IDialogShowProps = mockDialogShow.mock.calls[0][0];
+    const dialog = render(<>{options.renderContent}</>);
+    expect(dialog.container.textContent).toContain(
+      '无私钥钱包云恢复已停止，完成全部资产转移前请勿卸载应用或清理设备',
+    );
+    expect(mockFormatMessage).toHaveBeenLastCalledWith({
+      id: ETranslations.keyless_wallet,
+    });
   });
 
   it.each([

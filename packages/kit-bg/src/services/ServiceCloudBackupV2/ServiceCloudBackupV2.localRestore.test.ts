@@ -216,6 +216,28 @@ describe('local iCloud restore integration', () => {
       .spyOn(service, 'getCloudAccountInfo')
       .mockImplementation(() => mockProvider.getCloudAccountInfo());
   });
+  it.each([true, false])(
+    'matches the macOS provider selection for isDev=%s',
+    async (isDev) => {
+      const original = {
+        isDesktop: platformEnv.isDesktop,
+        isDev: platformEnv.isDev,
+      };
+      try {
+        Object.assign(platformEnv, {
+          isNativeIOS: false,
+          isNativeAndroid: false,
+          isDesktop: true,
+          isDesktopMac: true,
+          isDev,
+        });
+        await expect(service.supportCloudBackup()).resolves.toBe(!isDev);
+      } finally {
+        Object.assign(platformEnv, original);
+      }
+    },
+  );
+
   afterEach(() => {
     jest.clearAllTimers();
     jest.useRealTimers();

@@ -13,16 +13,27 @@ import {
   useClipboard,
   useDialogInstance,
 } from '@onekeyhq/components';
+import { useKeylessSunsetConfig } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessSunset';
 import { MultipleClickStack } from '@onekeyhq/kit/src/components/MultipleClickStack';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import { downloadAsFile } from '../../../utils/downloadAsFile';
 import { OnboardingTestIDs } from '../testIDs';
 
 import { showCloudBackupPasswordDialog } from './CloudBackupDialogs';
+
+function useRetiredKeylessBackupWarning(locale: string) {
+  const { phase } = useKeylessSunsetConfig();
+  if (phase !== EKeylessSunsetPhase.Retired) return undefined;
+  // Match keylessSunsetCopy's locale fallback until the Sunset translations ship.
+  return locale.toLowerCase().startsWith('zh')
+    ? '无私钥钱包云恢复已停止，完成全部资产转移前请勿卸载应用或清理设备。'
+    : 'Cloud recovery for Keyless wallets has ended. Do not uninstall the app or wipe your device until you’ve transferred all your assets.';
+}
 
 function KeylessWalletBackupDetails({
   backupRecordId,
@@ -30,6 +41,7 @@ function KeylessWalletBackupDetails({
   backupRecordId?: string;
 }) {
   const intl = useIntl();
+  const retiredWarning = useRetiredKeylessBackupWarning(intl.locale);
   const provider = platformEnv.isNativeAndroid ? 'Google Drive' : 'iCloud';
   const dialog = useDialogInstance();
 
@@ -126,7 +138,9 @@ function KeylessWalletBackupDetails({
       >
         <SizableText maxWidth="$80" size="$headingXl" textAlign="center">
           {intl.formatMessage({
-            id: ETranslations.backup_keyless_no_cloud_title,
+            id: retiredWarning
+              ? ETranslations.keyless_wallet
+              : ETranslations.backup_keyless_no_cloud_title,
           })}
         </SizableText>
       </MultipleClickStack>
@@ -137,10 +151,11 @@ function KeylessWalletBackupDetails({
         color="$textSubdued"
         textAlign="center"
       >
-        {intl.formatMessage(
-          { id: ETranslations.backup_keyless_no_cloud_google_desc },
-          { provider },
-        )}
+        {retiredWarning ??
+          intl.formatMessage(
+            { id: ETranslations.backup_keyless_no_cloud_google_desc },
+            { provider },
+          )}
       </SizableText>
     </YStack>
   );
@@ -152,6 +167,7 @@ export function KeylessWalletBackupInfo({
   backupRecordId?: string;
 }) {
   const intl = useIntl();
+  const retiredWarning = useRetiredKeylessBackupWarning(intl.locale);
   const isCloudBackupSupportedPlatform =
     platformEnv.isNativeIOS ||
     platformEnv.isNativeAndroid ||
@@ -188,9 +204,10 @@ export function KeylessWalletBackupInfo({
       <XStack userSelect="none" gap="$3" alignItems="flex-start">
         <Icon name="LockOutline" size="$5" color="$iconSubdued" mt="$0.5" />
         <SizableText size="$bodyMd" color="$textSubdued" flex={1}>
-          {intl.formatMessage({
-            id: ETranslations.backup_keyless_not_in_cloud_hint,
-          })}
+          {retiredWarning ??
+            intl.formatMessage({
+              id: ETranslations.backup_keyless_not_in_cloud_hint,
+            })}
         </SizableText>
         <Icon
           name="InfoCircleOutline"

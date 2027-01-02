@@ -159,6 +159,7 @@ export function Footer(props: IDialogFooterProps) {
     onCancelText,
     tone,
     leadingContent,
+    beforeConfirmContent,
     extraContent,
   } = restProps;
   const { onCancel } = props;
@@ -186,6 +187,7 @@ export function Footer(props: IDialogFooterProps) {
                 intl.formatMessage({ id: ETranslations.global_cancel })}
             </Button>
           ) : null}
+          {showConfirmButton ? beforeConfirmContent : null}
           {showConfirmButton ? (
             <Button
               variant={tone === 'destructive' ? 'destructive' : 'primary'}
@@ -223,6 +225,7 @@ function BasicFooterAction({
   tone,
   trackID,
   leadingContent,
+  beforeConfirmContent,
   extraContent,
 }: IDialogFooterProps) {
   const intl = useIntl();
@@ -245,6 +248,7 @@ function BasicFooterAction({
       trackID,
       tone,
       leadingContent,
+      beforeConfirmContent,
       extraContent,
     };
     footerRef.notifyUpdate?.();
@@ -264,6 +268,7 @@ function BasicFooterAction({
     footerRef,
     intl,
     leadingContent,
+    beforeConfirmContent,
     extraContent,
   ]);
   return null;

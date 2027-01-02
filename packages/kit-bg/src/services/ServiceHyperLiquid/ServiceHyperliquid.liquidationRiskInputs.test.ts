@@ -259,6 +259,27 @@ describe('Perps account selection and liquidation risk snapshots', () => {
     }
   });
 
+  it('updates the persisted recipient in both directions when the same address changes wallet type', async () => {
+    const lookup = mockSelection();
+    await perpsUnifoldActiveRecipientAtom.set({ accountAddress: USER });
+    for (const [walletId, isKeyless] of [
+      ['hd-1', false],
+      ['hd-keyless-1', true],
+      ['hd-1', false],
+    ] as const) {
+      lookup.mockResolvedValueOnce({ id: `${walletId}--eth`, address: USER });
+      await service.changeActivePerpsAccount({
+        ...hd,
+        walletId,
+        indexedAccountId: `${walletId}--0`,
+      });
+      expect(await perpsUnifoldActiveRecipientAtom.get()).toEqual({
+        accountAddress: USER,
+        isKeyless,
+      });
+    }
+  });
+
   it('only reuses the currently published HD binding', async () => {
     const lookup = mockSelection();
     await service.changeActivePerpsAccount(hd);

@@ -10,11 +10,27 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EModalReceiveRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 
+import { showBotWalletDisabledToast } from '../utils/botWalletDisabledToast';
+
 import { useCopyAccountAddress } from './useCopyAccountAddress';
 
 const mockPushModal = jest.fn();
 const mockCopyText = jest.fn();
 const mockGetAccount = jest.fn(async (..._args: unknown[]) => undefined);
+const mockIsSunset = jest.fn(() => false);
+
+// This status atom is in-memory. Keep the real store and recovery guard
+// without booting the persisted wallet storage stack.
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/jotaiStorage', () => ({
+  globalJotaiStorageReadyHandler: { ready: Promise.resolve() },
+}));
+
+jest.mock('../components/KeylessWallet/useKeylessSunset', () => ({
+  useKeylessSunset: () => ({ isSunset: mockIsSunset() }),
+}));
+jest.mock('../utils/botWalletDisabledToast', () => ({
+  showBotWalletDisabledToast: jest.fn(),
+}));
 
 jest.mock(
   '@onekeyhq/shared/src/errors/utils/localSecretEnvelopeErrorData',
@@ -57,6 +73,24 @@ beforeEach(() => {
     sessionId: '',
     issues: {},
   });
+});
+
+it('blocks copying a sunset Keyless address before loading the account', async () => {
+  mockIsSunset.mockReturnValueOnce(true);
+  const { result } = renderHook(() => useCopyAccountAddress());
+  await act(async () => {
+    await result.current({
+      accountId: 'hd-keyless-1--account',
+      networkId: 'evm--1',
+    });
+  });
+  expect(showBotWalletDisabledToast).toHaveBeenCalledWith(
+    'copyAddress',
+    'keylessSunset',
+  );
+  expect(mockCopyText).not.toHaveBeenCalled();
+  expect(mockGetAccount).not.toHaveBeenCalled();
+  expect(mockPushModal).not.toHaveBeenCalled();
 });
 
 it.each([

@@ -70,3 +70,28 @@ test('web splitting size and request constraints remain unchanged', () => {
   assert.equal(split.maxSize, 614_400);
   assert.equal(split.maxInitialRequests, 20);
 });
+
+test('only shared async migration UI is split below the normal chunk floor', () => {
+  for (const platform of ['web', 'desktop']) {
+    const group = config(platform).cacheGroups.keylessMigrationShared;
+    assert.equal(group.chunks, 'async');
+    assert.equal(group.minChunks, 2);
+    assert.ok(group.minSize < config(platform).minSize);
+    assert.equal(group.reuseExistingChunk, true);
+    const wizard =
+      '/app/packages/kit/src/views/KeylessMigration/transfer/transferCopy.ts';
+    assert.ok(group.test.test(wizard));
+    assert.ok(group.test.test(wizard.replaceAll('/', '\\')));
+    assert.ok(
+      !group.test.test(
+        '/app/packages/kit/src/views/Home/pages/HomeHeaderContainer.tsx',
+      ),
+    );
+  }
+  for (const platform of ['ext', 'web-embed']) {
+    assert.equal(
+      config(platform).cacheGroups.keylessMigrationShared,
+      undefined,
+    );
+  }
+});

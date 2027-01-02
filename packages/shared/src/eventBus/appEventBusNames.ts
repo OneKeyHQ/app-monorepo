@@ -139,6 +139,7 @@ export enum EAppEventBusNames {
   // by the bg runtime (e.g. keyless wallet removal); main-runtime holders
   // must sign out their isolated in-memory keyless client copy.
   KeylessAuthSessionCleared = 'KeylessAuthSessionCleared',
+  KeylessMigrationTokenConfirmations = 'KeylessMigrationTokenConfirmations',
   // bg -> main: a OneKey ID auth session source was committed
   // (login / legacy OAuth bind / migration). A bind commit switches the
   // source WITHOUT flipping primePersistAtom.isLoggedIn, and bg-side

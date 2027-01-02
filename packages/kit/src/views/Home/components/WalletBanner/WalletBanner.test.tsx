@@ -5,6 +5,7 @@ import type { MouseEvent, PointerEvent, ReactNode, TouchEvent } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import type { IDeactivatedWalletBlockReason } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IWalletBanner } from '@onekeyhq/shared/types/walletBanner';
@@ -18,6 +19,8 @@ let mockCachedBanners: IWalletBanner[] = [];
 const mockDrawn: ReactNode[] = [];
 const mockFetchWalletBanner = jest.fn<Promise<IWalletBanner[]>, []>();
 const mockOpenBanner = jest.fn();
+const mockDisabledToast = jest.fn<void, unknown[]>();
+let mockBlockReason: IDeactivatedWalletBlockReason | undefined;
 
 type IBoxProps = {
   children?: ReactNode;
@@ -159,7 +162,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useBotWalletDeactivatedStatus', () => ({
-  useBotWalletDeactivatedStatus: () => ({}),
+  useBotWalletDeactivatedStatus: () => ({ blockReason: mockBlockReason }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useListenTabFocusState', () => ({
   __esModule: true,
@@ -225,8 +228,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => {
   };
   return { useActiveAccount: () => value };
 });
-jest.mock('@onekeyhq/kit/src/utils/botWalletStatusUtils', () => ({
-  shouldBlockBotWalletReceive: () => false,
+jest.mock('@onekeyhq/kit/src/utils/botWalletDisabledToast', () => ({
+  showBotWalletDisabledToast: (...args: unknown[]) =>
+    mockDisabledToast(...args),
 }));
 jest.mock('@onekeyhq/kit/src/utils/coldStartImagePreload', () => ({
   WALLET_BANNER_IMAGE_SIZE: 48,
@@ -261,6 +265,31 @@ const isShown = (id: string) => Boolean(screen.queryByText(`Banner ${id}`));
 // jest-setup.js turns window listeners off.
 beforeAll(() => {
   delete (globalThis as { addEventListener?: unknown }).addEventListener;
+});
+
+describe('funding banners', () => {
+  afterEach(() => {
+    mockBlockReason = undefined;
+  });
+
+  it.each(['keylessSunset', 'bot'] as const)(
+    'blocks a buy link with the %s message',
+    async (reason) => {
+      mockBlockReason = reason;
+      mockOpenBanner.mockClear();
+      mockDisabledToast.mockClear();
+      await renderBanners(
+        [
+          { ...banner(reason), href: 'onekey-wallet://wallet/buy' },
+          banner('other'),
+        ],
+        true,
+      );
+      fireEvent.click(screen.getByTestId('home-wallet-banner-stack-top'));
+      expect(mockDisabledToast).toHaveBeenCalledWith('receive', reason);
+      expect(mockOpenBanner).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('closing a wallet banner', () => {

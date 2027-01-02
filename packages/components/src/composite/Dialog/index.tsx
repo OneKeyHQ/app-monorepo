@@ -304,6 +304,7 @@ function DialogFrame({
   showFooter = true,
   footerProps,
   leadingContent,
+  beforeConfirmContent,
   contentContainerProps,
   onConfirm,
   onConfirmText,
@@ -523,6 +524,7 @@ function DialogFrame({
       showFooter={showFooter}
       footerProps={footerProps}
       leadingContent={leadingContent}
+      beforeConfirmContent={beforeConfirmContent}
       showCancelButton={showCancelButton}
       showConfirmButton={showConfirmButton}
       cancelButtonProps={cancelButtonProps}

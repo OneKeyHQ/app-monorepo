@@ -39,10 +39,6 @@ import {
   withPrivacyChainPoolProvider,
 } from '@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool';
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
-import {
-  shouldBlockBotWalletCopyAddress,
-  shouldBlockBotWalletReceive,
-} from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
 import { RawActions } from '@onekeyhq/kit/src/views/Home/components/WalletActions/RawActions';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
@@ -393,19 +389,8 @@ function TokenDetailsHeaderContent({
     isAllNetworks,
   });
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
-      walletId,
-    },
-  );
-  const isBotWalletReceiveBlocked = shouldBlockBotWalletReceive({
-    isBotWallet,
-    isBotWalletDeactivated,
-  });
-  const isBotWalletCopyBlocked = shouldBlockBotWalletCopyAddress({
-    isBotWallet,
-    isBotWalletDeactivated,
-  });
+  const { blockReason } = useBotWalletDeactivatedStatus({ walletId });
+  const isWalletBlocked = !!blockReason;
   const isLocalSecretEnvelopeUnavailable = Boolean(
     useWalletLocalSecretEnvelopeIssue({
       walletId: wallet?.id ?? walletId,
@@ -699,7 +684,7 @@ function TokenDetailsHeaderContent({
     // For deactivated bot wallets or wallets with unavailable local encrypted
     // credentials, mask the full address so users cannot read/copy it via
     // long-press and mistakenly deposit funds.
-    if (isBotWalletCopyBlocked || isLocalSecretEnvelopeUnavailable) {
+    if (isWalletBlocked || isLocalSecretEnvelopeUnavailable) {
       return accountUtils.shortenAddress({ address });
     }
 
@@ -713,7 +698,7 @@ function TokenDetailsHeaderContent({
     return address;
   }, [
     account?.address,
-    isBotWalletCopyBlocked,
+    isWalletBlocked,
     isLocalSecretEnvelopeUnavailable,
     isPrivatePool,
     shouldUsePoolBalance,
@@ -722,8 +707,8 @@ function TokenDetailsHeaderContent({
   ]);
 
   const handleCopyAddressPress = useCallback(async () => {
-    if (isBotWalletCopyBlocked) {
-      showBotWalletDisabledToast('copyAddress');
+    if (blockReason) {
+      showBotWalletDisabledToast('copyAddress', blockReason);
       return;
     }
     if (
@@ -761,7 +746,7 @@ function TokenDetailsHeaderContent({
     networkId,
     tokenInfo,
     deriveInfo,
-    isBotWalletCopyBlocked,
+    blockReason,
     copyText,
     isPrivatePool,
     shouldUsePoolBalance,
@@ -771,8 +756,8 @@ function TokenDetailsHeaderContent({
   ]);
 
   const handleReceivePress = useCallback(async () => {
-    if (isBotWalletReceiveBlocked) {
-      showBotWalletDisabledToast('receive');
+    if (blockReason) {
+      showBotWalletDisabledToast('receive', blockReason);
       return;
     }
     if (
@@ -805,7 +790,7 @@ function TokenDetailsHeaderContent({
   }, [
     accountId,
     handleOnReceive,
-    isBotWalletReceiveBlocked,
+    blockReason,
     isSoftwareWalletOnlyUser,
     network?.id,
     tokenInfo,
@@ -852,8 +837,8 @@ function TokenDetailsHeaderContent({
             <StarknetPrivacyBlock
               accountAddress={account?.address ?? ''}
               onReceive={handleReceivePress}
-              receiveDisabled={isWatchOnly || isBotWalletReceiveBlocked}
-              allowReceiveWhenDisabled={isBotWalletReceiveBlocked}
+              receiveDisabled={isWatchOnly || isWalletBlocked}
+              allowReceiveWhenDisabled={isWalletBlocked}
               networkId={networkId}
               accountId={accountId}
               token={tokenInfo}
@@ -908,10 +893,10 @@ function TokenDetailsHeaderContent({
                   testID={AssetDetailsTestIDs.receiveBtn}
                   disabled={
                     isWatchOnly ||
-                    isBotWalletReceiveBlocked ||
+                    isWalletBlocked ||
                     (isPrivatePool && localWalletPool.isSyncPaused)
                   }
-                  allowPressWhenDisabled={isBotWalletReceiveBlocked}
+                  allowPressWhenDisabled={isWalletBlocked}
                   onPress={handleReceivePress}
                   trackID="wallet-token-details-receive"
                 />
@@ -927,8 +912,9 @@ function TokenDetailsHeaderContent({
                 <ReviewControl>
                   <ActionBuy
                     disabled={showLoadingState}
+                    buyBlockedByKeylessSunset={blockReason === 'keylessSunset'}
                     isTabView={isTabView}
-                    walletId={wallet?.id ?? ''}
+                    walletId={wallet?.id ?? walletId}
                     networkId={networkId}
                     accountId={accountId}
                     walletType={wallet?.type}
@@ -964,7 +950,7 @@ function TokenDetailsHeaderContent({
           address={addressBlockValue}
           onPress={handleCopyAddressPress}
           testID={AssetDetailsTestIDs.copyAddressBtn}
-          disabled={isBotWalletCopyBlocked}
+          disabled={isWalletBlocked}
         />
         {isPrivatePool ? <TokenPrivacyPreviewEntry /> : null}
         {/* History */}

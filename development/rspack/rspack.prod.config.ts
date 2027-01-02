@@ -39,6 +39,7 @@ export function createProductionConfig({
 }: IProdConfigOptions): RspackOptions {
   const isExt = platform === developmentConsts.platforms.ext;
   const isWeb = platform === developmentConsts.platforms.web;
+  const isDesktop = platform === developmentConsts.platforms.desktop;
   const shouldDropConsole = dropConsole ?? false;
   const rootPath = isExt
     ? path.join(basePath, 'build', getOutputFolder())
@@ -168,6 +169,21 @@ export function createProductionConfig({
                 priority: 20,
                 reuseExistingChunk: true,
               },
+              // The wizard pages share copy and exit controls below the
+              // default size floor. Share them only between the lazy pages
+              // that use them, keeping Home and individual steps independent.
+              ...(isWeb || isDesktop
+                ? {
+                    keylessMigrationShared: {
+                      test: /[\\/]packages[\\/]kit[\\/]src[\\/]views[\\/]KeylessMigration[\\/]/,
+                      chunks: 'async' as const,
+                      minChunks: 2,
+                      minSize: 10_240,
+                      priority: 15,
+                      reuseExistingChunk: true,
+                    },
+                  }
+                : {}),
               // ethers' ABI and hashing helpers are shared by several async SDK
               // chunks. Grouped by the chunks that share them they can fall
               // under splitChunks.minSize, and then get inlined into each of

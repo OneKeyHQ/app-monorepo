@@ -119,6 +119,10 @@ export function useKeylessLocalExistenceLogin({
     () => handleLogin(EOAuthSocialLoginProvider.Apple),
     [handleLogin],
   );
+  const openKeylessLoginPage = useCallback(
+    () => checkKeylessWalletLocalExistence(),
+    [checkKeylessWalletLocalExistence],
+  );
 
   return useMemo(
     () => ({
@@ -126,12 +130,14 @@ export function useKeylessLocalExistenceLogin({
       loadingProvider,
       handleGoogleLogin,
       handleAppleLogin,
+      openKeylessLoginPage,
     }),
     [
       enableKeylessWalletLoading,
       loadingProvider,
       handleGoogleLogin,
       handleAppleLogin,
+      openKeylessLoginPage,
     ],
   );
 }

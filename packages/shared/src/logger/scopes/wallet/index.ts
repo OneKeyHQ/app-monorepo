@@ -4,6 +4,7 @@ import { EScopeName } from '../../types';
 import { AddressTypeScene } from './scenes/addressType';
 import { WalletBalanceScene } from './scenes/balance';
 import { KeylessScene } from './scenes/keyless';
+import { KeylessMigrationScene } from './scenes/keylessMigration';
 import { PrivacyChainScene } from './scenes/privacyChain';
 import { ProfileDrawerScene } from './scenes/profileDrawer';
 import { WalletActionsScene } from './scenes/walletActions';
@@ -22,6 +23,11 @@ export class WalletScope extends BaseScope {
   addressType = this.createScene('addressType', AddressTypeScene);
 
   keyless = this.createScene('keyless', KeylessScene);
+
+  keylessMigration = this.createScene(
+    'keylessMigration',
+    KeylessMigrationScene,
+  );
 
   privacyChain = this.createScene('privacyChain', PrivacyChainScene);
 

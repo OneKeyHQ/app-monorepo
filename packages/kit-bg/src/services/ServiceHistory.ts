@@ -3497,7 +3497,10 @@ class ServiceHistory extends ServiceBase {
 
   @backgroundMethod()
   public async fetchHistoryTxDetails(
-    params: IFetchHistoryTxDetailsParams & { expectedAccountAddress?: string },
+    params: IFetchHistoryTxDetailsParams & {
+      expectedAccountAddress?: string;
+      suppressErrorLog?: boolean;
+    },
   ) {
     try {
       const {
@@ -3506,6 +3509,7 @@ class ServiceHistory extends ServiceBase {
         txid,
         withUTXOs,
         expectedAccountAddress,
+        suppressErrorLog: _suppressErrorLog,
         ...requestContext
       } = params;
 
@@ -3600,7 +3604,19 @@ class ServiceHistory extends ServiceBase {
       }
       return resp.data.data;
     } catch (e) {
-      console.log(e);
+      // A polling caller can report one sanitized summary instead of logging
+      // the transport error (which may include the account) on every attempt.
+      if (!params.suppressErrorLog) {
+        defaultLogger.transaction.history.consoleError(
+          'Failed to fetch transaction details',
+          {
+            errorType:
+              e instanceof OneKeyLocalError
+                ? 'OneKeyLocalError'
+                : 'UnknownError',
+          },
+        );
+      }
       return null;
     }
   }
@@ -3694,11 +3710,16 @@ class ServiceHistory extends ServiceBase {
     networkId,
     txid,
     expectedAccountAddress,
-  }: IFetchTxDetailsParams & { expectedAccountAddress?: string }) {
+    suppressErrorLog,
+  }: IFetchTxDetailsParams & {
+    expectedAccountAddress?: string;
+    suppressErrorLog?: boolean;
+  }) {
     return this.fetchHistoryTxDetails({
       accountId,
       networkId,
       txid,
+      ...(suppressErrorLog ? { suppressErrorLog } : undefined),
       ...(expectedAccountAddress !== undefined
         ? { expectedAccountAddress }
         : undefined),

@@ -1,6 +1,7 @@
 /* eslint-disable import/first */
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators');
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 const mockGetVault = jest.fn<Promise<unknown>, unknown[]>();
 jest.mock('../vaults/factory', () => ({
   vaultFactory: { getVault: (...args: unknown[]) => mockGetVault(...args) },
@@ -32,6 +33,46 @@ function setup(address: string) {
 }
 
 beforeEach(() => jest.resetAllMocks());
+
+it('logs only the error type for history failures and stays silent when polling', async () => {
+  const { service, fetchDetail } = setup('AddressA');
+  const params = {
+    accountId: 'account',
+    networkId: 'sol--101',
+    txid: 'tx',
+    expectedAccountAddress: 'AddressA',
+  };
+  fetchDetail.mockRejectedValue(new OneKeyLocalError('Account request failed'));
+  const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+  const scopedLog = jest
+    .spyOn(defaultLogger.transaction.history, 'consoleError')
+    .mockImplementation(() => undefined);
+  try {
+    await expect(
+      service.fetchTxDetails({ ...params, suppressErrorLog: true }),
+    ).resolves.toBeNull();
+    expect(fetchDetail).toHaveBeenCalledTimes(1);
+    expect(fetchDetail.mock.calls[0][0]).not.toHaveProperty('suppressErrorLog');
+    expect(scopedLog).not.toHaveBeenCalled();
+    await expect(service.fetchTxDetails(params)).resolves.toBeNull();
+    expect(scopedLog).toHaveBeenCalledWith(
+      'Failed to fetch transaction details',
+      { errorType: 'OneKeyLocalError' },
+    );
+    fetchDetail.mockRejectedValueOnce(
+      Object.assign(new Error('AddressA'), { name: 'AccountMarkerError' }),
+    );
+    await expect(service.fetchTxDetails(params)).resolves.toBeNull();
+    expect(scopedLog).toHaveBeenLastCalledWith(
+      'Failed to fetch transaction details',
+      { errorType: 'UnknownError' },
+    );
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    scopedLog.mockRestore();
+    log.mockRestore();
+  }
+});
 
 it('does not query a different address despite the original address being restored later', async () => {
   const { service, getAddress, fetchDetail } = setup('0xbbb');

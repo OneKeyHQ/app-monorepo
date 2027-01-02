@@ -812,6 +812,26 @@ describe('ServiceKeylessWallet passive backend share v2 migration', () => {
     jest.spyOn(Date, 'now').mockReturnValue(NOW);
   });
 
+  test('does not start a passive migration in the fully retired phase', async () => {
+    const { service, serviceAny, backgroundApi } = createService();
+    backgroundApi.serviceSetting = {
+      getEffectiveKeylessSunsetConfig: jest.fn(async () => ({
+        phase: 'retired',
+      })),
+    };
+    serviceAny.migrateLocalExistingKeylessBackendShareToV2Passive = jest.fn();
+    await expect(
+      service.tryMigrateLocalExistingKeylessBackendShareToV2(),
+    ).resolves.toMatchObject({
+      migrated: false,
+      skipped: true,
+      reason: 'keyless_retired',
+    });
+    expect(
+      serviceAny.migrateLocalExistingKeylessBackendShareToV2Passive,
+    ).not.toHaveBeenCalled();
+  });
+
   test('deduplicates concurrent passive migration calls in background service', async () => {
     const { service, serviceAny } = createService();
     const deferred = createDeferred<{
@@ -827,6 +847,9 @@ describe('ServiceKeylessWallet passive backend share v2 migration', () => {
     const calls = Array.from({ length: 5 }, () =>
       service.tryMigrateLocalExistingKeylessBackendShareToV2(),
     );
+    // All callers first await the sunset phase. Keep the first operation
+    // pending while the rest reach the existing in-flight promise.
+    await waitForScheduledBackgroundTask();
 
     expect(
       serviceAny.migrateLocalExistingKeylessBackendShareToV2Passive,
@@ -3091,6 +3114,23 @@ describe('ServiceKeylessWallet.validateKeylessAccessTokenMatchesLocalWallet (rea
       },
     });
   }
+
+  test('resolves the OAuth handoff from the issuer, ignoring a fixed wallet provider', async () => {
+    const { service } = createService();
+    service.fixedKeylessProviderMap = {
+      [SOCIAL_SUB]: EOAuthSocialLoginProvider.Apple,
+    };
+    await expect(
+      service.getOAuthHandoffProvider(
+        buildSocialJwtForIssuer({ sub: SOCIAL_SUB, iss: GOOGLE_ISSUER }),
+      ),
+    ).resolves.toBe(EOAuthSocialLoginProvider.Google);
+    await expect(
+      service.getOAuthHandoffProvider(
+        buildSocialJwtForIssuer({ sub: SOCIAL_SUB, iss: 'unknown' }),
+      ),
+    ).rejects.toThrow('Unsupported OAuth provider');
+  });
 
   test('returns undefined for a Google token matching the wallet provider and social user id hash', async () => {
     const { serviceAny } = createService();

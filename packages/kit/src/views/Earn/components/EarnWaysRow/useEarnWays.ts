@@ -381,9 +381,9 @@ export function useEarnWays({
   const navigation = useAppNavigation();
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    { walletId: need?.walletId },
-  );
+  const { blockReason } = useBotWalletDeactivatedStatus({
+    walletId: need?.walletId,
+  });
   const isFocused = useRouteIsFocused();
   const previousIsFocused = usePrevious(isFocused);
   const isFocusedRef = useRef(isFocused);
@@ -420,7 +420,7 @@ export function useEarnWays({
     need &&
     !accountUtils.isWatchingWallet({ walletId: need.walletId }) &&
     !accountUtils.isUrlAccountFn({ accountId: need.accountId }) &&
-    !(isBotWallet && isBotWalletDeactivated),
+    !blockReason,
   );
   const isShort = Boolean(canUseWallet && need && isEarnWayNeedShort(need));
 
@@ -594,7 +594,7 @@ export function useEarnWays({
     phase = isOwnWay(run.kind) ? 'funding' : 'watching';
   }
   const locked = phase === 'funding';
-  const shownWays = fundingRun ? fundingRun.ways : ways;
+  const shownWays = fundingRun && !blockReason ? fundingRun.ways : ways;
   // Only a bridge or swap holds the pick; after Card or Receive opened, the
   // user can still move to another way.
   const pickKey = fundingRun ? fundingRun.way.key : pickedKey;
@@ -1071,8 +1071,9 @@ export function useEarnWays({
       ? { key: receiveWay.key, label: getActionLabel(receiveWay, need) }
       : undefined;
 
-  const latest = useRef({ picked, ways, need, needKey, sentKey, locked });
-  latest.current = { picked, ways, need, needKey, sentKey, locked };
+  const current = { picked, ways, need, needKey, sentKey, locked, blockReason };
+  const latest = useRef(current);
+  latest.current = current;
   const runningRef = useRef(false);
 
   const openOwnWay = useCallback(
@@ -1191,6 +1192,7 @@ export function useEarnWays({
         const currentNeedKey = latest.current.needKey;
         return (
           isFocusedRef.current &&
+          !latest.current.blockReason &&
           isFormCurrent() &&
           latest.current.sentKey === paymentKey &&
           (currentNeedKey === undefined || currentNeedKey === wayNeedKey)

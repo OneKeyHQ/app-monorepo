@@ -1,3 +1,8 @@
+import {
+  EKeylessMigrationPhase,
+  type IKeylessMigrationProgress,
+} from '@onekeyhq/shared/types/keylessMigration';
+
 import { EAtomNames } from '../atomNames';
 import { globalAtom } from '../utils';
 
@@ -50,4 +55,25 @@ export const {
   initialValue: {
     byWalletId: {},
   },
+});
+
+export const INITIAL_KEYLESS_MIGRATION_PROGRESS: IKeylessMigrationProgress = {
+  phase: EKeylessMigrationPhase.Idle,
+  scanScannedCount: 0,
+  scanTotalCount: 0,
+  totalCount: 0,
+  completedCount: 0,
+  succeededCount: 0,
+  failedCount: 0,
+  skippedCount: 0,
+  items: [],
+};
+
+// Non-persistent runtime progress atom for the on-demand keyless migration flow.
+export const {
+  target: keylessMigrationProgressAtom,
+  use: useKeylessMigrationProgressAtom,
+} = globalAtom<IKeylessMigrationProgress>({
+  name: EAtomNames.keylessMigrationProgressAtom,
+  initialValue: INITIAL_KEYLESS_MIGRATION_PROGRESS,
 });

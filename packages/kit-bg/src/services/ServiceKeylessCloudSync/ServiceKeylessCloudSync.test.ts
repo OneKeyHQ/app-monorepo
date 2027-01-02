@@ -68,7 +68,14 @@ const serviceInstances = new Set<ServiceKeylessCloudSync>();
 function createService(
   params: ConstructorParameters<typeof ServiceKeylessCloudSync>[0],
 ) {
-  const service = new ServiceKeylessCloudSync(params);
+  const service = new ServiceKeylessCloudSync({
+    backgroundApi: {
+      serviceSetting: {
+        getEffectiveKeylessSunsetConfig: async () => ({ phase: 'active' }),
+      },
+      ...params.backgroundApi,
+    },
+  });
   serviceInstances.add(service);
   return service;
 }
@@ -152,7 +159,10 @@ describe('ServiceKeylessCloudSync', () => {
     ).rejects.toBe(error);
 
     expect(showDialog).toHaveBeenCalledWith(error);
-    expect(setCloudSyncEnabledKeyless).toHaveBeenCalledWith(false);
+    expect(setCloudSyncEnabledKeyless).toHaveBeenCalledWith(
+      false,
+      expect.objectContaining({ isCurrentSelection: expect.any(Function) }),
+    );
   });
 
   test('silent keyless sync enable does not surface local secret envelope recovery dialog', async () => {
@@ -182,7 +192,10 @@ describe('ServiceKeylessCloudSync', () => {
     ).rejects.toBe(error);
 
     expect(showDialog).not.toHaveBeenCalled();
-    expect(setCloudSyncEnabledKeyless).toHaveBeenCalledWith(true);
+    expect(setCloudSyncEnabledKeyless).toHaveBeenCalledWith(
+      true,
+      expect.objectContaining({ isCurrentSelection: expect.any(Function) }),
+    );
   });
 
   test('explicit keyless migration surfaces local secret envelope recovery without force-enabling', async () => {
@@ -219,7 +232,10 @@ describe('ServiceKeylessCloudSync', () => {
       throwOnLocalSecretEnvelopeUnavailable: true,
     });
     expect(showDialog).toHaveBeenCalledWith(error);
-    expect(setCloudSyncEnabledKeyless).toHaveBeenCalledWith(false);
+    expect(setCloudSyncEnabledKeyless).toHaveBeenCalledWith(
+      false,
+      expect.objectContaining({ isCurrentSelection: expect.any(Function) }),
+    );
   });
 
   test('prepare keyless sync does not swallow local secret envelope repair errors', async () => {

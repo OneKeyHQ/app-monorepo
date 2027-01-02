@@ -176,7 +176,7 @@ function OneKeyIdSettingsPageView() {
       <Page.Body>
         <YStack px="$4" pt="$3" gap="$6">
           {/* User Profile Section */}
-          {isKeylessWalletEnabled ? <OneKeyIdUserProfile /> : null}
+          <OneKeyIdUserProfile />
 
           {/* Menu Items - only show when logged in */}
           {isLoggedIn ? (

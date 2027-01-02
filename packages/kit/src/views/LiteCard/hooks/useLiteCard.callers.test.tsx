@@ -353,3 +353,28 @@ it('calls both parent completion callbacks once after a cancelled Lite operation
   expect(mockWrite).not.toHaveBeenCalled();
   expect(mockResult).toHaveBeenCalledWith({ isSuccess: false });
 });
+
+it('does not resume a dismissed migration after a late Lite write', async () => {
+  let finish: ((value: typeof mockNativeSuccess) => void) | undefined;
+  mockWrite.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const resume = jest.fn();
+  const host = render(
+    <WalletBackupActions wallet={mockWallet} returnToSource onSelected={resume}>
+      <span />
+    </WalletBackupActions>,
+  );
+  mockItems.find((item) => item.label === 'global.onekey_lite')?.onPress?.();
+  await waitFor(() => expect(mockWrite).toHaveBeenCalledTimes(1));
+  host.unmount();
+  finish?.(mockNativeSuccess);
+  await waitFor(() =>
+    expect(mockLegacyBackup).toHaveBeenCalledWith('liteCard'),
+  );
+  expect(mockUpdateBackup).toHaveBeenCalledTimes(1);
+  expect(resume).not.toHaveBeenCalled();
+});

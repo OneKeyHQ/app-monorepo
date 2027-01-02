@@ -1,6 +1,8 @@
 import { Transaction, coinWithBalance } from '@mysten/sui/transactions';
 import { SUI_TYPE_ARG, normalizeSuiAddress, toBase64 } from '@mysten/sui/utils';
 
+import { MigrationInterrupted } from '../../../services/ServiceKeylessMigration/migrationSendGuard';
+
 import Vault from './Vault';
 
 import type { IOneKeySuiClient } from './sdkSui/ClientSui';
@@ -57,6 +59,21 @@ function mockServiceInfo(
   } as unknown as SuiGrpcClient);
   return getServiceInfo;
 }
+
+it('preserves a migration interruption during Sui broadcast preparation', async () => {
+  const vault = createVault();
+  const interruption = new MigrationInterrupted();
+  Object.assign(vault, {
+    backgroundApi: {
+      serviceSend: {
+        broadcastTransaction: jest.fn().mockRejectedValue(interruption),
+      },
+    },
+  });
+  await expect(vault.broadcastTransaction(broadcastRequest)).rejects.toBe(
+    interruption,
+  );
+});
 
 describe('Sui Vault custom RPC (gRPC)', () => {
   it('measures custom RPC status using gRPC ledgerService.getServiceInfo', async () => {
@@ -242,6 +259,50 @@ describe('Sui Vault custom RPC (gRPC)', () => {
       version: 2,
       sender,
     });
+  });
+
+  it('rejects a Sui Max payment selecting only 256 of 257 one-SUI coins', async () => {
+    const vault = createVault();
+    const to = normalizeSuiAddress('0x2');
+    const tx = new Transaction();
+    tx.setSender(senderAddress);
+    tx.transferObjects([tx.gas], to);
+    tx.setGasPayment(
+      Array.from({ length: 256 }, (_, i) => ({
+        objectId: normalizeSuiAddress(i.toString(16)),
+        version: '1',
+        digest: '1'.repeat(32),
+      })),
+    );
+    const debit = {
+      address: senderAddress,
+      coinType: SUI_TYPE_ARG,
+      amount: '-256000000000',
+    };
+    const simulateTransaction = jest.fn().mockResolvedValue({
+      Transaction: { status: { success: true }, balanceChanges: [debit] },
+    });
+    jest.spyOn(vault, 'getClient').mockResolvedValue({
+      core: { simulateTransaction },
+    } as unknown as IOneKeySuiClient);
+    await expect(
+      vault.updateUnsignedTx({
+        unsignedTx: {
+          encodedTx: { rawTx: await tx.toJSON(), sender: senderAddress },
+          transfersInfo: [{ from: senderAddress, to, amount: '256.9' }],
+        },
+        approvedGrossBalance: '257',
+        feeInfo: {
+          common: {
+            feeDecimals: 9,
+            feeSymbol: 'SUI',
+            nativeDecimals: 9,
+            nativeSymbol: 'SUI',
+          },
+          feeBudget: { budget: '100000000', gasPrice: '1000' },
+        },
+      }),
+    ).rejects.toMatchObject({ data: { failureReason: 'amountChanged' } });
   });
 
   it('resolves senderless CoinWithBalance intents before estimateFeeByApi, updateUnsignedTx, and buildOkxSwapEncodedTx', async () => {

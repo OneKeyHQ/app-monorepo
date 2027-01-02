@@ -25,7 +25,7 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
-import { useKeylessWalletFeatureIsEnabled } from '../../../components/KeylessWallet/useKeylessWallet';
+import { useKeylessSunset } from '../../../components/KeylessWallet/useKeylessSunset';
 import { ListItem } from '../../../components/ListItem';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
@@ -47,6 +47,7 @@ import { KeylessOnboardingDebugPanel } from './KeylessOnboardingDebugPanel';
 type IImportOption = {
   key: string;
   title: string;
+  subtitle?: string;
   icon: IKeyOfIcons;
   onPress: () => void | Promise<void>;
   isLoading?: boolean;
@@ -87,8 +88,12 @@ function CreateOrImportWallet() {
   const intl = useIntl();
   const navigation = useAppNavigation();
   const liteCard = useLiteCard();
-  const isKeylessWalletEnabled = useKeylessWalletFeatureIsEnabled();
+  const { canCreate: isKeylessWalletEnabled, canRecover } = useKeylessSunset();
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
+
+  useEffect(() => {
+    void backgroundApiProxy.serviceSetting.fetchKeylessSunsetConfig?.();
+  }, []);
   const [isResetMode, setIsResetMode] = useState(false);
   const isImportPasswordPromptPending = useRef(false);
   const [canRestoreLocalBackup, setCanRestoreLocalBackup] = useState(false);
@@ -167,6 +172,7 @@ function CreateOrImportWallet() {
     loadingProvider,
     handleGoogleLogin,
     handleAppleLogin,
+    openKeylessLoginPage,
   } = useKeylessLocalExistenceLogin({
     isResetMode,
     onResetModeChange: setIsResetMode,
@@ -322,6 +328,21 @@ function CreateOrImportWallet() {
         }),
         onPress: handleImportPhraseOrPrivateKey,
       },
+      !isKeylessWalletEnabled && canRecover
+        ? {
+            key: 'keyless',
+            icon: 'Wallet4Outline',
+            title: intl.formatMessage({
+              id: ETranslations.keyless_wallet_sign_in__title,
+            }),
+            subtitle: intl.formatMessage({
+              id: ETranslations.keyless_wallet_sign_in__desc,
+            }),
+            onPress: openKeylessLoginPage,
+            isLoading: isKeylessLoginInProgress,
+            disabled: isKeylessLoginInProgress,
+          }
+        : null,
       {
         key: 'external',
         icon: 'LinkOutline',
@@ -379,10 +400,12 @@ function CreateOrImportWallet() {
   }, [
     intl,
     isKeylessWalletEnabled,
+    canRecover,
     enableKeylessWalletLoading,
     loadingProvider,
     handleGoogleLogin,
     handleAppleLogin,
+    openKeylessLoginPage,
     handleImportPhraseOrPrivateKey,
     handleImportByTransfer,
     cloudOption,
@@ -415,7 +438,9 @@ function CreateOrImportWallet() {
     isLoading,
     disabled,
   }: IImportOption) => {
-    const isPrimary = HIGHEST_PRIORITY_KEYS.has(key);
+    const isPrimary =
+      HIGHEST_PRIORITY_KEYS.has(key) ||
+      (highestPriorityOptions.length === 0 && MEDIUM_PRIORITY_KEYS.has(key));
     return (
       <OnboardingIconButton
         key={key}
@@ -436,6 +461,7 @@ function CreateOrImportWallet() {
     key,
     icon,
     title,
+    subtitle,
     onPress,
     isLoading,
     disabled,
@@ -443,7 +469,7 @@ function CreateOrImportWallet() {
     let testID: string | undefined;
     if (key === 'localBackup') {
       testID = OnboardingTestIDs.restoreLocalBackupButton;
-    } else if (key === 'external' || key === 'watch') {
+    } else if (key === 'external' || key === 'watch' || key === 'keyless') {
       testID = OnboardingTestIDs.createOrImportWalletOptionBtn(key);
     }
     return (
@@ -452,6 +478,7 @@ function CreateOrImportWallet() {
         testID={testID}
         icon={icon}
         title={title}
+        subtitle={subtitle}
         drillIn
         onPress={onPress}
         isLoading={isLoading}
@@ -475,12 +502,16 @@ function CreateOrImportWallet() {
             }}
           >
             {highestPriorityOptions.map(renderPrimaryButton)}
-            {gtMd ? <OnboardingOrDivider /> : null}
+            {gtMd && highestPriorityOptions.length > 0 ? (
+              <OnboardingOrDivider />
+            ) : null}
             {mediumPriorityOptions.map(renderPrimaryButton)}
-            <KeylessOnboardingDebugPanel
-              isResetMode={isResetMode}
-              onResetModeChange={setIsResetMode}
-            />
+            {isKeylessWalletEnabled ? (
+              <KeylessOnboardingDebugPanel
+                isResetMode={isResetMode}
+                onResetModeChange={setIsResetMode}
+              />
+            ) : null}
           </YStack>
         </YStack>
         <OnboardingSidebar gap="$2" $md={{ mt: '$12' }}>

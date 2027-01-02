@@ -184,6 +184,66 @@ export async function showOneKeyIdOAuthAccountMismatchDialog(params: {
   });
 }
 
+/**
+ * Shown when creating Keyless wallets is turned off and the account that just
+ * signed in has none.
+ */
+export function showKeylessWalletNotFoundDialog(params: {
+  intl: IntlShape;
+  email?: string;
+  // Left out once the same email was checked with both providers.
+  provider?: EOAuthSocialLoginProvider;
+  // The provider worth trying next. Left out when there is none.
+  nextProvider?: EOAuthSocialLoginProvider;
+  onTryNextProvider?: () => void;
+}): void {
+  const { intl, email, provider, nextProvider, onTryNextProvider } = params;
+  const nextProviderName = getOAuthSocialLoginProviderName(nextProvider);
+  const description = [
+    // Reads fine without this line when the account has no email.
+    email &&
+      intl.formatMessage(
+        { id: ETranslations.keyless_wallet_not_found__desc },
+        {
+          email,
+          provider:
+            getOAuthSocialLoginProviderName(provider) ||
+            intl.formatMessage({ id: ETranslations.google_or_apple__label }),
+        },
+      ),
+    nextProviderName
+      ? intl.formatMessage(
+          { id: ETranslations.keyless_wallet_not_found_other_provider__desc },
+          { provider: nextProviderName },
+        )
+      : intl.formatMessage({
+          id: ETranslations.keyless_wallet_creation_discontinued__desc,
+        }),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  Dialog.show({
+    title: intl.formatMessage({
+      id: ETranslations.keyless_wallet_not_found__title,
+    }),
+    description,
+    showCancelButton: false,
+    onConfirmText: nextProviderName
+      ? intl.formatMessage(
+          { id: ETranslations.continue_with_social_platform },
+          { platform: nextProviderName },
+        )
+      : intl.formatMessage({ id: ETranslations.global_close }),
+    onConfirm: onTryNextProvider
+      ? async ({ close }) => {
+          // The system sign-in must not open over a dialog still closing.
+          await close();
+          onTryNextProvider();
+        }
+      : undefined,
+  });
+}
+
 export type IKeylessOAuthRefreshRecoveryAction =
   | 'dismiss'
   | 'reauthenticate'
