@@ -27,6 +27,8 @@ import {
   OneKeyLocalError,
 } from '@onekeyhq/shared/src/errors';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -350,6 +352,19 @@ export default class Vault extends VaultBase {
     params: IBuildEncodedTxParams,
   ): Promise<IEncodedTxTron> {
     const transfersInfo = params.transfersInfo as ITransferInfo[];
+    // The transfers built here carry no memo; never pay without it.
+    const memoTransfer = transfersInfo.find(
+      ({ memo, opReturn }) => memo || opReturn,
+    );
+    if (memoTransfer) {
+      const key = ETranslations.swap_provider_requires_memo__msg;
+      const info = { symbol: memoTransfer.tokenInfo?.symbol ?? 'TRX' };
+      throw new OneKeyLocalError({
+        key,
+        info,
+        message: appLocale.intl.formatMessage({ id: key }, info),
+      });
+    }
     if (transfersInfo.length === 1) {
       const transferInfo = transfersInfo[0];
       const { from, to, amount, tokenInfo } = transferInfo;
