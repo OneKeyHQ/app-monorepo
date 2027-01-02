@@ -4,6 +4,8 @@ import {
   PLAY_STORE_LINK,
 } from '../config/appConfig';
 
+import type { IWebOpenAttribution } from './webOpenInAppLinkCore';
+
 export {
   buildWebOpenInAppDeepLink,
   getWebOpenInAppTargetUrl,
@@ -30,18 +32,20 @@ function pickUtmParams(utmParams: Record<string, string>, keys: string[]) {
 
 /**
  * The Play install referrer for the visit's utm_* params, trimmed to the core
- * fields (then to utm_source) when the full set is too long for Play.
+ * fields, source, then IDs alone. The handoff IDs always travel together.
  */
 export function buildPlayInstallReferrer(
   utmParams: Record<string, string>,
+  attribution?: Required<IWebOpenAttribution>,
 ): string {
   const candidates = [
     utmParams,
     pickUtmParams(utmParams, PLAY_REFERRER_CORE_KEYS),
     pickUtmParams(utmParams, ['utm_source']),
+    {},
   ];
   for (const candidate of candidates) {
-    const referrer = joinReferrer(candidate);
+    const referrer = joinReferrer({ ...candidate, ...attribution });
     if (encodeURIComponent(referrer).length <= PLAY_REFERRER_MAX_LENGTH) {
       return referrer;
     }
@@ -55,8 +59,9 @@ export function buildPlayInstallReferrer(
  */
 export function buildPlayStoreLinkWithUtm(
   utmParams: Record<string, string>,
+  attribution?: Required<IWebOpenAttribution>,
 ): string {
-  const referrer = buildPlayInstallReferrer(utmParams);
+  const referrer = buildPlayInstallReferrer(utmParams, attribution);
   if (!referrer) {
     return PLAY_STORE_LINK;
   }

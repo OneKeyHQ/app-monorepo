@@ -34,8 +34,10 @@ export class PageScene extends BaseScene {
   @LogToServer()
   public webOpenInAppBanner(
     params:
-      | { action: 'show' | 'openFailed' | 'download' | 'dismiss' }
-      | ({ action: 'open' | 'smartBannerReady' } & IWebOpenAttribution),
+      | { action: 'show' | 'dismiss' }
+      | ({
+          action: 'open' | 'openFailed' | 'download' | 'smartBannerReady';
+        } & IWebOpenAttribution),
   ) {
     return params;
   }

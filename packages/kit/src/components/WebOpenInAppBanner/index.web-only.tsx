@@ -79,7 +79,10 @@ function getCurrentPathname() {
 
 interface IBannerState {
   isDismissed: boolean;
-  isOpenFailed: boolean;
+  failedAttempt?: {
+    attribution: Required<IWebOpenAttribution>;
+    utmParams: Record<string, string>;
+  };
   pathname: string;
 }
 
@@ -88,7 +91,6 @@ interface IBannerState {
 // rotation across the breakpoint.
 let bannerState: IBannerState = {
   isDismissed: isWebOpenInAppBannerDismissed(),
-  isOpenFailed: false,
   pathname: getCurrentPathname(),
 };
 const bannerListeners = new Set<() => void>();
@@ -113,18 +115,20 @@ function getBannerState() {
 
 function handleOpen(instanceId: string) {
   const attribution = { web_instance_id: instanceId, click_id: generateUUID() };
+  const attempt = { attribution, utmParams: getCurrentUtmParams() };
   defaultLogger.app.page.webOpenInAppBanner({ action: 'open', ...attribution });
   cancelFallback?.();
   cancelFallback = scheduleDeepLinkFallbackHint({
     onFallback: () => {
       cancelFallback = undefined;
-      setBannerState({ isOpenFailed: true });
-      defaultLogger.app.page.webOpenInAppBanner({ action: 'openFailed' });
+      setBannerState({ failedAttempt: attempt });
+      defaultLogger.app.page.webOpenInAppBanner({
+        action: 'openFailed',
+        ...attribution,
+      });
     },
   });
-  openAppViaDeepLink(buildCurrentPageDeepLink(attribution), {
-    utmParams: getCurrentUtmParams(),
-  });
+  openAppViaDeepLink(buildCurrentPageDeepLink(attribution), attempt);
 }
 
 // Safari owns the button. Link its document to the App without counting a tap.
@@ -151,9 +155,12 @@ function syncSmartBanner(instanceId: string) {
   syncSmartAppBannerArgument(buildCurrentPageDeepLink(smartBannerAttribution));
 }
 
-function handleDownload() {
-  defaultLogger.app.page.webOpenInAppBanner({ action: 'download' });
-  redirectToStore({ utmParams: getCurrentUtmParams() });
+function handleDownload(attempt: NonNullable<IBannerState['failedAttempt']>) {
+  defaultLogger.app.page.webOpenInAppBanner({
+    action: 'download',
+    ...attempt.attribution,
+  });
+  redirectToStore(attempt);
 }
 
 function handleDismiss() {
@@ -178,7 +185,7 @@ export function WebOpenInAppBanner({ placement }: IWebOpenInAppBannerProps) {
   const intl = useIntl();
   const [{ instanceId }] = useSettingsPersistAtom();
   const { md: isMobileLayout } = useMedia();
-  const { isDismissed, isOpenFailed, pathname } = useSyncExternalStore(
+  const { isDismissed, failedAttempt, pathname } = useSyncExternalStore(
     subscribeBannerState,
     getBannerState,
   );
@@ -246,12 +253,12 @@ export function WebOpenInAppBanner({ placement }: IWebOpenInAppBannerProps) {
       testID="web-open-in-app-banner-close"
     />
   );
-  const actionButton = isOpenFailed ? (
+  const actionButton = failedAttempt ? (
     <Button
       size="small"
       variant="primary"
       flexShrink={0}
-      onPress={handleDownload}
+      onPress={() => handleDownload(failedAttempt)}
       testID="web-open-in-app-banner-download"
     >
       {intl.formatMessage({ id: ETranslations.global_download_app })}
@@ -271,11 +278,11 @@ export function WebOpenInAppBanner({ placement }: IWebOpenInAppBannerProps) {
     <SizableText
       flex={1}
       minWidth={0}
-      size={isOpenFailed ? '$bodySm' : '$bodyMdMedium'}
-      color={isOpenFailed ? '$textSubdued' : '$text'}
+      size={failedAttempt ? '$bodySm' : '$bodyMdMedium'}
+      color={failedAttempt ? '$textSubdued' : '$text'}
       numberOfLines={2}
     >
-      {isOpenFailed
+      {failedAttempt
         ? intl.formatMessage({
             id: ETranslations.referral_web_landing_app_open_hint,
           })

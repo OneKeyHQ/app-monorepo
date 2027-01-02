@@ -24,6 +24,19 @@ describe('buildPlayStoreLinkWithUtm', () => {
 });
 
 describe('buildPlayInstallReferrer', () => {
+  it('preserves the complete ID pair within the Play budget even when source alone is too long', () => {
+    const ids = {
+      web_instance_id: 'ebd03a38-1888-492b-8027-9e6c4994d74e',
+      click_id: '4275114e-e6af-47b2-b379-a6d63d1a3414',
+    };
+    const referrer = buildPlayInstallReferrer(
+      { utm_source: '中'.repeat(128) },
+      ids,
+    );
+    expect(encodeURIComponent(referrer).length).toBeLessThanOrEqual(512);
+    expect(Object.fromEntries(new URLSearchParams(referrer))).toEqual(ids);
+  });
+
   it('falls back to the core utm fields when the full set is too long', () => {
     expect(
       buildPlayInstallReferrer({

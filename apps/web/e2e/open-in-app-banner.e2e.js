@@ -28,8 +28,8 @@ async function main() {
           : route.abort(),
       );
     await restrictToLocal(android);
-    // The intent must carry a fresh click ID on every tap. Only UTM goes to Play.
-    const tapOpen = async () => {
+    // Both Play fallbacks must carry the same IDs as the original tap.
+    const tapOpen = async (checkDownload) => {
       const tab = await android.newPage();
       await tab.goto(
         `${origin}/market?utm_source=test&click_id=spoof&web_instance_id=spoof`,
@@ -52,19 +52,37 @@ async function main() {
         });
       });
       const [link] = await Promise.all([intent, open.tap()]);
+      const extra = /S\.market_referrer=([^;]+);/u.exec(link.hash);
+      assert.ok(extra);
+      const referrer = decodeURIComponent(extra[1]);
+      const params = new URLSearchParams(referrer);
+      assert.equal(params.get('utm_source'), 'test');
+      for (const key of ['web_instance_id', 'click_id']) {
+        assert.deepEqual(params.getAll(key), [link.searchParams.get(key)]);
+      }
+      if (checkDownload) {
+        const store = 'https://play.google.com/**';
+        await tab.route(store, (route) => route.fulfill({ status: 204 }));
+        const [request] = await Promise.all([
+          tab.waitForRequest(store),
+          tab.getByTestId('web-open-in-app-banner-download').tap(),
+        ]);
+        assert.equal(
+          new URL(request.url()).searchParams.get('referrer'),
+          referrer,
+        );
+      }
       await tab.close();
       return link;
     };
-    const first = await tapOpen();
-    const second = await tapOpen();
+    const first = await tapOpen(true);
+    const second = await tapOpen(false);
     const instanceId = first.searchParams.get('web_instance_id');
     const uuid = /^[0-9a-f-]{36}$/iu;
     assert.match(instanceId, uuid);
     assert.equal(second.searchParams.get('web_instance_id'), instanceId);
     for (const intent of [first, second]) {
       assert.match(intent.searchParams.get('click_id'), uuid);
-      assert.match(intent.hash, /market_referrer=utm_source%3Dtest/u);
-      assert.doesNotMatch(intent.hash, /click_id|web_instance_id/u);
     }
     assert.notEqual(
       first.searchParams.get('click_id'),

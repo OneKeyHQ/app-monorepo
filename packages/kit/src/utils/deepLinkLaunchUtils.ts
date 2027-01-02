@@ -5,6 +5,7 @@ import {
   DOWNLOAD_URL,
 } from '@onekeyhq/shared/src/config/appConfig';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { IWebOpenAttribution } from '@onekeyhq/shared/src/utils/webOpenInAppLinkCore';
 import {
   buildAppStoreCampaignLink,
   buildPlayInstallReferrer,
@@ -87,13 +88,19 @@ export function buildAndroidIntentUrl(
   return `intent://${rest}#Intent;scheme=${scheme};package=${ANDROID_PACKAGE_NAME};${referrerExtra}end`;
 }
 
+type IStoreAttribution = {
+  utmParams?: Record<string, string>;
+  attribution?: Required<IWebOpenAttribution>;
+};
+
 /**
  * Opens the platform's store. `utmParams` tags the store link with the
  * visit's campaign (Play install referrer / App Store campaign token).
  */
 export function redirectToStore({
   utmParams = {},
-}: { utmParams?: Record<string, string> } = {}) {
+  attribution,
+}: IStoreAttribution = {}) {
   if (platformEnv.isWebMobileIOS) {
     const storeStartTime = Date.now();
     globalThis.location.href =
@@ -110,7 +117,10 @@ export function redirectToStore({
     return;
   }
   if (platformEnv.isWebMobileAndroid) {
-    globalThis.location.href = buildPlayStoreLinkWithUtm(utmParams);
+    globalThis.location.href = buildPlayStoreLinkWithUtm(
+      utmParams,
+      attribution,
+    );
     return;
   }
   globalThis.location.href = DOWNLOAD_URL;
@@ -118,12 +128,12 @@ export function redirectToStore({
 
 export function openAppViaDeepLink(
   deepLinkUrl: string,
-  { utmParams = {} }: { utmParams?: Record<string, string> } = {},
+  { utmParams = {}, attribution }: IStoreAttribution = {},
 ) {
   if (!deepLinkUrl) return;
   if (platformEnv.isWebMobileAndroid) {
     globalThis.location.href = buildAndroidIntentUrl(deepLinkUrl, {
-      marketReferrer: buildPlayInstallReferrer(utmParams),
+      marketReferrer: buildPlayInstallReferrer(utmParams, attribution),
     });
     return;
   }

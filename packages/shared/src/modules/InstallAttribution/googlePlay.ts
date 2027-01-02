@@ -12,6 +12,9 @@ import {
   pickInviteCodeFromReferrerValue,
 } from '../../referralCode/installReferrerUtils';
 import appStorage from '../../storage/appStorage';
+import { getWebOpenAttribution } from '../../utils/webOpenInAppLinkCore';
+
+import type { IWebOpenAttribution } from '../../utils/webOpenInAppLinkCore';
 
 const REPORTED_STORAGE_KEY = 'install_attr_v1';
 const MAX_INSTALL_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -30,14 +33,15 @@ const referrerFields = [
 
 const googleClickIds = ['gclid', 'gbraid', 'wbraid'] as const;
 
-type IParsedReferrer = Partial<
-  Record<
-    | (typeof referrerFields)[number][1]
-    | (typeof googleClickIds)[number]
-    | 'gadSource',
-    string
-  >
->;
+type IParsedReferrer = Partial<IWebOpenAttribution> &
+  Partial<
+    Record<
+      | (typeof referrerFields)[number][1]
+      | (typeof googleClickIds)[number]
+      | 'gadSource',
+      string
+    >
+  >;
 
 function getValidReferrerValue(value: string | null): string | undefined {
   const normalizedValue = value?.trim();
@@ -160,19 +164,33 @@ export function parseGooglePlayInstallReferrer(
   const readAdField = (key: string) =>
     getValidReferrerValue(direct.get(key)) ??
     getValidReferrerValue(decoded.get(key));
-  const ads: IParsedReferrer = {};
+  // Accept only a complete, unambiguous pair. A legacy click_id alone is
+  // campaign metadata and must not qualify an install without a source.
+  const clickIds = [
+    ...direct.getAll('click_id'),
+    ...decoded.getAll('click_id'),
+  ];
+  const webIds = [
+    ...direct.getAll('web_instance_id'),
+    ...decoded.getAll('web_instance_id'),
+  ];
+  const web =
+    clickIds.length === 1 && webIds.length === 1
+      ? getWebOpenAttribution(clickIds[0], webIds[0])
+      : undefined;
+  const identifiers: IParsedReferrer = { ...web };
   for (const key of googleClickIds) {
     const id = readAdField(key);
     if (id) {
-      ads[key] = id;
+      identifiers[key] = id;
     }
   }
   const source = readAdField('gad_source');
   if (source) {
-    ads.gadSource = source.slice(0, MAX_VALUE_LENGTH);
+    identifiers.gadSource = source.slice(0, MAX_VALUE_LENGTH);
   }
 
-  if (Object.keys(ads).length === 0) {
+  if (Object.keys(identifiers).length === 0) {
     return readFromReferrer({
       rawReferrer,
       read: readCampaignFields,
@@ -192,7 +210,7 @@ export function parseGooglePlayInstallReferrer(
     ...readCampaignFields(
       bounded === complete ? direct : new URLSearchParams(bounded),
     ),
-    ...ads,
+    ...identifiers,
   };
 }
 
@@ -335,19 +353,25 @@ export async function reportGooglePlayInstallAttribution(
 
   const referrer = parseGooglePlayInstallReferrer(rawReferrer);
   const hasGoogleClickId = googleClickIds.some((key) => referrer[key]);
-  if (!referrer.utmSource && !hasGoogleClickId) {
+  const hasWebAttribution = Boolean(
+    referrer.web_instance_id && referrer.click_id,
+  );
+  if (!referrer.utmSource && !hasGoogleClickId && !hasWebAttribution) {
     return;
   }
 
-  if (hasGoogleClickId) {
+  if (hasGoogleClickId || hasWebAttribution) {
     if (!installationId) {
       return;
     }
     // A lost acknowledgement or failed marker write can replay this install.
     const installedAt = installationTime.getTime();
+    const prefix = hasGoogleClickId
+      ? 'google_ads_install_attr'
+      : 'web_install_attr';
     await defaultLogger.app.install.reportGooglePlayInstallAttribution({
       ...referrer,
-      $insertId: `google_ads_install_attr:${installationId}:${installedAt}`,
+      $insertId: `${prefix}:${installationId}:${installedAt}`,
       $timestamp: installedAt,
     });
   } else {
