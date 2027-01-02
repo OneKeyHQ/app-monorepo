@@ -2,6 +2,7 @@ import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import evmSettings from '@onekeyhq/kit-bg/src/vaults/impls/evm/settings';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { ITronResourceRentalInfo } from '@onekeyhq/shared/types/fee';
 import {
   EProtocolOfExchange,
   ESwapNetworkFeeLevel,
@@ -1895,6 +1896,50 @@ describe('marketDirectSendTx', () => {
     },
   );
 
+  it.each(['gasAccount', 'user'] as const)(
+    'keeps the energy rental to a fee the user pays: paid by %s',
+    async (feePayer) => {
+      const unsignedTx = createSponsoredUnsignedTx();
+      const tronResourceRentalInfo = {
+        isResourceRentalNeeded: true,
+        isResourceRentalEnabled: true,
+      } as ITronResourceRentalInfo;
+      mockPrepareSendConfirmUnsignedTx.mockResolvedValue(unsignedTx);
+      mockEstimateFee.mockResolvedValue(
+        feePayer === 'gasAccount'
+          ? createSponsoredEstimateFeeResult('gas-account-quote')
+          : createEstimateFeeResult(),
+      );
+
+      await sendMarketDirectUnsignedTxs({
+        accountAddress: '0xuser',
+        accountId: 'account-1',
+        networkId: 'evm--1',
+        buildUnsignedParams: {
+          accountId: 'account-1',
+          networkId: 'evm--1',
+          encodedTx: unsignedTx.encodedTx,
+          isInternalSwap: true,
+        },
+        tronResourceRentalInfo,
+      });
+
+      const rental = feePayer === 'user' ? tronResourceRentalInfo : undefined;
+      expect(mockPreActionsBeforeSending).toHaveBeenCalledWith({
+        accountId: 'account-1',
+        networkId: 'evm--1',
+        unsignedTxs: [unsignedTx],
+        feePayer,
+        tronResourceRentalInfo: rental,
+      });
+      for (const step of [mockUpdateUnsignedTx, mockSignAndSendTransaction]) {
+        expect(step.mock.calls[0][0]).toMatchObject({
+          tronResourceRentalInfo: rental,
+        });
+      }
+    },
+  );
+
   it('revalidates user-paid gas before retrying a failed sponsor send', async () => {
     const sponsoredUnsignedTx = {
       ...createSponsoredUnsignedTx(),
@@ -2026,6 +2071,7 @@ describe('marketDirectSendTx', () => {
       accountId: 'account-1',
       networkId: 'evm--1',
       unsignedTxs: [preparedUnsignedTx],
+      feePayer: 'user',
       tronResourceRentalInfo: undefined,
     });
     expect(mockAfterSendTxAction).toHaveBeenCalledWith({

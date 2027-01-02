@@ -3,6 +3,7 @@ import BigNumber from 'bignumber.js';
 import type { IEncodedTx, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { EGasAccountErrorStrategy } from '@onekeyhq/kit/src/views/SignatureConfirm/constants/gasAccountErrorCodes';
+import { resolveSendFeePayment } from '@onekeyhq/kit/src/views/SignatureConfirm/utils/gasAccountPayerSelection';
 import {
   buildDirectSwapGasAccountAnalyticsContext,
   buildDirectSwapGasAccountUiState,
@@ -1219,7 +1220,7 @@ async function updateUnsignedTxAndSendTx({
   unsignedTxItem,
   gasInfo,
   estimateFeeParams,
-  tronResourceRentalInfo,
+  tronResourceRentalInfo: tronRentalOffer,
   useDefaultRpc,
   onBeforeGasAccountFallback,
   gasAccountAnalytics,
@@ -1246,6 +1247,14 @@ async function updateUnsignedTxAndSendTx({
   rejectFeeInfoOverflow?: boolean;
 }): Promise<ISendTxOnSuccessData> {
   const feeInfo = buildMarketGasInfoFeeInfo(gasInfo);
+  const feePayment = resolveSendFeePayment({
+    selectedPayer: buildDirectSwapGasAccountUiState({
+      gasInfo,
+      unsignedTx: unsignedTxItem,
+    })?.selectedPayer,
+    tronResourceRentalInfo: tronRentalOffer,
+  });
+  const { tronResourceRentalInfo } = feePayment;
 
   const updatedUnsignedTxItem =
     await backgroundApiProxy.serviceSend.updateUnsignedTx({
@@ -1298,7 +1307,7 @@ async function updateUnsignedTxAndSendTx({
         accountId,
         networkId,
         unsignedTxs: [updatedUnsignedTxItem],
-        tronResourceRentalInfo,
+        ...feePayment,
       }),
   });
   const feeVerification = await runDirectSwapGasAccountStep({

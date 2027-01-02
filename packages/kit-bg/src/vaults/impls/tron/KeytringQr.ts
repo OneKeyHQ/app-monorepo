@@ -1,7 +1,8 @@
 import HDKey from 'hdkey';
 
 import type { CoreChainApiBase } from '@onekeyhq/core/src/base/CoreChainApiBase';
-import type { IEncodedTxTron } from '@onekeyhq/core/src/chains/tron/types';
+import { verifyTronTx } from '@onekeyhq/core/src/chains/tron/verifiedTx';
+import type { IVerifiedTronTx } from '@onekeyhq/core/src/chains/tron/verifiedTx';
 import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type {
   ICoreApiGetAddressItem,
@@ -70,11 +71,19 @@ export class KeyringQr extends KeyringQrBase {
     }
   }
 
-  override signTransaction(
+  override async signTransaction(
     params: ISignTransactionParams,
   ): Promise<ISignedTxPro> {
-    const encodedTx = params.unsignedTx.encodedTx as IEncodedTxTron;
+    return this._signVerifiedTx(
+      verifyTronTx(params.unsignedTx.encodedTx),
+      params,
+    );
+  }
 
+  private _signVerifiedTx(
+    encodedTx: IVerifiedTronTx,
+    params: ISignTransactionParams,
+  ): Promise<ISignedTxPro> {
     const signData = encodedTx.raw_data_hex;
 
     return this.baseSignByQrcode(params, {

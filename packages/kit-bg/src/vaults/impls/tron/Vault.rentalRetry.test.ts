@@ -6,10 +6,15 @@ gets a new txID on every submit. A TRON tx has no nonce: when the first
 broadcast lands without the app learning it, a retry that signs the rebuilt
 tx pays the recipient a second time, and the rental is ordered again too.
 */
+import TronWeb from 'tronweb';
+
 import type { IEncodedTxTron } from '@onekeyhq/core/src/chains/tron/types';
 import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import type { ITronResourceRentalInfo } from '@onekeyhq/shared/types/fee';
+import {
+  ETronResourceRentalPayType,
+  type ITronResourceRentalInfo,
+} from '@onekeyhq/shared/types/fee';
 
 import { EEarlierBroadcastAttempt } from '../../types';
 
@@ -125,6 +130,44 @@ describe('VaultTron.isUnsignedTxConflictingWithSignedTx', () => {
   });
 });
 
+// The payment an order comes with, as a node builds it, between the addresses
+// of two one-time keys.
+const rentalPayer = TronWeb.utils.crypto.pkToAddress('0a'.repeat(32)) as string;
+const rentalPayment = (() => {
+  const transaction = {
+    visible: false,
+    raw_data: {
+      ref_block_bytes: '876b',
+      ref_block_hash: '9da843b197f44c6c',
+      expiration: 1_796_199_918_000,
+      timestamp: 1_796_199_258_952,
+      contract: [
+        {
+          type: 'TransferContract',
+          parameter: {
+            type_url: 'type.googleapis.com/protocol.TransferContract',
+            value: {
+              owner_address: TronWeb.utils.address.toHex(rentalPayer),
+              to_address: TronWeb.utils.address.toHex(
+                TronWeb.utils.crypto.pkToAddress('0b'.repeat(32)) as string,
+              ),
+              amount: 5_000_000,
+            },
+          },
+        },
+      ],
+    },
+  };
+  const pb: unknown = TronWeb.utils.transaction.txJsonToPb(transaction);
+  return {
+    ...transaction,
+    raw_data_hex: TronWeb.utils.transaction
+      .txPbToRawDataHex(pb)
+      .replace(/^0x/, ''),
+    txID: TronWeb.utils.transaction.txPbToTxID(pb).replace(/^0x/, ''),
+  };
+})();
+
 describe('VaultTron.preActionsBeforeSending', () => {
   // the vault logs the signed rental tx outside production builds
   beforeEach(() => {
@@ -138,6 +181,8 @@ describe('VaultTron.preActionsBeforeSending', () => {
     overrides: Partial<ITronResourceRentalInfo> = {},
   ): ITronResourceRentalInfo =>
     ({
+      payType: ETronResourceRentalPayType.Native,
+      payTokenInfo: { symbol: 'TRX', totalAmount: '5' },
       isResourceRentalNeeded: true,
       isResourceRentalEnabled: true,
       createOrderParams: { pledgeAddress: 'TSender', pledgeNum: 65_000 },
@@ -158,7 +203,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     const sendProxyRequestWithTrxRes = jest.fn(
       async ({ body }: { body: { url: string } }) =>
         body.url === '/api/v1/order/create'
-          ? { orderId: 'order-1', transaction: { txID: 'rental-pay' } }
+          ? { orderId: 'order-1', transaction: rentalPayment }
           : { tx_ids: ['rental-pay'] },
     );
     const getEarlierBroadcastAttempt = jest.fn(
@@ -184,6 +229,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
       accountId,
       networkId,
       getNetwork: async () => ({ isTestnet: false }),
+      getAccountAddress: async () => rentalPayer,
       signTransaction,
       backgroundApi: {
         serviceSend: { getEarlierBroadcastAttempt },
@@ -227,6 +273,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({
@@ -247,6 +294,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({ preActionsOutcome: 'unknown' });
@@ -267,6 +315,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({
@@ -293,6 +342,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
       await expect(
         vault.preActionsBeforeSending({
           unsignedTxs: [unsignedTxOf('aa11')],
+          feePayer: 'user',
           tronResourceRentalInfo: rentalInfo(),
         }),
       ).resolves.toEqual({ preActionsOutcome: 'unknown' });
@@ -308,6 +358,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({
@@ -330,6 +381,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
           unsignedTxOf('aa11', { uuid: 'u1' }),
           unsignedTxOf('bb22', { uuid: 'u2' }),
         ],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({
@@ -355,6 +407,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
           unsignedTxOf('aa11', { uuid: 'u1' }),
           unsignedTxOf('bb22', { uuid: 'u2' }),
         ],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({ preActionsOutcome: 'unknown' });
@@ -369,6 +422,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
         reviewQuoteValidUntil: 150,
       }),
@@ -388,6 +442,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
         reviewQuoteValidUntil: 150,
       }),
@@ -403,6 +458,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({
@@ -422,6 +478,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
     await expect(
       vault.preActionsBeforeSending({
         unsignedTxs: [unsignedTxOf('aa11')],
+        feePayer: 'user',
         tronResourceRentalInfo: rentalInfo(),
       }),
     ).resolves.toEqual({
@@ -437,6 +494,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
 
     await vault.preActionsBeforeSending({
       unsignedTxs: [unsignedTx],
+      feePayer: 'user',
       tronResourceRentalInfo: rentalInfo(),
       signOnly: true,
       beforeBroadcastAction,
@@ -470,6 +528,7 @@ describe('VaultTron.preActionsBeforeSending', () => {
       await expect(
         vault.preActionsBeforeSending({
           unsignedTxs: [unsignedTxOf('aa11')],
+          feePayer: 'user',
           tronResourceRentalInfo: rentalInfo(overrides),
         }),
       ).resolves.toBeUndefined();

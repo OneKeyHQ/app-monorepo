@@ -1,4 +1,9 @@
-import type { IGasAccountQuote, IGasPayer } from '@onekeyhq/shared/types/fee';
+import type {
+  IGasAccountQuote,
+  IGasPayer,
+  ISendFeePayment,
+  ITronResourceRentalInfo,
+} from '@onekeyhq/shared/types/fee';
 
 /**
  * `IGasAccountQuote.quoteId` is typed as a required string but comes from a
@@ -74,4 +79,25 @@ export function resolveSponsorPayerState({
       : 'user';
 
   return { effectiveFeePayer: selectedPayer, selectedPayer };
+}
+
+/**
+ * The fee payer of a send together with the energy rental it may come with.
+ * The rental is part of a fee the user pays, so the page and the send both
+ * have to name the user for it to be kept.
+ */
+export function resolveSendFeePayment({
+  effectiveFeePayer,
+  selectedPayer,
+  tronResourceRentalInfo,
+}: Partial<ISponsorPayerState> & {
+  tronResourceRentalInfo: ITronResourceRentalInfo | undefined;
+}): ISendFeePayment {
+  const feePayer =
+    selectedPayer === 'gasAccount'
+      ? selectedPayer
+      : (effectiveFeePayer ?? 'user');
+  return feePayer === 'user'
+    ? { feePayer, tronResourceRentalInfo }
+    : { feePayer };
 }

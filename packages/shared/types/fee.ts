@@ -237,6 +237,19 @@ export type IEstimateGasParams = {
 
 export type IGasPayer = 'user' | 'gasAccount';
 
+// Who pays the network fee of a send, and the energy rental that goes with
+// it. Renting energy is a way for the account to pay its own fee, so there is
+// none when anyone else pays.
+export type ISendFeePayment =
+  | {
+      feePayer: Extract<IGasPayer, 'user'>;
+      tronResourceRentalInfo?: ITronResourceRentalInfo;
+    }
+  | {
+      feePayer: Exclude<IGasPayer, 'user'>;
+      tronResourceRentalInfo?: undefined;
+    };
+
 export type IGasAccountQuote = {
   quoteId: string;
   maxFee: string;

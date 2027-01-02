@@ -26,6 +26,18 @@ export const tronTokenAddressTestnet: Record<string, string> = {
   USDD: 'TLSKhknqGdvLZyEocevYQ4FTygCVR7PB6F',
 };
 
+// The same on mainnet and testnet.
+export const tronTokenDecimals: Record<string, number> = {
+  TRX: 6,
+  USDT: 6,
+  USDD: 18,
+};
+
+// Accounts that energy rentals are paid to, per network. A payment has to go
+// to one of them once a network lists any.
+export const tronRentalRecipientsMainnet: string[] = [];
+export const tronRentalRecipientsTestnet: string[] = [];
+
 export const TRON_SOURCE_FLAG_TESTNET = 'test';
 export const TRON_SOURCE_FLAG_MAINNET = '1key';
 
