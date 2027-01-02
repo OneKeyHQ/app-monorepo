@@ -29,12 +29,14 @@ jest.mock('../../forms/Input', () => {
     onCompositionStart,
     onCompositionEnd,
     onSubmitEditing,
+    addOns,
   }: {
     value?: string;
     onChangeText?: (text: string) => void;
     onCompositionStart?: () => void;
     onCompositionEnd?: (event: unknown) => void;
     onSubmitEditing?: (event: unknown) => void;
+    addOns?: { onPress?: () => void; testID?: string }[];
   }) => {
     const handleChange = useCallback(
       (event: ChangeEvent<HTMLInputElement>) => {
@@ -51,14 +53,26 @@ jest.mock('../../forms/Input', () => {
       [onSubmitEditing],
     );
     return (
-      <input
-        aria-label="SearchBar"
-        value={value ?? ''}
-        onChange={handleChange}
-        onCompositionStart={onCompositionStart}
-        onCompositionEnd={onCompositionEnd}
-        onKeyDown={handleKeyDown}
-      />
+      <div>
+        <input
+          aria-label="SearchBar"
+          value={value ?? ''}
+          onChange={handleChange}
+          onCompositionStart={onCompositionStart}
+          onCompositionEnd={onCompositionEnd}
+          onKeyDown={handleKeyDown}
+        />
+        {addOns?.map((addOn) => (
+          <button
+            key={addOn.testID ?? 'addon'}
+            type="button"
+            data-testid={addOn.testID}
+            onClick={addOn.onPress}
+          >
+            clear
+          </button>
+        ))}
+      </div>
     );
   };
   return { Input: MockInput };
@@ -350,8 +364,74 @@ describe('SearchBar IME composition handling', () => {
         jest.advanceTimersByTime(500);
       });
       expect((input as HTMLInputElement).value).toBe('中');
-      expect(onChangeText.mock.calls).toEqual([['中']]);
+      expect(onChangeText.mock.calls).toEqual([['中'], ['中']]);
       expect(onSearchTextChange.mock.calls).toEqual([['中'], ['中']]);
+    },
+  );
+
+  it.each([
+    [0, 'clear', true],
+    [0, 'clear', false],
+    [0, 'backspace', true],
+    [0, 'backspace', false],
+    [300, 'clear', true],
+    [300, 'clear', false],
+    [300, 'backspace', true],
+    [300, 'backspace', false],
+  ] as const)(
+    'emits onChangeText and onSearchTextChange when re-committing the same value within the debounce window (debounce=%dms, reset=%s, trailingEcho=%s)',
+    (debounceInterval, resetMode, withTrailingEcho) => {
+      const onChangeText = jest.fn();
+      const onSearchTextChange = jest.fn();
+
+      render(
+        <SearchBar
+          testID="recommit"
+          debounceInterval={debounceInterval}
+          onChangeText={onChangeText}
+          onSearchTextChange={onSearchTextChange}
+        />,
+      );
+
+      const input = screen.getByRole('textbox', { name: 'SearchBar' });
+
+      // First composition session commits "中".
+      fireEvent.compositionStart(input);
+      fireEvent.change(input, { target: { value: 'zhong' } });
+      fireEvent.compositionEnd(input, { target: { value: '中' } });
+      if (withTrailingEcho) {
+        fireEvent.change(input, { target: { value: '中' } });
+      }
+      expect(onChangeText.mock.calls).toEqual([['中']]);
+      expect(onSearchTextChange.mock.calls).toEqual([['中']]);
+
+      onChangeText.mockClear();
+      onSearchTextChange.mockClear();
+
+      // Clear via clear button or backspace within the debounce window before
+      // debounced "" has fired, then immediately start a new composition that
+      // re-commits "中".
+      if (resetMode === 'clear') {
+        fireEvent.click(screen.getByTestId('recommit-clear'));
+      } else {
+        fireEvent.change(input, { target: { value: '' } });
+      }
+      expect((input as HTMLInputElement).value).toBe('');
+
+      fireEvent.compositionStart(input);
+      fireEvent.change(input, { target: { value: 'zhong' } });
+      fireEvent.compositionEnd(input, { target: { value: '中' } });
+      if (withTrailingEcho) {
+        fireEvent.change(input, { target: { value: '中' } });
+      }
+
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+
+      expect((input as HTMLInputElement).value).toBe('中');
+      expect(onChangeText.mock.calls).toEqual([['中']]);
+      expect(onSearchTextChange.mock.calls).toEqual([['中']]);
     },
   );
 });
