@@ -5,7 +5,7 @@ import type { ChangeEvent, KeyboardEvent } from 'react';
 
 import { SearchBar } from '.';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 /*
 yarn jest packages/components/src/layouts/SearchBar/index.test.tsx
@@ -116,4 +116,82 @@ describe('SearchBar IME composition handling', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(onSubmitEditing).toHaveBeenCalledTimes(1);
   });
+
+  it.each([0, 300])(
+    'keeps committed value in uncontrolled SearchBar (debounce=%dms) when compositionend has no trailing input',
+    (debounceInterval) => {
+      const onChangeText = jest.fn();
+      const onSearchTextChange = jest.fn();
+
+      render(
+        <SearchBar
+          debounceInterval={debounceInterval}
+          onChangeText={onChangeText}
+          onSearchTextChange={onSearchTextChange}
+        />,
+      );
+
+      const input = screen.getByRole('textbox', { name: 'SearchBar' });
+
+      fireEvent.compositionStart(input);
+      fireEvent.change(input, { target: { value: 'zhong' } });
+      expect((input as HTMLInputElement).value).toBe('zhong');
+      expect(onSearchTextChange).not.toHaveBeenCalled();
+
+      // Commit IME text without any subsequent input event.
+      fireEvent.compositionEnd(input, { target: { value: '中' } });
+      expect((input as HTMLInputElement).value).toBe('中');
+      expect(onChangeText).toHaveBeenLastCalledWith('中');
+      expect(onSearchTextChange).toHaveBeenCalledTimes(1);
+      expect(onSearchTextChange).toHaveBeenLastCalledWith('中');
+
+      // Advance past debounce timers: stale composition text must never overwrite "中".
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+      expect((input as HTMLInputElement).value).toBe('中');
+      expect(onChangeText).toHaveBeenLastCalledWith('中');
+      expect(onSearchTextChange).toHaveBeenCalledTimes(1);
+      expect(onSearchTextChange).toHaveBeenLastCalledWith('中');
+    },
+  );
+
+  it.each([0, 300])(
+    'keeps empty value in uncontrolled SearchBar (debounce=%dms) when compositionend cancels to empty without trailing input',
+    (debounceInterval) => {
+      const onChangeText = jest.fn();
+      const onSearchTextChange = jest.fn();
+
+      render(
+        <SearchBar
+          debounceInterval={debounceInterval}
+          onChangeText={onChangeText}
+          onSearchTextChange={onSearchTextChange}
+        />,
+      );
+
+      const input = screen.getByRole('textbox', { name: 'SearchBar' });
+
+      fireEvent.compositionStart(input);
+      fireEvent.change(input, { target: { value: 'zhong' } });
+      expect((input as HTMLInputElement).value).toBe('zhong');
+      expect(onSearchTextChange).not.toHaveBeenCalled();
+
+      // Cancel IME composition to empty string with no trailing input event.
+      fireEvent.compositionEnd(input, { target: { value: '' } });
+      expect((input as HTMLInputElement).value).toBe('');
+      expect(onChangeText).toHaveBeenLastCalledWith('');
+      expect(onSearchTextChange).toHaveBeenCalledTimes(1);
+      expect(onSearchTextChange).toHaveBeenLastCalledWith('');
+
+      // Advance past debounce timers: stale composition text must never overwrite "".
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+      expect((input as HTMLInputElement).value).toBe('');
+      expect(onChangeText).toHaveBeenLastCalledWith('');
+      expect(onSearchTextChange).toHaveBeenCalledTimes(1);
+      expect(onSearchTextChange).toHaveBeenLastCalledWith('');
+    },
+  );
 });

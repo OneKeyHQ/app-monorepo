@@ -962,5 +962,6 @@ export function canUseSearchText(
 }
 
 export const testUtils = {
-  proseStopWords: PROSE_STOP_WORDS,
+  getProseStopWords: (): readonly string[] =>
+    Object.freeze([...PROSE_STOP_WORDS]),
 };

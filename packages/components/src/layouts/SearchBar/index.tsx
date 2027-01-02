@@ -110,14 +110,27 @@ export function SearchBar({
     (e: CompositionEvent) => {
       const target = e.target as HTMLInputElement;
       const finalValue = target?.value || '';
+      // Cancel any queued uncontrolled debounce from pre-commit composition
+      // input so stale composition text cannot overwrite the committed value.
+      onChangeTextDebounced.cancel();
       // Mark active composition ended before notifying listeners so a
       // same-turn input event does not get suppressed as still composing,
       // while isLocked() continues guarding the confirming Enter key.
       compositionLock.end();
       searchTextRef.current = finalValue;
+      if (controlledValue === undefined) {
+        setInternalValue(finalValue);
+        onChangeText?.(finalValue);
+      }
       onSearchTextChange?.(finalValue);
     },
-    [compositionLock, onSearchTextChange],
+    [
+      compositionLock,
+      controlledValue,
+      onChangeText,
+      onChangeTextDebounced,
+      onSearchTextChange,
+    ],
   );
 
   const handleSubmitEditing = useCallback<

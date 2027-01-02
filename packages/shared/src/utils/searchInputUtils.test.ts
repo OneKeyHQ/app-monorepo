@@ -322,6 +322,9 @@ describe('canUseSearchText', () => {
 
   it('has zero intersection between proseStopWords and every non-English BIP39 and SLIP-39 wordlist', () => {
     expect(SLIP39_WORDLIST).toHaveLength(1024);
+    const stopWordsSnapshot = testUtils.getProseStopWords();
+    expect(Object.isFrozen(stopWordsSnapshot)).toBe(true);
+    const proseStopWords = new Set(stopWordsSnapshot);
     const wordlists: [string, string[]][] = [
       ['spanish', spanishWordList],
       ['french', frenchWordList],
@@ -337,7 +340,7 @@ describe('canUseSearchText', () => {
     for (const [name, list] of wordlists) {
       const overlaps = list
         .map((word) => word.normalize('NFKC'))
-        .filter((word) => testUtils.proseStopWords.has(word));
+        .filter((word) => proseStopWords.has(word));
       expect([name, overlaps]).toEqual([name, []]);
     }
   });
