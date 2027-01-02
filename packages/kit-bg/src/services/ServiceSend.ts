@@ -64,6 +64,10 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
+  type IMigrationReconciliationStage,
+  buildKeylessMigrationLogError,
+} from '@onekeyhq/shared/src/logger/scopes/wallet/scenes/keylessMigration';
+import {
   createSolanaTxDiagnosticContext,
   logSolanaTxDiagnostic,
 } from '@onekeyhq/shared/src/logger/solanaTxDiagnostics';
@@ -1235,6 +1239,11 @@ class ServiceSend extends ServiceBase {
     return { ...record, ...remaining };
   }
 
+  private readonly reportedReconciliationFailures = new cacheUtils.LRUCache<
+    IMigrationReconciliationStage,
+    boolean
+  >({ ttl: timerUtils.getTimeDurationMs({ minute: 1 }) });
+
   // BG-only. A missing or expired record is not a verdict from the chain.
   // A migration never signs or replays a payload while its fate is unknown.
   async reconcileMigrationBroadcast({
@@ -1247,6 +1256,7 @@ class ServiceSend extends ServiceBase {
     accountId: string;
   }): Promise<{ status: ESignedTxBroadcastStatus; txid?: string }> {
     const unknown = { status: ESignedTxBroadcastStatus.Unknown };
+    let stage: IMigrationReconciliationStage = 'readRecord';
     try {
       const storedRecord = await this.broadcastRecords.getRecord(uuid);
       if (
@@ -1255,10 +1265,13 @@ class ServiceSend extends ServiceBase {
         storedRecord.accountId !== accountId
       )
         return unknown;
+      stage = 'getVault';
+      const vault = await vaultFactory.getVault({ networkId, accountId });
+      stage = 'resolveBroadcast';
       const record = await this.resolveBroadcastRecord({
         uuid,
         storedRecord,
-        vault: await vaultFactory.getVault({ networkId, accountId }),
+        vault,
       });
       if (!record) return { status: ESignedTxBroadcastStatus.NotBroadcast };
       if (record.isBroadcast)
@@ -1266,8 +1279,17 @@ class ServiceSend extends ServiceBase {
           status: ESignedTxBroadcastStatus.Broadcast,
           txid: record.signedTx.txid,
         };
-    } catch {
+    } catch (error) {
       // Keep the signed record for the next explicit retry.
+      if (!this.reportedReconciliationFailures.has(stage)) {
+        this.reportedReconciliationFailures.set(stage, true);
+        const { errorName, errorCode } = buildKeylessMigrationLogError(error);
+        defaultLogger.wallet.keylessMigration.broadcastReconciliationFailed({
+          stage,
+          errorName: errorName ?? 'Unknown',
+          errorCode,
+        });
+      }
     }
     return unknown;
   }

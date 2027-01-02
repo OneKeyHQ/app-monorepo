@@ -12,6 +12,11 @@ export type IKeylessMigrationWalletType =
   | 'imported'
   | 'other';
 
+export type IMigrationReconciliationStage =
+  | 'readRecord'
+  | 'getVault'
+  | 'resolveBroadcast';
+
 export type IKeylessMigrationLogError = {
   errorName?: string;
   errorCode?: number | string;
@@ -383,6 +388,16 @@ export class KeylessMigrationScene extends BaseScene {
     isNativeMaxSweep: boolean;
     skipReason: string;
   }) {
+    return params;
+  }
+
+  @LogToLocal({ level: 'warn' })
+  public broadcastReconciliationFailed(
+    params: { stage: IMigrationReconciliationStage } & Pick<
+      IKeylessMigrationLogError,
+      'errorName' | 'errorCode'
+    >,
+  ) {
     return params;
   }
 

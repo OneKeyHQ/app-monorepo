@@ -235,6 +235,26 @@ type IScanAccountEntry = {
 
 type IScanBalance = { key: string; token: IAccountToken; info: ITokenFiat };
 
+function hasScanValuation({ price, fiatValue }: ITokenFiat) {
+  const value = new BigNumber(fiatValue ?? '');
+  return Number.isFinite(price) && price > 0 && value.isFinite() && value.gt(0);
+}
+
+// Shared interfaces can have different raw units. Only the valuation may
+// come from the other interface, never its balance or transfer metadata.
+function mergeScanBalance(
+  group: string,
+  prior: IScanBalance,
+  next: IScanBalance,
+) {
+  if (prior.key === next.key) return prior;
+  const [transfer, other] = next.key === group ? [next, prior] : [prior, next];
+  if (hasScanValuation(transfer.info) || !hasScanValuation(other.info))
+    return transfer;
+  const { price, fiatValue } = other.info;
+  return { ...transfer, info: { ...transfer.info, price, fiatValue } };
+}
+
 // A risk-feed token can also appear in the ordinary or small-balance list
 // without a riskLevel. Resolve identity across all three lists first.
 function resolveScanBalances(
@@ -286,8 +306,8 @@ function resolveScanBalances(
     if (!balance.gt(0)) return;
     const rows = risky ? excluded : spendable;
     const prior = rows.get(group);
-    if (!prior || (key === group && prior.key !== group))
-      rows.set(group, { key, token, info });
+    const row = { key, token, info };
+    rows.set(group, prior ? mergeScanBalance(group, prior, row) : row);
   };
   for (const token of riskTokens) collect(token, resp.riskTokens.map);
   // Merging maps first can overwrite a valid duplicate with a malformed row.

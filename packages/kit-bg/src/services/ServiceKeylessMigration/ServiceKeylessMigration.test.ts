@@ -7869,9 +7869,18 @@ describe('ServiceKeylessMigration', () => {
       });
     });
 
-    it.each(['native', 'absent', 'zero', 'unavailable'])(
-      'counts Arc shared balances once with a %s primary',
-      async (primary) => {
+    it.each([
+      { primary: 'native', nativeFirst: false },
+      { primary: 'absent', nativeFirst: false },
+      { primary: 'zero', nativeFirst: false },
+      { primary: 'unavailable', nativeFirst: false },
+      { primary: 'unpriced', nativeFirst: true },
+      { primary: 'unpriced', nativeFirst: false },
+      { primary: 'missing valuation', nativeFirst: true },
+      { primary: 'native', nativeFirst: true },
+    ] as const)(
+      'counts Arc shared balances once with a $primary primary (native first: $nativeFirst)',
+      async ({ primary, nativeFirst }) => {
         const { fetchAccountTokens, scan } = setup('evm--5042');
         const address = '0x3600000000000000000000000000000000000000';
         const usdc = {
@@ -7881,38 +7890,55 @@ describe('ServiceKeylessMigration', () => {
           sharedBalanceExcluded: true,
           sharedBalanceWith: '',
         };
-        const balance = { balanceParsed: '100', price: 1, fiatValue: '100' };
-        fetchAccountTokens.mockResolvedValueOnce({
-          tokens: { data: [usdc], map: { [address]: balance } },
-          smallBalanceTokens: {
-            data:
-              primary === 'absent'
-                ? []
-                : [
-                    {
-                      address: '',
-                      symbol: 'USDC',
-                      isNative: true,
-                      decimals: 18,
-                    },
-                  ],
-            map:
-              primary === 'unavailable'
-                ? {}
-                : { '': primary === 'zero' ? { balanceParsed: '0' } : balance },
+        const erc20 = {
+          data: [usdc],
+          map: {
+            [address]: {
+              balance: '100000000',
+              balanceParsed: '100',
+              price: 1,
+              fiatValue: '100',
+            },
           },
+        };
+        const funded = {
+          balance: '100000000000000000000',
+          balanceParsed: '100',
+        };
+        const native = {
+          data:
+            primary === 'absent'
+              ? []
+              : [{ address: '', symbol: 'USDC', isNative: true, decimals: 18 }],
+          map: {
+            native: { '': { ...funded, price: 0.99, fiatValue: '99' } },
+            unpriced: { '': { ...funded, price: 0, fiatValue: '0' } },
+            'missing valuation': { '': funded },
+            zero: { '': { balanceParsed: '0' } },
+            unavailable: {},
+            absent: {},
+          }[primary],
+        };
+        fetchAccountTokens.mockResolvedValueOnce({
+          tokens: nativeFirst ? native : erc20,
+          smallBalanceTokens: nativeFirst ? erc20 : native,
         });
         const result = await scan();
-        const isNative = primary === 'native';
+        const isNative = ['native', 'unpriced', 'missing valuation'].includes(
+          primary,
+        );
+        const fiatValue = primary === 'native' ? '99' : '100';
         expect(result).toMatchObject({
-          totalFiatValue: '100.00',
+          totalFiatValue: `${fiatValue}.00`,
           failedScans: [],
           assets: [
             {
               tokenAddress: isNative ? '' : address,
               isNative,
               isNativeMaxSweep: isNative,
+              balance: isNative ? funded.balance : '100000000',
               balanceParsed: '100',
+              fiatValue,
               decimals: isNative ? 18 : 6,
             },
           ],

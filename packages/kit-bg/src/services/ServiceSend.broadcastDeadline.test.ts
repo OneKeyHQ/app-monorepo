@@ -436,6 +436,77 @@ function createDeferred<T>() {
 }
 
 describe('migration dispatch boundaries', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('rate limits redacted migration reconciliation failures per stage without blocking retries', async () => {
+    const { service, vault, broadcastRecords } =
+      makeServiceWithBroadcastRecords();
+    const params = { uuid: 'migration-attempt', networkId, accountId };
+    const record = {
+      ...params,
+      signedTx: { ...signedTx, txid: 'original' },
+      attemptedAt: 1,
+      isBroadcast: false,
+      isSettled: false,
+    };
+    await broadcastRecords.upsertRecord(record);
+    const log = jest
+      .spyOn(
+        defaultLogger.wallet.keylessMigration,
+        'broadcastReconciliationFailed',
+      )
+      .mockImplementation((payload) => payload);
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+    const reconcile = () => service.reconcileMigrationBroadcast(params);
+    const pending = { status: 'unknown' };
+    await expect(reconcile()).resolves.toEqual(pending);
+    expect(log).not.toHaveBeenCalled();
+
+    const read = jest.spyOn(broadcastRecords, 'getRecord');
+    const rpcError = {
+      name: '0xaccount',
+      code: 'ETIMEDOUT',
+      message: signedTx.rawTx,
+      response: record,
+    };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      read.mockRejectedValueOnce(new TypeError(params.uuid));
+      await expect(reconcile()).resolves.toEqual(pending);
+      jest.mocked(vaultFactory.getVault).mockRejectedValueOnce({
+        name: 'Error',
+        code: record.signedTx.txid,
+        message: accountId,
+      });
+      await expect(reconcile()).resolves.toEqual(pending);
+      vault.checkSignedTxBroadcastStatus.mockRejectedValueOnce(rpcError);
+      await expect(reconcile()).resolves.toEqual(pending);
+      expect(await broadcastRecords.getRecord(params.uuid)).toEqual(record);
+    }
+    expect(log.mock.calls).toEqual([
+      [{ stage: 'readRecord', errorName: 'TypeError' }],
+      [{ stage: 'getVault', errorName: 'Error', errorCode: '[redacted]' }],
+      [
+        {
+          stage: 'resolveBroadcast',
+          errorName: '[redacted]',
+          errorCode: 'ETIMEDOUT',
+        },
+      ],
+    ]);
+    clock.mockReturnValue(now + 60_000);
+    vault.checkSignedTxBroadcastStatus.mockRejectedValueOnce(rpcError);
+    await expect(reconcile()).resolves.toEqual(pending);
+    expect(log).toHaveBeenCalledTimes(4);
+    vault.checkSignedTxBroadcastStatus.mockResolvedValueOnce('broadcast');
+    await expect(reconcile()).resolves.toEqual({
+      status: 'broadcast',
+      txid: 'original',
+    });
+  });
+
   test.each([
     'broadcast',
     'notBroadcast',
