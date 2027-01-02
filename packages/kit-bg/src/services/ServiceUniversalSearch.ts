@@ -231,6 +231,7 @@ class ServiceUniversalSearch extends ServiceBase {
     indexedAccountId,
     searchTypes: requestedTypes,
     isLocalOnly,
+    isExplicitLookup,
     tokenListCache,
     tokenListCacheMap,
     aggregateTokenListCacheMap,
@@ -242,15 +243,25 @@ class ServiceUniversalSearch extends ServiceBase {
     searchTypes: EUniversalSearchType[];
     /** Nothing is requested; for text that isLookedUpOnRequest. */
     isLocalOnly?: boolean;
+    /** User explicitly requested looking up an ambiguous 32-byte hex value. */
+    isExplicitLookup?: boolean;
     tokenListCache?: IAccountToken[];
     tokenListCacheMap?: Record<string, ITokenFiat>;
     aggregateTokenListCacheMap?: Record<string, { tokens: IAccountToken[] }>;
   }): Promise<IUniversalSearchBatchResult> {
     const result: IUniversalSearchBatchResult = {};
+    const allowExplicitHexLookup = Boolean(!isLocalOnly && isExplicitLookup);
     const searchTypes = new Set(
       requestedTypes.filter(
         (type) =>
-          canUseSearchText(input, SEARCH_TEXT_USES[type]) &&
+          canUseSearchText(
+            input,
+            SEARCH_TEXT_USES[type],
+            undefined,
+            type === EUniversalSearchType.V2MarketToken
+              ? { allowExplicitHexLookup }
+              : undefined,
+          ) &&
           (!isLocalOnly || SEARCH_TEXT_USES[type] === ESearchTextUse.Local),
       ),
     );
@@ -259,7 +270,10 @@ class ServiceUniversalSearch extends ServiceBase {
         ? this.universalSearchOfAddress({ input, networkId })
         : Promise.resolve([]),
       searchTypes.has(EUniversalSearchType.V2MarketToken)
-        ? this.universalSearchOfV2MarketToken(input)
+        ? this.universalSearchOfV2MarketToken(
+            input,
+            allowExplicitHexLookup ? { isExplicitLookup: true } : undefined,
+          )
         : Promise.resolve([]),
       searchTypes.has(EUniversalSearchType.MarketStock)
         ? this.universalSearchOfMarketStock(input)
@@ -393,11 +407,20 @@ class ServiceUniversalSearch extends ServiceBase {
   }
 
   @backgroundMethod()
-  async universalSearchOfV2MarketToken(query: string) {
-    if (!canUseSearchText(query, ESearchTextUse.Token)) {
+  async universalSearchOfV2MarketToken(
+    query: string,
+    options?: { networkId?: string; isExplicitLookup?: boolean },
+  ) {
+    if (
+      !canUseSearchText(query, ESearchTextUse.Token, options?.networkId, {
+        allowExplicitHexLookup: options?.isExplicitLookup,
+      })
+    ) {
       return [];
     }
-    return this.backgroundApi.serviceMarket.searchV2Token(query);
+    return options
+      ? this.backgroundApi.serviceMarket.searchV2Token(query, options)
+      : this.backgroundApi.serviceMarket.searchV2Token(query);
   }
 
   @backgroundMethod()

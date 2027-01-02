@@ -51,8 +51,13 @@ describe('ServiceUniversalSearch search text', () => {
     input: string,
     {
       isLocalOnly,
+      isExplicitLookup,
       validNetworkIds = [],
-    }: { isLocalOnly?: boolean; validNetworkIds?: string[] } = {},
+    }: {
+      isLocalOnly?: boolean;
+      isExplicitLookup?: boolean;
+      validNetworkIds?: string[];
+    } = {},
   ) {
     // Every request with the text in it, by path.
     const sent: string[] = [];
@@ -137,6 +142,7 @@ describe('ServiceUniversalSearch search text', () => {
       input,
       searchTypes: Object.values(EUniversalSearchType),
       isLocalOnly,
+      isExplicitLookup,
       ...(isLocalOnly === undefined
         ? undefined
         : {
@@ -166,14 +172,50 @@ describe('ServiceUniversalSearch search text', () => {
     ['a Sui or Aptos address', `0x${'ab'.repeat(32)}`, [VALIDATE, 'market v2']],
     ['a Solana signature', BASE58_64_BYTES, []],
   ])(
-    'sends %s only where it is resolved and offers a web search',
+    'sends %s on explicit lookup only where it is resolved and offers a web search',
     async (_, text, sent) => {
-      await expect(searchAll(text)).resolves.toMatchObject({
+      await expect(
+        searchAll(text, { isExplicitLookup: true }),
+      ).resolves.toMatchObject({
         sent,
         rows: [EUniversalSearchType.Dapp],
       });
     },
   );
+
+  it('does not send 0x 32-byte hex to market v2 without explicit lookup', async () => {
+    await expect(searchAll(`0x${HEX_32}`)).resolves.toMatchObject({
+      sent: [VALIDATE],
+      rows: [EUniversalSearchType.Dapp],
+    });
+  });
+
+  it('blocks unscoped or non-32B-chain 0x 32-byte hex in universalSearchOfV2MarketToken', async () => {
+    const searchV2Token = jest.fn(async () => []);
+    const service = new ServiceUniversalSearch({
+      backgroundApi: { serviceMarket: { searchV2Token } },
+    });
+
+    for (const options of [
+      undefined,
+      { networkId: 'evm--1' },
+      { networkId: 'sol--101' },
+      { networkId: 'onekeyall--0' },
+    ]) {
+      await expect(
+        service.universalSearchOfV2MarketToken(`0x${HEX_32}`, options),
+      ).resolves.toEqual([]);
+    }
+    expect(searchV2Token).not.toHaveBeenCalled();
+
+    await service.universalSearchOfV2MarketToken(`0x${HEX_32}`, {
+      networkId: 'aptos--1',
+    });
+    await service.universalSearchOfV2MarketToken(`0x${HEX_32}`, {
+      isExplicitLookup: true,
+    });
+    expect(searchV2Token).toHaveBeenCalledTimes(2);
+  });
 
   it.each([`0x${HEX_32}`, HEX_32, `0x${'ab'.repeat(32)}`, BASE58_64_BYTES])(
     'requests nothing for %s in a local search and offers a web search',
@@ -189,9 +231,12 @@ describe('ServiceUniversalSearch search text', () => {
   it.each([
     ['an Aptos', 'aptos--1'],
     ['a Sui', 'sui--mainnet'],
-  ])('finds %s address', async (_, networkId) => {
+  ])('finds %s address on explicit lookup', async (_, networkId) => {
     await expect(
-      searchAll(`0x${'ab'.repeat(32)}`, { validNetworkIds: [networkId] }),
+      searchAll(`0x${'ab'.repeat(32)}`, {
+        isExplicitLookup: true,
+        validNetworkIds: [networkId],
+      }),
     ).resolves.toMatchObject({
       sent: [VALIDATE, 'market v2'],
       rows: [EUniversalSearchType.Address, EUniversalSearchType.Dapp],

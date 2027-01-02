@@ -580,6 +580,21 @@ describe('sanitizeBreadcrumbUrls', () => {
     },
   );
 
+  test('scrubs /url-account/ address segments and sensitive query params while preserving benign params', () => {
+    expect(
+      sanitizeBreadcrumbUrls({
+        category: 'navigation',
+        data: {
+          from: '/url-account/eth/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48?tab=tokens&address=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+          to: '/url-account/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48?address=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48&tab=nfts',
+        },
+      }).data,
+    ).toEqual({
+      from: '/url-account/eth/****?tab=tokens&address=****',
+      to: '/url-account/****?address=****&tab=nfts',
+    });
+  });
+
   test('keeps a breadcrumb without data', () => {
     const breadcrumb = { category: 'ui.click', message: 'button' };
     expect(sanitizeBreadcrumbUrls(breadcrumb)).toBe(breadcrumb);
@@ -964,6 +979,43 @@ describe('buildBasicOptions', () => {
           category: 'fetch',
           level: 'info',
           data: { url: 'https://api.example/v1/market/prices' },
+        },
+      ]);
+    });
+
+    test('scrubs Web navigation breadcrumb /url-account/ address segments and address query params through beforeBreadcrumb and beforeSend while keeping benign params', () => {
+      const options = buildBasicOptions({ onError: jest.fn() });
+      const rawBreadcrumb = {
+        category: 'navigation',
+        level: 'info' as const,
+        data: {
+          from: '/url-account/eth/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48?tab=tokens&address=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+          to: '/url-account/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48?address=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48&tab=nfts',
+        },
+      };
+      const sanitizedBreadcrumb = options.beforeBreadcrumb?.(rawBreadcrumb);
+      expect(sanitizedBreadcrumb).toEqual({
+        category: 'navigation',
+        level: 'info',
+        data: {
+          from: '/url-account/eth/****?tab=tokens&address=****',
+          to: '/url-account/****?address=****&tab=nfts',
+        },
+      });
+
+      const event: any = {
+        message: 'Renderer error',
+        breadcrumbs: [sanitizedBreadcrumb],
+      };
+      const result = callBeforeSend(options, event);
+      expect(result?.breadcrumbs).toEqual([
+        {
+          category: 'navigation',
+          level: 'info',
+          data: {
+            from: '/url-account/eth/****?tab=tokens&address=****',
+            to: '/url-account/****?address=****&tab=nfts',
+          },
         },
       ]);
     });

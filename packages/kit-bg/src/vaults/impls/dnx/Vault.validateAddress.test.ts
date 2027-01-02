@@ -69,8 +69,8 @@ describe('VaultDnx.validateAddress local format guard', () => {
   }
 
   const validStandardAddress = buildDnxAddress(185);
-  const validIntegratedAddress = buildDnxAddress(29, '0123456789abcdef');
-  const validSubaddress = buildDnxAddress(52);
+  const unsupportedIntegratedAddress = buildDnxAddress(29, '0123456789abcdef');
+  const unsupportedSubaddress = buildDnxAddress(52);
   const badChecksumAddress = `${validStandardAddress.slice(0, -1)}${
     validStandardAddress.endsWith('1') ? '2' : '1'
   }`;
@@ -85,6 +85,8 @@ describe('VaultDnx.validateAddress local format guard', () => {
     ['plain text', 'not-a-dnx-address'],
     ['bad checksum', badChecksumAddress],
     ['wrong prefix', wrongPrefixAddress],
+    ['unsupported integrated prefix', unsupportedIntegratedAddress],
+    ['unsupported subaddress prefix', unsupportedSubaddress],
   ])(
     'rejects %s locally without calling serverValidateAddress',
     async (_, address) => {
@@ -98,23 +100,16 @@ describe('VaultDnx.validateAddress local format guard', () => {
     },
   );
 
-  it.each([
-    ['standard address', validStandardAddress],
-    ['integrated address', validIntegratedAddress],
-    ['subaddress', validSubaddress],
-  ])(
-    'forwards locally valid %s to serverValidateAddress',
-    async (_, address) => {
-      const { vault, serverValidateAddress } = createVault();
-      await expect(vault.validateAddress(address)).resolves.toEqual({
-        normalizedAddress: address,
-        displayAddress: address,
-        isValid: true,
-      });
-      expect(serverValidateAddress).toHaveBeenCalledWith({
-        networkId: 'dnx--0',
-        address,
-      });
-    },
-  );
+  it('forwards locally valid standard address to serverValidateAddress', async () => {
+    const { vault, serverValidateAddress } = createVault();
+    await expect(vault.validateAddress(validStandardAddress)).resolves.toEqual({
+      normalizedAddress: validStandardAddress,
+      displayAddress: validStandardAddress,
+      isValid: true,
+    });
+    expect(serverValidateAddress).toHaveBeenCalledWith({
+      networkId: 'dnx--0',
+      address: validStandardAddress,
+    });
+  });
 });

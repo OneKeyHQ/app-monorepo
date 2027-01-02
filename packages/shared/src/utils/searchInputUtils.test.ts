@@ -235,13 +235,9 @@ describe('canUseSearchText', () => {
   const { Local, Address, Token } = ESearchTextUse;
   const plain: [string, string, ESearchTextUse[]][] = [
     ['hex of 32 bytes', HEX_32, [Local, Address]],
-    ['hex of 32 bytes with 0x', `0x${HEX_32}`, [Local, Address, Token]],
-    ['upper-case hex', `0X${'AB'.repeat(32)}`, [Local, Address, Token]],
-    [
-      'hex without leading zeros',
-      `0x${'ab'.repeat(31)}`,
-      [Local, Address, Token],
-    ],
+    ['hex of 32 bytes with 0x', `0x${HEX_32}`, [Local, Address]],
+    ['upper-case hex', `0X${'AB'.repeat(32)}`, [Local, Address]],
+    ['hex without leading zeros', `0x${'ab'.repeat(31)}`, [Local, Address]],
     ['base58 of 64 bytes', BASE58_64_BYTES, [Local]],
   ];
 
@@ -250,6 +246,54 @@ describe('canUseSearchText', () => {
       expect(USES.filter((use) => canUseSearchText(text, use))).toEqual(
         expected,
       );
+    }
+  });
+
+  it('allows 0x 32-byte hex for unspecified-network Token use only on explicit lookup', () => {
+    expect(canUseSearchText(`0x${HEX_32}`, Token)).toBe(false);
+    expect(
+      canUseSearchText(`0x${HEX_32}`, Token, undefined, {
+        allowExplicitHexLookup: true,
+      }),
+    ).toBe(true);
+    expect(
+      canUseSearchText(HEX_32, Token, undefined, {
+        allowExplicitHexLookup: true,
+      }),
+    ).toBe(false);
+    expect(
+      canUseSearchText(`0x${HEX_32}`, Token, networkIds.onekeyall, {
+        allowExplicitHexLookup: true,
+      }),
+    ).toBe(false);
+    expect(
+      canUseSearchText(`0x${HEX_32}`, Token, networkIds.eth, {
+        allowExplicitHexLookup: true,
+      }),
+    ).toBe(false);
+  });
+
+  it('allows checksum-valid 86-char l-free Filecoin f3/t3 BLS addresses while rejecting invalid lookalikes', () => {
+    const validF3 =
+      'f37aerukz4jvpg7aerukz4jvpg64ebskr3jrow474qugzmhvhf6ydrqkj2jnog27upucy4fu7e6udbo6jxzhfq';
+    const validT3 =
+      't3c4udsss3nr6y5h5qyhjoh5afcyttqsk2nn6i3hvpydi6f4yecutdoscznj5yzhnox7iod4qdcqstmnxf75bq';
+    for (const validAddr of [validF3, validT3]) {
+      expect(validAddr).toHaveLength(86);
+      expect(/^[1-9A-HJ-NP-Za-km-z]{85,88}$/.test(validAddr)).toBe(true);
+      expect(isUnsearchableInput(validAddr)).toBe(false);
+    }
+    const corruptedChecksum = `${validF3.slice(0, 20)}b${validF3.slice(21)}`;
+    const corruptedPad = `${validF3.slice(0, -1)}b`;
+    const fakeLookalike = `f3${'a'.repeat(84)}`;
+    for (const invalidAddr of [
+      corruptedChecksum,
+      corruptedPad,
+      fakeLookalike,
+    ]) {
+      expect(USES.filter((use) => canUseSearchText(invalidAddr, use))).toEqual([
+        Local,
+      ]);
     }
   });
 
@@ -518,10 +562,17 @@ describe('canUseSearchText', () => {
     // Eight words of the list, but not in a text of eleven
     [...words.slice(0, 4), 'usdc', ...words.slice(4, 8)].join(' '),
     'cómo puedo recuperar el acceso a mi cuenta de la cartera',
+    'can you help recover missing transactions after switching networks and accounts',
     'how to transfer usdt from ethereum mainnet to arbitrum one wallet safely',
     'my hardware wallet screen is frozen when signing ethereum smart contract transaction',
-    'come trasferire ethereum dal portafoglio hardware al mio conto personale',
-    'comment transférer des jetons ethereum vers mon portefeuille matériel sécurisé',
+    'why does hardware wallet fail when confirming swap transaction with custom nonce',
+    'could someone explain how staking rewards are calculated across different validator pools',
+    'where should users check pending bridge transfers that have not arrived yet',
+    'please tell me why token prices are different between wallet home and swap',
+    'como transferir usdt desde binance smart chain hacia ethereum sin perder fondos',
+    'come trasferire ethereum dal portafoglio hardware al mio conto personale oggi',
+    'comment transférer des jetons ethereum vers mon portefeuille matériel sécurisé rapidement',
+    'wie kann ich meine kryptowährungen sicher von einer börse übertragen ohne fehler',
     '비트코인 지갑 만드는 방법',
     'ビットコイン 価格',
     'как купить биткоин',

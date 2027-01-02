@@ -338,22 +338,39 @@ describe('ServiceMarket search text guards', () => {
     },
   );
 
-  it.each([PHRASE, HEX_32, BASE58_64_BYTES, `privateKey:0x${HEX_32}`])(
-    'blocks unsearchable query %s in searchV2Token without HTTP calls',
-    async (query) => {
+  it.each([
+    [PHRASE, undefined],
+    [`0x${HEX_32}`, undefined],
+    [HEX_32, undefined],
+    [BASE58_64_BYTES, undefined],
+    [`privateKey:0x${HEX_32}`, undefined],
+    [`0x${HEX_32}`, { networkId: 'evm--1' }],
+    [`0x${HEX_32}`, { networkId: 'sol--101' }],
+    [`0x${HEX_32}`, { networkId: 'onekeyall--0' }],
+    [HEX_32, { networkId: 'onekeyall--0' }],
+  ])(
+    'blocks unsearchable or unscoped query %s (%j) in searchV2Token without HTTP calls',
+    async (query, options) => {
       const { service } = createService();
-      await expect(service.searchV2Token(query)).resolves.toEqual([]);
+      await expect(service.searchV2Token(query, options)).resolves.toEqual([]);
       expect(mockGet).not.toHaveBeenCalled();
     },
   );
 
-  it('allows 0x-prefixed 32-byte contract search in searchV2Token', async () => {
+  it.each([
+    ['explicit lookup', `0x${HEX_32}`, { isExplicitLookup: true }],
+    ['Aptos contract', `0x${HEX_32}`, { networkId: 'aptos--1' }],
+    ['Starknet contract', `0x${HEX_32}`, { networkId: 'starknet--mainnet' }],
+    ['CKB contract', `0x${HEX_32}`, { networkId: 'nervos--mainnet' }],
+    ['NEAR contract', HEX_32, { networkId: 'near--0' }],
+    ['Cardano contract', `00${'ab'.repeat(32)}`, { networkId: 'ada--0' }],
+  ])('allows %s in searchV2Token', async (_label, query, options) => {
     const { service } = createService();
     mockGet.mockResolvedValueOnce({ data: { data: [] } });
-    await expect(service.searchV2Token(`0x${HEX_32}`)).resolves.toEqual([]);
+    await expect(service.searchV2Token(query, options)).resolves.toEqual([]);
     expect(mockGet).toHaveBeenCalledWith(
       '/utility/v2/market/search',
-      expect.objectContaining({ params: { query: `0x${HEX_32}` } }),
+      expect.objectContaining({ params: { query } }),
     );
   });
 });

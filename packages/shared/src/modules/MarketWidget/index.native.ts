@@ -208,7 +208,9 @@ const marketWidget: IMarketWidgetModule = {
   },
   async searchAssets(query, editorSession) {
     const nativeModule = getNativeModule();
-    // The asset search finds tokens by contract; the others only find stocks.
+    // Widget asset search is cross-network without a single 32-byte-contract
+    // network scope (so omitting networkId rejects 32-byte hex values); the
+    // other paths only search stocks.
     const use =
       editorSession && nativeModule?.searchWidgetAssets
         ? ESearchTextUse.Token

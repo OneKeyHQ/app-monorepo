@@ -115,6 +115,62 @@ describe('useWebSiteHandler', () => {
   );
 
   it.each([
+    [EEnterMethod.bookmark, uriUtils.buildGoogleSearchUrl(HEX_32)],
+    [EEnterMethod.bookmarkInSearch, uriUtils.buildGoogleSearchUrl(HEX_32)],
+    [EEnterMethod.history, uriUtils.buildGoogleSearchUrl(HEX_32)],
+    [
+      EEnterMethod.historyInSearch,
+      uriUtils.buildGoogleSearchUrl(BASE58_64_BYTES),
+    ],
+  ])(
+    'keeps saved %s entry %s in the app while logging only its host',
+    (enterMethod, url) => {
+      open({
+        webSite: {
+          url,
+          title: 'Saved search',
+          logo: undefined,
+          sortIndex: undefined,
+        },
+        enterMethod,
+      });
+      expect(mockOpenUrlExternal).not.toHaveBeenCalled();
+      expect(mockHandleOpenWebSite).toHaveBeenCalledWith(
+        expect.objectContaining({
+          webSite: expect.objectContaining({ url }),
+        }),
+      );
+      expect(mockEnterDapp).toHaveBeenCalledWith({
+        dappDomain: 'www.google.com',
+        dappName: 'www.google.com',
+        enterMethod,
+      });
+    },
+  );
+
+  it('redirects newly entered search-bar query with a 32-byte hex to the system browser and logs only its host', () => {
+    const url = uriUtils.buildGoogleSearchUrl(HEX_32);
+    open({
+      webSite: {
+        url,
+        title: HEX_32,
+        logo: undefined,
+        sortIndex: undefined,
+      },
+      enterMethod: EEnterMethod.search,
+    });
+    expect(mockHandleOpenWebSite).not.toHaveBeenCalled();
+    expect(mockOpenUrlExternal).toHaveBeenCalledWith(url, {
+      useSystemBrowser: true,
+    });
+    expect(mockEnterDapp).toHaveBeenCalledWith({
+      dappDomain: 'www.google.com',
+      dappName: 'www.google.com',
+      enterMethod: EEnterMethod.search,
+    });
+  });
+
+  it.each([
     `${uriUtils.buildGoogleSearchUrl(HEX_32)}&hl=en`,
     `${uriUtils.buildGoogleSearchUrl(BASE58_64_BYTES)}&hl=en`,
     `${uriUtils.buildGoogleSearchUrl('')}%E0%A4%A&hl=en`,

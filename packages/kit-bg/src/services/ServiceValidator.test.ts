@@ -206,6 +206,35 @@ describe('batch address validation', () => {
       ),
     ).resolves.toEqual({ isValid: true, networkIds: ['zec--0'] });
   });
+
+  it('validates checksum-valid l-free Filecoin f3/t3 BLS addresses while blocking invalid 86-char lookalikes', async () => {
+    const validF3 =
+      'f37aerukz4jvpg7aerukz4jvpg64ebskr3jrow474qugzmhvhf6ydrqkj2jnog27upucy4fu7e6udbo6jxzhfq';
+    const invalidF3 = `${validF3.slice(0, 20)}b${validF3.slice(21)}`;
+    const context = {
+      serverBatchValidateAddress: jest.fn(async () => ({
+        isValid: true,
+        networkIds: ['fil--314'],
+      })),
+      localValidateAddress: jest.fn(async () => ({ isValid: false })),
+    };
+    await expect(
+      ServiceValidator.prototype.validateAddressBatch.call(
+        context as unknown as ServiceValidator,
+        { networkIdList: ['fil--314'], accountAddress: validF3 },
+      ),
+    ).resolves.toEqual({ isValid: true, networkIds: ['fil--314'] });
+    expect(context.serverBatchValidateAddress).toHaveBeenCalledTimes(1);
+
+    context.serverBatchValidateAddress.mockClear();
+    await expect(
+      ServiceValidator.prototype.validateAddressBatch.call(
+        context as unknown as ServiceValidator,
+        { networkIdList: ['fil--314'], accountAddress: invalidF3 },
+      ),
+    ).resolves.toEqual({ isValid: false, networkIds: [] });
+    expect(context.serverBatchValidateAddress).not.toHaveBeenCalled();
+  });
 });
 
 describe('order of the local and the server address check', () => {

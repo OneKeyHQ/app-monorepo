@@ -51,4 +51,22 @@ describe('createFetchInterceptor', () => {
     await expect(createFetchInterceptor(send)(url)).rejects.toThrow();
     expect(logError).toHaveBeenCalledWith(expect.objectContaining({ path }));
   });
+
+  it('scrubs URL query and fragment from logged errorMessage while preserving the rethrown error', async () => {
+    const fullUrl = `${path}?query=text#section`;
+    const originalMessage = `Failed to fetch ${fullUrl}`;
+    const send = async () => {
+      throw new TypeError(originalMessage);
+    };
+    await expect(createFetchInterceptor(send)(fullUrl)).rejects.toMatchObject({
+      name: 'TypeError',
+      message: originalMessage,
+    });
+    expect(logError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path,
+        errorMessage: `Failed to fetch ${path}`,
+      }),
+    );
+  });
 });

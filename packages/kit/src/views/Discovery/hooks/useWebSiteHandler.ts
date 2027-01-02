@@ -3,7 +3,7 @@ import { useCallback } from 'react';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import type { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
+import { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import {
   ESearchTextUse,
@@ -63,6 +63,14 @@ function getTypedText({ url, title }: { url: string; title: string }) {
   }
 }
 
+// Only newly entered search/address-bar submissions are treated as typed user
+// input; saved bookmarks and history entries stay in-app even when their URL
+// is a Google search page with only a `q` query parameter.
+const TYPED_SEARCH_ENTER_METHODS = new Set<EEnterMethod>([
+  EEnterMethod.search,
+  EEnterMethod.addressBar,
+]);
+
 export const useWebSiteHandler = () => {
   const { handleOpenWebSite } = useBrowserAction().current;
   const navigation = useAppNavigation();
@@ -88,7 +96,11 @@ export const useWebSiteHandler = () => {
         return;
       }
 
-      const typedText = isDapp ? undefined : getTypedText({ url, title });
+      const isTypedSearchEntry =
+        !isDapp && TYPED_SEARCH_ENTER_METHODS.has(enterMethod);
+      const typedText = isTypedSearchEntry
+        ? getTypedText({ url, title })
+        : undefined;
       const isSearchable = canUseSearchText(typedText, ESearchTextUse.Local);
       if (!isSearchable && typedText === title) {
         return;

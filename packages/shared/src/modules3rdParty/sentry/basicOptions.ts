@@ -208,6 +208,8 @@ const REQUEST_BREADCRUMB_CATEGORIES = new Set(['fetch', 'xhr', 'http']);
 const LONG_VALUES =
   /\b(?:0x[0-9a-f]{41,64}|[0-9a-f]{64}|[1-9A-HJ-NP-Za-km-z]{85,88})\b/gi;
 const URL_ACCOUNT_PATH_ADDRESS = /(\/url-account\/(?:[^/?#]+\/)?)[^/?#]+/gi;
+const SENSITIVE_QUERY_PARAM =
+  /([?&](?:address|accountAddress|code|app_user_id|query|keywords|keyword|q|name|search)=)[^&#]*/gi;
 
 // Scrub query strings, fragments, /url-account address segments, and long
 // encoded values from event.request.url.
@@ -218,8 +220,8 @@ export const sanitizeRequestUrl = (url: string): string => {
     .replace(LONG_VALUES, '****');
 };
 
-// A request is named without its query, and a page without a long value in its
-// path.
+// A request is named without its query, and a page without /url-account
+// address segments, sensitive query values, or long encoded values.
 export const sanitizeBreadcrumbUrls = <
   T extends { category?: string; data?: Record<string, unknown> },
 >(
@@ -240,7 +242,10 @@ export const sanitizeBreadcrumbUrls = <
     const value = data[key];
     if (typeof value === 'string') {
       const url = isRequest ? value.split(/[?#]/)[0] : value;
-      data[key] = url.replace(LONG_VALUES, '****');
+      data[key] = url
+        .replace(URL_ACCOUNT_PATH_ADDRESS, '$1****')
+        .replace(SENSITIVE_QUERY_PARAM, '$1****')
+        .replace(LONG_VALUES, '****');
     }
   }
   return { ...breadcrumb, data };

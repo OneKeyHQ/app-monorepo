@@ -20,7 +20,10 @@ const MAX_LIST_WORDS_IN_A_ROW_IN_LINK = 10;
 // three misspelled ones.
 const LIST_WORDS_WINDOW = 11;
 const MIN_LIST_WORDS_IN_WINDOW = 8;
-const MIN_LIST_WORDS_IN_LINK_WINDOW = 10;
+// For links, allow up to 10 consecutive list words (e.g. a long article slug),
+// while still rejecting a 12-word phrase with a typo in the path or query.
+const LIST_WORDS_LINK_WINDOW = 12;
+const MIN_LIST_WORDS_IN_LINK_WINDOW = 11;
 // Nor is text of mostly word-list-length words: the lists of other languages
 // are not bundled here.
 const MIN_SHORT_WORDS = 11;
@@ -36,6 +39,254 @@ const WORD_SEPARATORS =
 // Latin word lists reach 9 letters (Italian BIP39) and up to 12 in other lists.
 const SHORT_WORD =
   /^(?:[a-z\u00df-\u024f]{3,12}|[\uac00-\ud7a3\u3041-\u3096]{2,8})$/;
+// Closed-class prose function words (articles, pronouns, auxiliaries,
+// prepositions, conjunctions) with zero overlap against non-English BIP39 lists,
+// preventing natural-language questions from matching the generic word-length
+// window heuristic. English BIP39 is matched directly via `listWords`.
+// cspell:ignore dont cant wont doesnt didnt isnt arent cómo para como unos unas
+// cspell:ignore desde hacia esta estos estas puede puedo pueden está están
+// cspell:ignore tiene tienen todos della delle dello degli dalla nella mio mia
+// cspell:ignore miei tuo tua suo sua questo questa questi senza dopo può posso
+// cspell:ignore sulla anche più pour avec dans une qui pas mon ton tes sont
+// cspell:ignore comme sans après avant vers chez comment pourquoi votre notre
+// cspell:ignore leurs cette ces tout tous très être avoir peut und der die das
+// cspell:ignore den dem ein eine einen einem einer mit von für nicht ist sind
+// cspell:ignore auf aus wie ich mein meine oder aber wenn weil nach vor über
+// cspell:ignore unter durch ohne kann wird com uma não mas sem seu sua seus
+// cspell:ignore suas meu minha onde quando porque pode tem
+const PROSE_STOP_WORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'your',
+  'has',
+  'had',
+  'was',
+  'were',
+  'been',
+  'would',
+  'could',
+  'should',
+  'why',
+  'how',
+  'which',
+  'who',
+  'whose',
+  'whom',
+  'their',
+  'them',
+  'these',
+  'those',
+  'does',
+  'did',
+  'not',
+  'but',
+  'are',
+  'our',
+  'after',
+  'without',
+  'through',
+  'cannot',
+  'than',
+  'some',
+  'many',
+  'each',
+  'both',
+  'while',
+  'since',
+  'during',
+  'against',
+  'within',
+  'being',
+  'having',
+  'using',
+  'trying',
+  'getting',
+  'that',
+  'this',
+  'have',
+  'will',
+  'what',
+  'when',
+  'where',
+  'there',
+  'they',
+  'into',
+  'before',
+  'because',
+  'between',
+  'please',
+  'any',
+  'its',
+  'her',
+  'his',
+  'him',
+  'she',
+  'you',
+  'can',
+  'dont',
+  'cant',
+  'wont',
+  'doesnt',
+  'didnt',
+  'isnt',
+  'arent',
+  'para',
+  'como',
+  'cómo',
+  'con',
+  'por',
+  'una',
+  'unos',
+  'unas',
+  'los',
+  'las',
+  'del',
+  'que',
+  'qué',
+  'sin',
+  'mis',
+  'sus',
+  'desde',
+  'hacia',
+  'entre',
+  'esta',
+  'estos',
+  'estas',
+  'puede',
+  'puedo',
+  'pueden',
+  'son',
+  'está',
+  'están',
+  'tiene',
+  'tienen',
+  'más',
+  'muy',
+  'todos',
+  'per',
+  'che',
+  'gli',
+  'dei',
+  'della',
+  'delle',
+  'dello',
+  'degli',
+  'dal',
+  'dalla',
+  'nel',
+  'nella',
+  'non',
+  'come',
+  'mio',
+  'mia',
+  'miei',
+  'tuo',
+  'tua',
+  'suo',
+  'sua',
+  'questo',
+  'questa',
+  'questi',
+  'senza',
+  'dopo',
+  'può',
+  'posso',
+  'sul',
+  'sulla',
+  'tra',
+  'fra',
+  'anche',
+  'più',
+  'pour',
+  'avec',
+  'dans',
+  'une',
+  'des',
+  'les',
+  'qui',
+  'pas',
+  'par',
+  'mon',
+  'ton',
+  'tes',
+  'est',
+  'sont',
+  'comme',
+  'sans',
+  'après',
+  'avant',
+  'vers',
+  'chez',
+  'comment',
+  'pourquoi',
+  'votre',
+  'notre',
+  'leurs',
+  'cette',
+  'ces',
+  'tout',
+  'tous',
+  'plus',
+  'très',
+  'être',
+  'avoir',
+  'peut',
+  'und',
+  'der',
+  'die',
+  'das',
+  'den',
+  'dem',
+  'ein',
+  'eine',
+  'einen',
+  'einem',
+  'einer',
+  'mit',
+  'von',
+  'für',
+  'nicht',
+  'ist',
+  'sind',
+  'auf',
+  'aus',
+  'wie',
+  'ich',
+  'mein',
+  'meine',
+  'oder',
+  'aber',
+  'wenn',
+  'weil',
+  'nach',
+  'vor',
+  'über',
+  'unter',
+  'durch',
+  'ohne',
+  'kann',
+  'wird',
+  'com',
+  'uma',
+  'das',
+  'não',
+  'mas',
+  'sem',
+  'seu',
+  'sua',
+  'seus',
+  'suas',
+  'meu',
+  'minha',
+  'onde',
+  'quando',
+  'porque',
+  'pode',
+  'tem',
+]);
 // Chinese text has no spaces, so single characters apart are a list as well.
 const SINGLE_HAN = /^[\u3400-\u9fff]$/;
 // A list whose separators are lost is at least this long, and list words make
@@ -66,10 +317,248 @@ const HEX_32_BYTES = /^(?:0x[0-9a-f]{41,64}|[0-9a-f]{64})$/i;
 // An address of this form can have letters only, in which words are found.
 const EVM_ADDRESS = /^0x[0-9a-f]{40}$/i;
 const BASE58_64_BYTES = /^[1-9A-HJ-NP-Za-km-z]{85,88}$/;
+// Filecoin protocol-3 (BLS) address: `f3`/`t3` + 84 lowercase Base32 chars
+// encoding 48-byte BLS pubkey + 4-byte BLAKE2b-32 checksum.
+const FILECOIN_BLS_ADDRESS = /^[ft]3[a-z2-7]{84}$/;
+const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
+// RFC 7693 BLAKE2b initialization vector (32-bit little-endian word pairs).
+const BLAKE2B_IV = new Uint32Array([
+  0xf3_bc_c9_08, 0x6a_09_e6_67, 0x84_ca_a7_3b, 0xbb_67_ae_85, 0xfe_94_f8_2b,
+  0x3c_6e_f3_72, 0x5f_1d_36_f1, 0xa5_4f_f5_3a, 0xad_e6_82_d1, 0x51_0e_52_7f,
+  0x2b_3e_6c_1f, 0x9b_05_68_8c, 0xfb_41_bd_6b, 0x1f_83_d9_ab, 0x13_7e_21_79,
+  0x5b_e0_cd_19,
+]);
+const BLAKE2B_SIGMA = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+  [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
+  [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4],
+  [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8],
+  [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13],
+  [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9],
+  [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11],
+  [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10],
+  [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5],
+  [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0],
+];
+
+/* eslint-disable no-bitwise */
+// Single-block (<=128B) RFC 7693 BLAKE2b with 4-byte digest for Filecoin
+// address checksum verification without pulling extra startup bundle deps.
+function blake2b4SingleBlock(input: Uint8Array): Uint8Array {
+  const m = new Uint32Array(32);
+  for (let i = 0; i < input.length; i += 1) {
+    m[i >> 2] |= input[i] << ((i & 3) * 8);
+  }
+  const h = new Uint32Array(BLAKE2B_IV);
+  // Parameter block: digestLength=4, fanout=1, depth=1 -> 0x01010004.
+  h[0] ^= 0x01_01_00_04;
+
+  const v = new Uint32Array(32);
+  v.set(h, 0);
+  v.set(BLAKE2B_IV, 16);
+  v[24] ^= input.length;
+  v[28] = ~v[28];
+  v[29] = ~v[29];
+
+  const add64 = (
+    aLo: number,
+    aHi: number,
+    bLo: number,
+    bHi: number,
+  ): [number, number] => {
+    const lo = (aLo + bLo) >>> 0;
+    const hi = (aHi + bHi + (lo < aLo >>> 0 ? 1 : 0)) >>> 0;
+    return [lo, hi];
+  };
+  const mix = (
+    a: number,
+    b: number,
+    c: number,
+    d: number,
+    xLo: number,
+    xHi: number,
+    yLo: number,
+    yHi: number,
+  ) => {
+    const ai = a * 2;
+    const bi = b * 2;
+    const ci = c * 2;
+    const di = d * 2;
+    let [aLo, aHi] = add64(v[ai], v[ai + 1], v[bi], v[bi + 1]);
+    [aLo, aHi] = add64(aLo, aHi, xLo, xHi);
+    v[ai] = aLo;
+    v[ai + 1] = aHi;
+
+    let tLo = v[di] ^ aLo;
+    let tHi = v[di + 1] ^ aHi;
+    v[di] = tHi;
+    v[di + 1] = tLo;
+
+    let [cLo, cHi] = add64(v[ci], v[ci + 1], v[di], v[di + 1]);
+    v[ci] = cLo;
+    v[ci + 1] = cHi;
+
+    tLo = v[bi] ^ cLo;
+    tHi = v[bi + 1] ^ cHi;
+    v[bi] = (tLo >>> 24) | (tHi << 8);
+    v[bi + 1] = (tHi >>> 24) | (tLo << 8);
+
+    [aLo, aHi] = add64(v[ai], v[ai + 1], v[bi], v[bi + 1]);
+    [aLo, aHi] = add64(aLo, aHi, yLo, yHi);
+    v[ai] = aLo;
+    v[ai + 1] = aHi;
+
+    tLo = v[di] ^ aLo;
+    tHi = v[di + 1] ^ aHi;
+    v[di] = (tLo >>> 16) | (tHi << 16);
+    v[di + 1] = (tHi >>> 16) | (tLo << 16);
+
+    [cLo, cHi] = add64(v[ci], v[ci + 1], v[di], v[di + 1]);
+    v[ci] = cLo;
+    v[ci + 1] = cHi;
+
+    tLo = v[bi] ^ cLo;
+    tHi = v[bi + 1] ^ cHi;
+    v[bi] = (tLo << 1) | (tHi >>> 31);
+    v[bi + 1] = (tHi << 1) | (tLo >>> 31);
+  };
+
+  for (let r = 0; r < 12; r += 1) {
+    const s = BLAKE2B_SIGMA[r % 10];
+    mix(
+      0,
+      4,
+      8,
+      12,
+      m[s[0] * 2],
+      m[s[0] * 2 + 1],
+      m[s[1] * 2],
+      m[s[1] * 2 + 1],
+    );
+    mix(
+      1,
+      5,
+      9,
+      13,
+      m[s[2] * 2],
+      m[s[2] * 2 + 1],
+      m[s[3] * 2],
+      m[s[3] * 2 + 1],
+    );
+    mix(
+      2,
+      6,
+      10,
+      14,
+      m[s[4] * 2],
+      m[s[4] * 2 + 1],
+      m[s[5] * 2],
+      m[s[5] * 2 + 1],
+    );
+    mix(
+      3,
+      7,
+      11,
+      15,
+      m[s[6] * 2],
+      m[s[6] * 2 + 1],
+      m[s[7] * 2],
+      m[s[7] * 2 + 1],
+    );
+    mix(
+      0,
+      5,
+      10,
+      15,
+      m[s[8] * 2],
+      m[s[8] * 2 + 1],
+      m[s[9] * 2],
+      m[s[9] * 2 + 1],
+    );
+    mix(
+      1,
+      6,
+      11,
+      12,
+      m[s[10] * 2],
+      m[s[10] * 2 + 1],
+      m[s[11] * 2],
+      m[s[11] * 2 + 1],
+    );
+    mix(
+      2,
+      7,
+      8,
+      13,
+      m[s[12] * 2],
+      m[s[12] * 2 + 1],
+      m[s[13] * 2],
+      m[s[13] * 2 + 1],
+    );
+    mix(
+      3,
+      4,
+      9,
+      14,
+      m[s[14] * 2],
+      m[s[14] * 2 + 1],
+      m[s[15] * 2],
+      m[s[15] * 2 + 1],
+    );
+  }
+  const out0 = (h[0] ^ v[0] ^ v[16]) >>> 0;
+  return new Uint8Array([
+    out0 & 0xff,
+    (out0 >>> 8) & 0xff,
+    (out0 >>> 16) & 0xff,
+    (out0 >>> 24) & 0xff,
+  ]);
+}
+
+function isValidFilecoinBlsAddress(text: string): boolean {
+  if (!FILECOIN_BLS_ADDRESS.test(text)) {
+    return false;
+  }
+  const decoded = new Uint8Array(52);
+  let bits = 0;
+  let value = 0;
+  let outIndex = 0;
+  for (let i = 2; i < text.length; i += 1) {
+    const idx = BASE32_ALPHABET.indexOf(text[i]);
+    if (idx < 0) {
+      return false;
+    }
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      decoded[outIndex] = (value >>> bits) & 0xff;
+      outIndex += 1;
+    }
+  }
+  // Canonical RFC 4648 base32 requires zero trailing padding bits.
+  if (outIndex !== 52 || (value & ((1 << bits) - 1)) !== 0) {
+    return false;
+  }
+  const payload = new Uint8Array(49);
+  payload[0] = 3;
+  payload.set(decoded.subarray(0, 48), 1);
+  const checksum = blake2b4SingleBlock(payload);
+  for (let i = 0; i < 4; i += 1) {
+    if (checksum[i] !== decoded[48 + i]) {
+      return false;
+    }
+  }
+  return true;
+}
+/* eslint-enable no-bitwise */
+
+function isBase58Of64Bytes(value: string): boolean {
+  return BASE58_64_BYTES.test(value) && !isValidFilecoinBlsAddress(value);
+}
+
 // Cardano 33-byte asset unit starting with 00 or ed.
 const ADA_PREFIXED_ASSET_UNIT = /^(?:00|ed)[0-9a-f]{64}$/i;
-// Values that can appear as transaction hashes/signatures inside explorer URLs.
-const TX_HASH_VALUES = [HEX_32_BYTES, BASE58_64_BYTES];
 // Encoded key formats that are never transaction hashes and are rejected even
 // when embedded in a URL.
 const NON_TX_PLAIN_VALUES = [
@@ -84,7 +573,6 @@ const NON_TX_PLAIN_VALUES = [
   // Base32 with a version and a checksum.
   /^S[A-Z2-7]{55}$/,
 ];
-const PLAIN_VALUES = [...TX_HASH_VALUES, ...NON_TX_PLAIN_VALUES];
 // Tight Base64 patterns for 32-byte (44 chars, `=` pad), 64-byte (88 chars,
 // `==` pad) and ASN.1 DER private key headers; avoids 48-char TON addresses
 // and normal long words.
@@ -134,6 +622,7 @@ function isWordList(words: string[], isLink: boolean): boolean {
   const max = isLink
     ? MAX_LIST_WORDS_IN_A_ROW_IN_LINK
     : MAX_LIST_WORDS_IN_A_ROW;
+  const windowSize = isLink ? LIST_WORDS_LINK_WINDOW : LIST_WORDS_WINDOW;
   const minInWindow = isLink
     ? MIN_LIST_WORDS_IN_LINK_WINDOW
     : MIN_LIST_WORDS_IN_WINDOW;
@@ -145,17 +634,30 @@ function isWordList(words: string[], isLink: boolean): boolean {
     isListed.push(listed);
     inARow = listed ? inARow + 1 : 0;
     inWindow += listed ? 1 : 0;
-    if (isListed[isListed.length - 1 - LIST_WORDS_WINDOW]) {
+    if (isListed[isListed.length - 1 - windowSize]) {
       inWindow -= 1;
     }
     if (
       inARow > max ||
-      (isListed.length >= LIST_WORDS_WINDOW && inWindow >= minInWindow)
+      (isListed.length >= windowSize && inWindow >= minInWindow)
     ) {
       return true;
     }
   }
   return !isLink && words.some(isJoinedWordList);
+}
+
+function hasLinkWordList(lowerCaseText: string): boolean {
+  const withoutScheme = lowerCaseText.replace(/^[a-z][a-z0-9+.-]*:\/\//, '');
+  const pathStart = withoutScheme.search(/[/?#]/);
+  const parts =
+    pathStart < 0
+      ? [withoutScheme]
+      : [withoutScheme.slice(0, pathStart), withoutScheme.slice(pathStart)];
+  return parts.some((part) => {
+    const partWords = part.replace(ORDINALS_AND_DATES, ' ').match(WORDS) ?? [];
+    return isWordList(partWords, true);
+  });
 }
 
 function hasShortWordList(words: string[]): boolean {
@@ -166,7 +668,7 @@ function hasShortWordList(words: string[]): boolean {
   let inARow = 0;
   let inWindow = 0;
   for (const word of words) {
-    const matched = SHORT_WORD.test(word);
+    const matched = SHORT_WORD.test(word) && !PROSE_STOP_WORDS.has(word);
     isShort.push(matched);
     inARow = matched ? inARow + 1 : 0;
     inWindow += matched ? 1 : 0;
@@ -239,7 +741,7 @@ function isUnsearchableText(text: string): boolean {
   const words =
     lowerCaseText.replace(ORDINALS_AND_DATES, ' ').match(WORDS) ?? [];
   if (
-    isWordList(words, isLink) ||
+    (isLink ? hasLinkWordList(lowerCaseText) : isWordList(words, false)) ||
     BYTE_LIST.test(text) ||
     UNDERSCORE_PREFIXED_VALUE.test(text) ||
     PEM_PRIVATE_KEY_MARKER.test(text) ||
@@ -290,7 +792,9 @@ function isUnsearchableText(text: string): boolean {
   return values.some(
     (value) =>
       PREFIXED_VALUE.test(value) ||
-      PLAIN_VALUES.some((pattern) => pattern.test(value)),
+      HEX_32_BYTES.test(value) ||
+      isBase58Of64Bytes(value) ||
+      NON_TX_PLAIN_VALUES.some((pattern) => pattern.test(value)),
   );
 }
 
@@ -307,7 +811,7 @@ const HEX_32_CONTRACT_FORMS: Record<string, RegExp | undefined> = {
 
 function canBeTokenContract(hex: string, networkId?: string): boolean {
   if (!networkId) {
-    return /^0x/i.test(hex);
+    return false;
   }
   const [impl] = networkId.split(SEPERATOR);
   return Boolean(HEX_32_CONTRACT_FORMS[impl]?.test(hex));
@@ -371,20 +875,34 @@ export function canUseSearchText(
   use: ESearchTextUse,
   // The network of a token search; left out where the search has none.
   networkId?: string,
+  // Set true only for an explicit user-triggered lookup of an ambiguous
+  // 32-byte 0x-prefixed hex value without a single target network.
+  options?: { allowExplicitHexLookup?: boolean },
 ): boolean {
   const text = normalizeText(input);
   if (!text || EVM_ADDRESS.test(text)) {
     return true;
   }
+  // Checksum-valid 86-char Filecoin f3/t3 BLS addresses may fall inside the
+  // Base58 alphabet when they contain no lowercase 'l'; allow them directly.
+  if (isValidFilecoinBlsAddress(text)) {
+    return true;
+  }
   const isHex = HEX_32_BYTES.test(text);
-  if (isHex || BASE58_64_BYTES.test(text)) {
+  if (isHex || isBase58Of64Bytes(text)) {
     switch (use) {
       case ESearchTextUse.Local:
         return true;
       case ESearchTextUse.Address:
         return isHex;
       case ESearchTextUse.Token:
-        return isHex && canBeTokenContract(text, networkId);
+        return (
+          isHex &&
+          (canBeTokenContract(text, networkId) ||
+            (Boolean(options?.allowExplicitHexLookup) &&
+              !networkId &&
+              /^0x/i.test(text)))
+        );
       default:
         return false;
     }

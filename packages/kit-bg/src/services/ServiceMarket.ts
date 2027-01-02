@@ -543,9 +543,18 @@ class ServiceMarket extends ServiceBase {
   @backgroundMethod()
   async searchV2Token(
     query: string,
-    options?: { autoHandleError?: boolean; resolveNativeAssetId?: boolean },
+    options?: {
+      autoHandleError?: boolean;
+      resolveNativeAssetId?: boolean;
+      networkId?: string;
+      isExplicitLookup?: boolean;
+    },
   ) {
-    if (!canUseSearchText(query, ESearchTextUse.Token)) {
+    if (
+      !canUseSearchText(query, ESearchTextUse.Token, options?.networkId, {
+        allowExplicitHexLookup: options?.isExplicitLookup,
+      })
+    ) {
       return [];
     }
     try {

@@ -371,25 +371,21 @@ export default class Vault extends VaultBase {
   }
 
   private isValidLocalAddressFormat(address: string): boolean {
+    // Match dnx/utils.ts decodeAddress: 2-byte mainnet prefix (185) + 64B keys
+    // + 4B Keccak-256 checksum (70 bytes -> 97 Base58 chars).
     if (
       !address ||
       !canUseSearchText(address, ESearchTextUse.Address) ||
-      !/^[1-9A-HJ-NP-Za-km-z]{95,106}$/.test(address)
+      !/^[1-9A-HJ-NP-Za-km-z]{97}$/.test(address)
     ) {
       return false;
     }
     try {
       const decoded = cnBase58Decode(address);
-      const standard = encodeVarInt(185);
-      const integrated = encodeVarInt(29);
-      const subaddress = encodeVarInt(52);
-      const prefix = [standard, integrated, subaddress].find((value) =>
-        decoded.startsWith(value),
-      );
+      const expectedPrefix = encodeVarInt(185);
       if (
-        !prefix ||
-        decoded.length !==
-          prefix.length + 128 + (prefix === integrated ? 16 : 0) + 8
+        !decoded.startsWith(expectedPrefix) ||
+        decoded.length !== expectedPrefix.length + 128 + 8
       ) {
         return false;
       }

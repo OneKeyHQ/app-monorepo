@@ -287,14 +287,14 @@ describe('market widget editor bridge availability', () => {
           ).resolves.toMatchObject({ profiles: [profile] });
           return search.mock.calls.length === 1;
         };
-        for (const text of [PHRASE, HEX_32, WIF]) {
+        // Widget asset search has no single 32-byte-contract network scope,
+        // so both bare and 0x-prefixed 32-byte hex values are not sent.
+        for (const text of [PHRASE, HEX_32, `0x${HEX_32}`, WIF]) {
           expect([text, await sent(text)]).toEqual([text, false]);
         }
         for (const text of ['apple', contract]) {
           expect([text, await sent(text)]).toEqual([text, true]);
         }
-        // Some networks have contracts of this form.
-        expect(await sent(`0x${HEX_32}`)).toBe(method === 'searchWidgetAssets');
       },
     );
   });

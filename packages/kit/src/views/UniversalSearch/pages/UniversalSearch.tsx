@@ -895,10 +895,16 @@ export function UniversalSearch({
     ) {
       return;
     }
-    if (rejectedRawValue !== null) {
+    if (
+      rejectedRawValue !== null ||
+      (!platformEnv.isNative && searchInputRef.current !== input)
+    ) {
       // A Web/Desktop IME compositionend can deliver a new committed value
       // directly to onSearchTextChange without firing onChangeText again.
+      // Keep controlled input value and lookup state synchronized with refs.
       rejectedRawValueRef.current = null;
+      setSearchValue(val);
+      updateLookedUpText('');
       searchInputRef.current = input;
       if (input) {
         setSearchStatus(ESearchStatus.loading);
@@ -921,9 +927,12 @@ export function UniversalSearch({
     setStockQuery(isStockSearchInScope ? input : '');
     if (input) {
       let primarySections: IUniversalSection[] = [];
+      const isExplicitLookup =
+        isLookedUpOnRequest(input) && lookedUpTextOfRun === input;
       const searchParams = {
         input,
-        isLocalOnly: isLookedUpOnRequest(input) && lookedUpTextOfRun !== input,
+        isLocalOnly: isLookedUpOnRequest(input) && !isExplicitLookup,
+        isExplicitLookup,
         networkId: activeAccount?.network?.id,
         accountId: activeAccount?.account?.id,
         indexedAccountId: activeAccount?.indexedAccount?.id,
@@ -1080,6 +1089,44 @@ export function UniversalSearch({
     [handleTextChange, updateLookedUpText],
   );
 
+  const handleSearchTextChange = useCallback(
+    (val: string) => {
+      const input = val?.trim?.() || '';
+      const rejectedRawValue = rejectedRawValueRef.current;
+      const isRejectedRawValue =
+        rejectedRawValue !== null &&
+        (val === rejectedRawValue ||
+          val === rejectedRawValue.replaceAll('\u2006', ''));
+      if (
+        isRejectedRawValue ||
+        !canUseSearchText(input, ESearchTextUse.Local)
+      ) {
+        return;
+      }
+      if (
+        rejectedRawValue !== null ||
+        (!platformEnv.isNative && searchInputRef.current !== input)
+      ) {
+        // A Web/Desktop IME compositionend can deliver a new committed value
+        // directly to onSearchTextChange without firing onChangeText again.
+        // Sync controlled input state immediately before debounce.
+        rejectedRawValueRef.current = null;
+        setSearchValue(val);
+        updateLookedUpText('');
+        searchInputRef.current = input;
+        if (input) {
+          setSearchStatus(ESearchStatus.loading);
+        } else {
+          setSections([]);
+          setStockQuery('');
+          setSearchStatus(ESearchStatus.init);
+        }
+      }
+      void handleTextChange(val);
+    },
+    [handleTextChange, updateLookedUpText],
+  );
+
   const handleSearchTextFill = useCallback(
     (text: string) => {
       // Set loading status to show skeleton screen
@@ -1096,7 +1143,9 @@ export function UniversalSearch({
     lookedUpText !== typedText &&
     (allowedSearchTypeSet.has(EUniversalSearchType.Address) ||
       (allowedSearchTypeSet.has(EUniversalSearchType.V2MarketToken) &&
-        canUseSearchText(typedText, ESearchTextUse.Token)));
+        canUseSearchText(typedText, ESearchTextUse.Token, undefined, {
+          allowExplicitHexLookup: true,
+        })));
   const handleLookup = useCallback(() => {
     if (searchInputRef.current !== typedText) {
       return;
@@ -1786,7 +1835,7 @@ export function UniversalSearch({
                 ? ETranslations.global_search
                 : ETranslations.global_search_everything,
             })}
-            onSearchTextChange={handleTextChange}
+            onSearchTextChange={handleSearchTextChange}
             onChangeText={handleChangeText}
           />
         </View>

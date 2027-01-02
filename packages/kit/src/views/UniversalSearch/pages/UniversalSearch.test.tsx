@@ -31,7 +31,11 @@ import { UniversalSearch } from './UniversalSearch';
 let mockWatchlistItems: IMarketWatchListItemV2[] = [];
 let mockResults: IUniversalSearchBatchResult = {};
 let mockStocks: IMarketStockPublicItem[] = [];
-type IMockSearchParams = { input: string; isLocalOnly?: boolean };
+type IMockSearchParams = {
+  input: string;
+  isLocalOnly?: boolean;
+  isExplicitLookup?: boolean;
+};
 const mockSearch = jest.fn(async (_params: IMockSearchParams) => mockResults);
 const mockStockQuery = jest.fn<void, [string]>();
 const mockUniversalSearchQuery = jest.fn<void, unknown[]>();
@@ -871,7 +875,7 @@ describe('search text', () => {
     expect(mockUniversalSearchQuery).not.toHaveBeenCalled();
   });
 
-  it('recovers search after Web/Desktop IME compositionend commits valid text following rejected input', async () => {
+  it('recovers search and syncs controlled input after Web/Desktop IME compositionend commits valid text following rejected input', async () => {
     mockHelpCenterSearch.mockImplementation(async () => ({
       items: [helpCenterArticle],
     }));
@@ -891,6 +895,7 @@ describe('search text', () => {
     await waitFor(() =>
       expect(screen.getByText('Backup article')).toBeTruthy(),
     );
+    expect((input as HTMLInputElement).value).toBe('比特币');
     expect(mockHelpCenterSearch).toHaveBeenCalledWith({ input: '比特币' });
   });
 
@@ -979,6 +984,13 @@ describe('search text', () => {
 
         await pressLookup();
         expect(new Set(lookups())).toEqual(new Set([text]));
+        expect(mockSearch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            input: text,
+            isLocalOnly: false,
+            isExplicitLookup: true,
+          }),
+        );
         expect(screen.getByText('Address row')).toBeTruthy();
         expect(lookupRow()).toBeNull();
         expect(JSON.stringify(mockUniversalSearchQuery.mock.calls)).not.toMatch(
@@ -987,6 +999,58 @@ describe('search text', () => {
         expectNoConsoleOutput();
       },
     );
+
+    it('syncs controlled input and shows lookup button when compositionend commits a 32-byte hex after rejected input', async () => {
+      render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
+      const input = screen.getByRole('textbox', { name: 'Search' });
+      fireEvent.change(input, {
+        target: { value: 'apple apple apple apple apple' },
+      });
+      await settle();
+      expectNothingSent();
+
+      fireEvent.compositionEnd(input, { target: { value: ADDRESS } });
+      await settle();
+      expect((input as HTMLInputElement).value).toBe(ADDRESS);
+      expect(lookups()).toEqual([]);
+      expect(lookupRow()?.textContent).toBe(
+        ETranslations.history_search_address_or_hash__title,
+      );
+
+      await pressLookup();
+      expect(new Set(lookups())).toEqual(new Set([ADDRESS]));
+      expect(mockSearch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          input: ADDRESS,
+          isLocalOnly: false,
+          isExplicitLookup: true,
+        }),
+      );
+      expect(screen.getByText('Address row')).toBeTruthy();
+      expect(lookupRow()).toBeNull();
+    });
+
+    it('offers explicit lookup for token-only search on 0x-prefixed 32-byte hex', async () => {
+      render(
+        <UniversalSearch
+          source={EUniversalSearchSource.Unknown}
+          filterTypes={[EUniversalSearchType.V2MarketToken]}
+        />,
+      );
+      type(ADDRESS);
+      await settle();
+      expect(lookups()).toEqual([]);
+      expect(lookupRow()).toBeTruthy();
+
+      await pressLookup();
+      expect(mockSearch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          input: ADDRESS,
+          isLocalOnly: false,
+          isExplicitLookup: true,
+        }),
+      );
+    });
 
     it('asks again after every change of the text', async () => {
       render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
