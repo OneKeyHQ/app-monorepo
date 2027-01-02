@@ -1,4 +1,5 @@
 import { OneKeyLocalError } from '../../errors';
+import { ESearchTextUse, canUseSearchText } from '../../utils/searchInputUtils';
 
 import {
   intercomHttpUrl,
@@ -127,6 +128,7 @@ export function createMessengerApi({
       await request('conversations/unread');
     },
     async searchArticles(phrase) {
+      if (!canUseSearchText(phrase, ESearchTextUse.Name)) return [];
       return parseIntercomArticleSearch(
         await request('articles/search', { phrase }),
       );

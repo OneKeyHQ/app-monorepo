@@ -5,6 +5,10 @@ import {
   openUrlExternal,
   openUrlInDiscovery,
 } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 
 export type IPerpGuideArticle = {
   titleId: ETranslations;
@@ -27,6 +31,14 @@ export function openGuideUrl(url: string): void {
 
 export function buildHelpUrl(path: string): string {
   return `${HELP_CENTER_URL}/${path.replace(/^\/+/, '')}`;
+}
+
+// The link of every help search box: text that is no search opens the help
+// center without it.
+export function buildHelpSearchUrl(text: string): string {
+  return canUseSearchText(text, ESearchTextUse.Name)
+    ? `${HELP_CENTER_URL}?q=${encodeURIComponent(text)}`
+    : HELP_CENTER_URL;
 }
 
 export const PERP_GUIDE_CATEGORIES: IPerpGuideCategory[] = [

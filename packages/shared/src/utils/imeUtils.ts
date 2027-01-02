@@ -20,6 +20,9 @@ export type IImeKeyboardEventLike = {
 };
 
 export type IImeCompositionLock = {
+  /** True only while IME composition is actively in progress. */
+  isComposing: () => boolean;
+  /** True while composing or during the post-compositionend Enter confirm guard. */
   isLocked: () => boolean;
   start: () => void;
   end: () => void;
@@ -50,6 +53,7 @@ export function getKeyboardEventKey(event: IImeKeyboardEventLike): string {
  * fire after `compositionend` with `isComposing` already false.
  */
 export function createImeCompositionLock(): IImeCompositionLock {
+  let composing = false;
   let locked = false;
   let unlockTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -61,12 +65,15 @@ export function createImeCompositionLock(): IImeCompositionLock {
   };
 
   return {
+    isComposing: () => composing,
     isLocked: () => locked,
     start() {
       clearUnlockTimer();
+      composing = true;
       locked = true;
     },
     end() {
+      composing = false;
       clearUnlockTimer();
       unlockTimer = setTimeout(() => {
         locked = false;
@@ -78,6 +85,7 @@ export function createImeCompositionLock(): IImeCompositionLock {
     },
     dispose() {
       clearUnlockTimer();
+      composing = false;
       locked = false;
     },
   };

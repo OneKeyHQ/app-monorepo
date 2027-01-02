@@ -12,6 +12,10 @@ import type {
   EDiscoveryModalRoutes,
   IDiscoveryModalParamList,
 } from '@onekeyhq/shared/src/routes';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 
 import { SearchResultContent } from '../../components/SearchResultContent';
 import { useSearchModalData } from '../../hooks/useSearchModalData';
@@ -86,6 +90,12 @@ function SearchModal() {
                     tabId,
                     enterMethod: EEnterMethod.addressBar,
                   });
+                  if (
+                    canUseSearchText(searchValue, ESearchTextUse.Local) &&
+                    !canUseSearchText(searchValue, ESearchTextUse.Name)
+                  ) {
+                    navigation.pop();
+                  }
                 }
               }}
             />

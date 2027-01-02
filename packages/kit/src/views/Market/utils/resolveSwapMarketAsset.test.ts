@@ -8,7 +8,14 @@ import { resolveSwapMarketAsset } from './resolveSwapMarketAsset';
 
 const mockSearch = jest.fn<
   Promise<unknown>,
-  [string, { autoHandleError?: boolean; resolveNativeAssetId?: boolean }?]
+  [
+    string,
+    {
+      autoHandleError?: boolean;
+      resolveNativeAssetId?: boolean;
+      networkId?: string;
+    }?,
+  ]
 >();
 const mockList = jest.fn<Promise<unknown>, [{ type: string }]>();
 const mockDetail = jest.fn<Promise<unknown>, [{ assetId: string }]>();
@@ -360,6 +367,7 @@ describe('resolveSwapMarketAsset', () => {
     expect(mockSearch).toHaveBeenCalledWith('ETH', {
       autoHandleError: false,
       resolveNativeAssetId: false,
+      networkId: 'evm--1',
     });
     expect(mockDetail).toHaveBeenCalledTimes(1);
     expect(mockDetail.mock.calls[0]?.[0].assetId).toBe('ether');

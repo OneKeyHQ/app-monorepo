@@ -35,6 +35,10 @@ import {
 } from '@onekeyhq/shared/src/utils/historyUtils';
 import { resolveKytDisplayLevel } from '@onekeyhq/shared/src/utils/kytUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
@@ -394,6 +398,11 @@ export abstract class VaultBaseChainOnly extends VaultContext {
   async fetchTokenDetails(
     params: IFetchServerTokenDetailParams,
   ): Promise<IFetchServerTokenDetailResponse> {
+    if (
+      !canUseSearchText(params.keywords, ESearchTextUse.Token, this.networkId)
+    ) {
+      return { data: { data: [] } };
+    }
     const isCustomNetwork =
       await this.backgroundApi.serviceNetwork.isCustomNetwork({
         networkId: this.networkId,

@@ -254,6 +254,51 @@ describe('market widget editor bridge availability', () => {
     expect(searchWidgetStocks).toHaveBeenCalledWith('session', 'AAPL');
   });
 
+  describe('search text', () => {
+    const PHRASE = `${'abandon '.repeat(11)}about`;
+    const HEX_32 = `${'0'.repeat(63)}1`;
+    const WIF = '5HpHagT65TZzG1PH3CSu63k8DbpvD8s5ip4nEB3kEsreAnchuDf';
+    const contract = '0xdAC17F958D2ee523a2206206994597C13D831ec7';
+    const search = jest.fn<Promise<string>, string[]>(async () =>
+      nativeModule.getEditorState(),
+    );
+
+    beforeEach(() => search.mockClear());
+
+    it.each([
+      ['iOS', 'searchWidgetAssets', 'session'],
+      ['iOS', 'searchWidgetStocks', 'session'],
+      ['iOS', 'searchStocks', undefined],
+      ['Android', 'searchWidgetStocks', 'session'],
+    ])(
+      'on %s passes only searchable text to %s',
+      async (platform, method, session) => {
+        platformEnv.isNativeIOS = platform === 'iOS';
+        platformEnv.isNativeAndroid = platform === 'Android';
+        NativeModules.OneKeyMarketWidget = {
+          ...nativeModule,
+          getWidgetEditorState: async () => nativeModule.getEditorState(),
+          [method]: search,
+        };
+        const sent = async (text: string) => {
+          search.mockClear();
+          await expect(
+            marketWidget.searchAssets?.(text, session),
+          ).resolves.toMatchObject({ profiles: [profile] });
+          return search.mock.calls.length === 1;
+        };
+        // Widget asset search has no single 32-byte-contract network scope,
+        // so both bare and 0x-prefixed 32-byte hex values are not sent.
+        for (const text of [PHRASE, HEX_32, `0x${HEX_32}`, WIF]) {
+          expect([text, await sent(text)]).toEqual([text, false]);
+        }
+        for (const text of ['apple', contract]) {
+          expect([text, await sent(text)]).toEqual([text, true]);
+        }
+      },
+    );
+  });
+
   it('saves type settings without requiring a configuration identity', async () => {
     expect(marketWidget.supportsSettingsEditing()).toBe(true);
     const input = {

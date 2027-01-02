@@ -4,6 +4,10 @@ import {
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
+import {
   ECustomTokenStatus,
   type IAccountToken,
   type ICloudSyncCustomToken,
@@ -289,7 +293,10 @@ class ServiceCustomToken extends ServiceBase {
     networkId: string;
     keywords: string;
   }) {
-    if (!keywords) {
+    if (
+      !keywords ||
+      !canUseSearchText(keywords, ESearchTextUse.Token, networkId)
+    ) {
       return [];
     }
     let allNetworkAccounts: IAllNetworkAccountsParamsForApi[] | undefined;
@@ -327,7 +334,10 @@ class ServiceCustomToken extends ServiceBase {
     contractAddress: string;
     isNative: boolean;
   }) {
-    if (!contractAddress && !isNative) {
+    if (
+      (!contractAddress && !isNative) ||
+      !canUseSearchText(contractAddress, ESearchTextUse.Token, networkId)
+    ) {
       return [];
     }
     return this._searchTokens({

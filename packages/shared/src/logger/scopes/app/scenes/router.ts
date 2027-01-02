@@ -20,7 +20,10 @@ export class RouterScene extends BaseScene {
     address?: string;
     routeName?: string;
   }) {
-    return params;
+    // An address of 32 bytes in hex can be search text, which is not logged.
+    return /^(?:0x)?[0-9a-f]{41,64}$/i.test(params.address ?? '')
+      ? { ...params, address: undefined }
+      : params;
   }
 
   @LogToLocal()

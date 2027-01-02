@@ -12,10 +12,13 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { useHelpLink } from '@onekeyhq/kit/src/hooks/useHelpLink';
-import { HELP_CENTER_URL } from '@onekeyhq/shared/src/config/appConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { PERP_GUIDE_CATEGORIES, openGuideUrl } from './perpGuideData';
+import {
+  PERP_GUIDE_CATEGORIES,
+  buildHelpSearchUrl,
+  openGuideUrl,
+} from './perpGuideData';
 
 import type { IPerpGuideArticle, IPerpGuideCategory } from './perpGuideData';
 
@@ -106,7 +109,7 @@ export function PerpGuideContent({ onClose }: { onClose?: () => void }) {
   const handleSearchSubmit = useCallback(() => {
     const trimmed = searchQuery.trim();
     if (!trimmed) return;
-    const url = `${HELP_CENTER_URL}?q=${encodeURIComponent(trimmed)}`;
+    const url = buildHelpSearchUrl(trimmed);
     if (onClose) {
       onClose();
       setTimeout(() => {

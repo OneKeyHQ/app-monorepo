@@ -18,6 +18,11 @@ import {
   TooManyTransactionInputs,
 } from '@onekeyhq/shared/src/errors';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IServerNetwork } from '@onekeyhq/shared/types';
 import type {
@@ -55,6 +60,7 @@ import { KeyringHd } from './KeyringHd';
 import { KeyringImported } from './KeyringImported';
 import { KeyringWatching } from './KeyringWatching';
 import { ClientDnx } from './sdkDnx/ClientDnx';
+import { cnBase58Decode, cnFastHash, encodeVarInt } from './utils';
 
 import type { IDBUtxoAccount, IDBWalletType } from '../../../dbs/local/types';
 import type { KeyringBase } from '../../base/KeyringBase';
@@ -364,7 +370,41 @@ export default class Vault extends VaultBase {
     return Promise.resolve(params.unsignedTx);
   }
 
+  private isValidLocalAddressFormat(address: string): boolean {
+    // Match dnx/utils.ts decodeAddress: 2-byte mainnet prefix (185) + 64B keys
+    // + 4B Keccak-256 checksum (70 bytes -> 97 Base58 chars).
+    if (
+      !address ||
+      !canUseSearchText(address, ESearchTextUse.Address) ||
+      !/^[1-9A-HJ-NP-Za-km-z]{97}$/.test(address)
+    ) {
+      return false;
+    }
+    try {
+      const decoded = cnBase58Decode(address);
+      const expectedPrefix = encodeVarInt(185);
+      if (
+        !decoded.startsWith(expectedPrefix) ||
+        decoded.length !== expectedPrefix.length + 128 + 8
+      ) {
+        return false;
+      }
+      const body = decoded.slice(0, -8);
+      const checksum = hexUtils.stripHexPrefix(cnFastHash(body)).slice(0, 8);
+      return checksum === decoded.slice(-8);
+    } catch {
+      return false;
+    }
+  }
+
   override validateAddress(address: string): Promise<IAddressValidation> {
+    if (!this.isValidLocalAddressFormat(address)) {
+      return Promise.resolve({
+        normalizedAddress: '',
+        displayAddress: '',
+        isValid: false,
+      });
+    }
     return this._validateAddressCache(address);
   }
 

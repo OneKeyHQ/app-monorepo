@@ -15,6 +15,7 @@ import { UniversalSearchDappItem } from './UniversalSearchDappItem';
 
 const mockHandleWebSite = jest.fn();
 const mockAddIntoRecentSearchList = jest.fn();
+const mockUniversalSearchClick = jest.fn();
 
 jest.mock('react-native', () => ({
   StyleSheet: { hairlineWidth: 1 },
@@ -51,7 +52,9 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     universalSearch: {
       search: {
-        universalSearchClick: jest.fn(),
+        universalSearchClick: (params: unknown) => {
+          mockUniversalSearchClick(params);
+        },
       },
     },
   },
@@ -172,5 +175,29 @@ describe('UniversalSearchDappItem', () => {
       webSite: undefined,
       enterMethod: EEnterMethod.search,
     });
+  });
+
+  it('logs the row of a typed address without an item ID', () => {
+    const url = 'https://example.com/path?x=1';
+    pressItem(
+      {
+        type: EUniversalSearchType.Dapp,
+        payload: {
+          dappId: `exact-url:${url}`,
+          name: url,
+          url,
+          logo: '',
+          description: '',
+          networkIds: [],
+          tags: [],
+          isExactUrl: true,
+        },
+      },
+      url,
+    );
+
+    expect(mockUniversalSearchClick).toHaveBeenCalledWith(
+      expect.objectContaining({ itemId: '' }),
+    );
   });
 });

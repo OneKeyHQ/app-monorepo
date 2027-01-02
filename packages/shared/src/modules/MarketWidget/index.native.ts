@@ -4,6 +4,7 @@ import { OneKeyLocalError } from '../../errors';
 import platformEnv from '../../platformEnv';
 import { travelModeManager } from '../../travelMode';
 import { createMarketWidgetConfigurationWriter } from '../../utils/marketWidgetUtils';
+import { ESearchTextUse, canUseSearchText } from '../../utils/searchInputUtils';
 
 import type {
   IMarketWidgetEditorState,
@@ -207,6 +208,16 @@ const marketWidget: IMarketWidgetModule = {
   },
   async searchAssets(query, editorSession) {
     const nativeModule = getNativeModule();
+    // Widget asset search is cross-network without a single 32-byte-contract
+    // network scope (so omitting networkId rejects 32-byte hex values); the
+    // other paths only search stocks.
+    const use =
+      editorSession && nativeModule?.searchWidgetAssets
+        ? ESearchTextUse.Token
+        : ESearchTextUse.Name;
+    if (!canUseSearchText(query, use)) {
+      return marketWidget.getEditorState(editorSession);
+    }
     if (editorSession && nativeModule?.searchWidgetAssets) {
       return JSON.parse(
         await nativeModule.searchWidgetAssets(editorSession, query),

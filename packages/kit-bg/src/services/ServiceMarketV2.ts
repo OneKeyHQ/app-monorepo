@@ -30,6 +30,10 @@ import { normalizeMarketApiKLineInterval } from '@onekeyhq/shared/src/utils/mark
 import { toMarketTokenBatchRequestItems } from '@onekeyhq/shared/src/utils/marketTokenBatchUtils';
 import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import { dedupeTokenSelectorFavoriteCoins } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 import sortUtils from '@onekeyhq/shared/src/utils/sortUtils';
 import { getDefaultStockTokenVariant } from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -1310,7 +1314,10 @@ class ServiceMarketV2 extends ServiceBase {
     limit = 20,
   }: IMarketStockPublicSearchRequest) {
     const normalizedQuery = query.trim();
-    if (!normalizedQuery) {
+    if (
+      !normalizedQuery ||
+      !canUseSearchText(normalizedQuery, ESearchTextUse.Name)
+    ) {
       return { items: [], total: 0 } satisfies IMarketStockPublicListResponse;
     }
 

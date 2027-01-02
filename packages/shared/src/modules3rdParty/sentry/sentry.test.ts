@@ -2,6 +2,8 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
   buildBasicOptions,
+  sanitizeBreadcrumbUrls,
+  sanitizeRequestUrl,
   sanitizeSensitiveNavigationBreadcrumb,
   testUtils,
 } from './basicOptions';
@@ -542,6 +544,63 @@ describe('sanitizeSensitiveNavigationBreadcrumb', () => {
   });
 });
 
+describe('sanitizeBreadcrumbUrls', () => {
+  test.each(['fetch', 'xhr', 'http'])(
+    'names a %s request without its query',
+    (category) => {
+      expect(
+        sanitizeBreadcrumbUrls({
+          category,
+          data: {
+            method: 'GET',
+            url: 'https://api.example/utility/v2/market/search?query=text#part',
+            'http.query': 'query=text',
+            'http.fragment': 'part',
+          },
+        }),
+      ).toEqual({
+        category,
+        data: {
+          method: 'GET',
+          url: 'https://api.example/utility/v2/market/search',
+        },
+      });
+    },
+  );
+
+  test.each([`0x${'ab'.repeat(32)}`, 'ab'.repeat(32), '4'.repeat(87)])(
+    'names a page without the long value %s in its path',
+    (value) => {
+      expect(
+        sanitizeBreadcrumbUrls({
+          category: 'navigation',
+          data: { from: '/market?tab=1', to: `/url-account/aptos/${value}` },
+        }).data,
+      ).toEqual({ from: '/market?tab=1', to: '/url-account/aptos/****' });
+    },
+  );
+
+  test('scrubs /url-account/ address segments and sensitive query params while preserving benign params', () => {
+    expect(
+      sanitizeBreadcrumbUrls({
+        category: 'navigation',
+        data: {
+          from: '/url-account/eth/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48?tab=tokens&address=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+          to: '/url-account/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48?address=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48&tab=nfts',
+        },
+      }).data,
+    ).toEqual({
+      from: '/url-account/eth/****?tab=tokens&address=****',
+      to: '/url-account/****?address=****&tab=nfts',
+    });
+  });
+
+  test('keeps a breadcrumb without data', () => {
+    const breadcrumb = { category: 'ui.click', message: 'button' };
+    expect(sanitizeBreadcrumbUrls(breadcrumb)).toBe(breadcrumb);
+  });
+});
+
 describe('buildBasicOptions', () => {
   test('should return config object with correct properties', () => {
     const onError = jest.fn();
@@ -552,6 +611,38 @@ describe('buildBasicOptions', () => {
     expect(options.tracesSampleRate).toBe(0);
     expect(options.profilesSampleRate).toBe(0);
     expect(typeof options.beforeSend).toBe('function');
+    expect(typeof options.beforeBreadcrumb).toBe('function');
+  });
+
+  test('beforeBreadcrumb scrubs request queries and sensitive navigation URLs', () => {
+    const options = buildBasicOptions({ onError: jest.fn() });
+    expect(
+      options.beforeBreadcrumb?.({
+        category: 'fetch',
+        data: {
+          url: 'https://api.example/search?query=secret#frag',
+          'http.query': 'query=secret',
+        },
+      }),
+    ).toEqual({
+      category: 'fetch',
+      data: { url: 'https://api.example/search' },
+    });
+    expect(
+      options.beforeBreadcrumb?.({
+        category: 'navigation',
+        data: {
+          from: '/prime/purchase-complete?app_user_id=user-1',
+          to: `/url-account/aptos/0x${'ab'.repeat(32)}`,
+        },
+      }),
+    ).toEqual({
+      category: 'navigation',
+      data: {
+        from: '/prime/purchase-complete',
+        to: '/url-account/aptos/****',
+      },
+    });
   });
 
   describe('beforeSend', () => {
@@ -839,6 +930,22 @@ describe('buildBasicOptions', () => {
       expect(onError).toHaveBeenCalledWith('Secret: **** **** ****', undefined);
     });
 
+    test('should name the requests of an event without their queries', () => {
+      const event: any = {
+        message: 'Renderer error',
+        breadcrumbs: [
+          {
+            category: 'xhr',
+            data: { url: 'https://api.example/a?query=text' },
+          },
+        ],
+      };
+      expect(
+        callBeforeSend(buildBasicOptions({ onError: jest.fn() }), event)
+          ?.breadcrumbs,
+      ).toEqual([{ category: 'xhr', data: { url: 'https://api.example/a' } }]);
+    });
+
     test('should drop Sentry breadcrumbs containing Lightning invoice decode URLs', () => {
       const onError = jest.fn();
       const options = buildBasicOptions({ onError });
@@ -875,5 +982,88 @@ describe('buildBasicOptions', () => {
         },
       ]);
     });
+
+    test('scrubs Web navigation breadcrumb /url-account/ address segments and address query params through beforeBreadcrumb and beforeSend while keeping benign params', () => {
+      const options = buildBasicOptions({ onError: jest.fn() });
+      const rawBreadcrumb = {
+        category: 'navigation',
+        level: 'info' as const,
+        data: {
+          from: '/url-account/eth/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48?tab=tokens&address=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+          to: '/url-account/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48?address=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48&tab=nfts',
+        },
+      };
+      const sanitizedBreadcrumb = options.beforeBreadcrumb?.(rawBreadcrumb);
+      expect(sanitizedBreadcrumb).toEqual({
+        category: 'navigation',
+        level: 'info',
+        data: {
+          from: '/url-account/eth/****?tab=tokens&address=****',
+          to: '/url-account/****?address=****&tab=nfts',
+        },
+      });
+
+      const event: any = {
+        message: 'Renderer error',
+        breadcrumbs: [sanitizedBreadcrumb],
+      };
+      const result = callBeforeSend(options, event);
+      expect(result?.breadcrumbs).toEqual([
+        {
+          category: 'navigation',
+          level: 'info',
+          data: {
+            from: '/url-account/eth/****?tab=tokens&address=****',
+            to: '/url-account/****?address=****&tab=nfts',
+          },
+        },
+      ]);
+    });
+
+    test.each([
+      [
+        `https://app.onekey.so/url-account/aptos/0x${'ab'.repeat(32)}?ref=email#frag`,
+        'https://app.onekey.so/url-account/aptos/****',
+      ],
+      [
+        `https://app.onekey.so/url-account/0x${'ab'.repeat(32)}?ref=email`,
+        'https://app.onekey.so/url-account/****',
+      ],
+      [
+        'https://app.onekey.so/url-account/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+        'https://app.onekey.so/url-account/****',
+      ],
+      [
+        `https://app.onekey.so/tx/0x${'ab'.repeat(32)}?query=text`,
+        'https://app.onekey.so/tx/****',
+      ],
+      [
+        'https://app.onekey.so/search?query=secret',
+        'https://app.onekey.so/search',
+      ],
+      ['https://app.onekey.so/wallet', 'https://app.onekey.so/wallet'],
+    ])(
+      'scrubs event.request.url (%s) and drops query_string',
+      (url, expected) => {
+        expect(sanitizeRequestUrl(url)).toBe(expected);
+        const event: any = {
+          message: 'Renderer error',
+          request: {
+            url,
+            query_string: 'query=secret&address=0x123',
+            method: 'GET',
+          },
+        };
+        const result = callBeforeSend(
+          buildBasicOptions({ onError: jest.fn() }),
+          event,
+        );
+        expect(result?.request).toEqual({
+          url: expected,
+          method: 'GET',
+        });
+        expect(result?.request).not.toHaveProperty('query_string');
+      },
+    );
   });
 });

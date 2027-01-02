@@ -95,12 +95,36 @@ describe('createImeCompositionLock', () => {
     lock.dispose();
   });
 
+  it('separates active composing state from the post-compositionend Enter confirm guard', () => {
+    const lock = createImeCompositionLock();
+    const enterEvent = { key: 'Enter', keyCode: 13 };
+
+    expect(lock.isComposing()).toBe(false);
+    expect(lock.isLocked()).toBe(false);
+
+    lock.start();
+    expect(lock.isComposing()).toBe(true);
+    expect(lock.isLocked()).toBe(true);
+    expect(lock.shouldIgnoreKeyboardEvent(enterEvent)).toBe(true);
+
+    lock.end();
+    expect(lock.isComposing()).toBe(false);
+    expect(lock.isLocked()).toBe(true);
+    expect(lock.shouldIgnoreKeyboardEvent(enterEvent)).toBe(true);
+
+    jest.runOnlyPendingTimers();
+    expect(lock.isComposing()).toBe(false);
+    expect(lock.isLocked()).toBe(false);
+    expect(lock.shouldIgnoreKeyboardEvent(enterEvent)).toBe(false);
+  });
+
   it('dispose clears the pending unlock', () => {
     const lock = createImeCompositionLock();
     lock.start();
     lock.end();
     lock.dispose();
     jest.runOnlyPendingTimers();
+    expect(lock.isComposing()).toBe(false);
     expect(lock.isLocked()).toBe(false);
   });
 

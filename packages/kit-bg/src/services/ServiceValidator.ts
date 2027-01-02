@@ -7,6 +7,10 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { noopObject } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type {
   IAddressValidateBaseStatus,
@@ -65,9 +69,16 @@ class ServiceValidator extends ServiceBase {
           return 'invalid';
         }
       } catch {
+        // Guard server fallback when local validation throws unexpectedly so
+        // unsearchable text is not forwarded to the remote endpoint.
+        if (!canUseSearchText(address, ESearchTextUse.Address)) {
+          return 'invalid';
+        }
         // The check itself failed and says nothing about the address: the server
         // is asked, and the check runs again below.
       }
+    } else if (!canUseSearchText(address, ESearchTextUse.Address)) {
+      return 'invalid';
     }
     try {
       const isCustomNetwork =
@@ -172,6 +183,9 @@ class ServiceValidator extends ServiceBase {
     networkIdList: string[];
     accountAddress: string;
   }): Promise<{ isValid: boolean; networkIds: string[] }> {
+    if (!canUseSearchText(params.accountAddress, ESearchTextUse.Address)) {
+      return { isValid: false, networkIds: [] };
+    }
     const serverRequest = this.serverBatchValidateAddress(params);
     serverRequest.catch(() => undefined);
     const isLocalWallet = await Promise.all(

@@ -51,6 +51,20 @@ function getUrlFromResource(resource: RequestInfo | URL | string) {
   return resource.url;
 }
 
+// Strip query strings and fragments from URLs inside logged error messages
+// without mutating the thrown error object returned to callers.
+function sanitizeErrorMessageUrls(message: string, requestUrl: string): string {
+  const [requestBase] = requestUrl.split(/[?#]/);
+  const stripped =
+    requestUrl !== requestBase
+      ? message.replaceAll(requestUrl, requestBase)
+      : message;
+  return stripped.replace(
+    /([a-z][a-z0-9+.-]*:\/\/[^\s?#"'<>)]+)[?#][^\s"'<>)]*/gi,
+    '$1',
+  );
+}
+
 type IFetchTransport = (
   resource: RequestInfo | URL,
   options?: RequestInit,
@@ -129,7 +143,8 @@ export function createFetchInterceptor(
     }
 
     const logLabel = options[FETCH_LOG_LABEL_OPTION];
-    const logPath = logLabel ?? url;
+    // Like the axios log line, without the query.
+    const logPath = logLabel ?? url.split(/[?#]/)[0];
     if (isEnableLogNetwork(url)) {
       defaultLogger.app.network.start(
         'fetch',
@@ -192,6 +207,12 @@ export function createFetchInterceptor(
         .catch((e: unknown) => {
           reportApiAvailabilityError(availabilityTiming, e, abortSignal);
           if (e) {
+            const rawErrorMessage =
+              typeof e === 'object' &&
+              'message' in e &&
+              typeof e.message === 'string'
+                ? e.message
+                : String(e);
             defaultLogger.app.network.error({
               requestType: 'fetch',
               method: options?.method as string,
@@ -200,10 +221,7 @@ export function createFetchInterceptor(
                 typeof e === 'object' && 'code' in e ? (e.code as number) : -1,
               // Fetch implementations can include the full request URL in the error.
               ...(logLabel === undefined && {
-                errorMessage:
-                  typeof e === 'object' && 'message' in e
-                    ? (e.message as string)
-                    : String(e),
+                errorMessage: sanitizeErrorMessageUrls(rawErrorMessage, url),
               }),
               requestId,
             });

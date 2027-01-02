@@ -61,7 +61,10 @@ export class PerpTokenSelectorScene extends BaseScene {
   // NOTE: eventName is methodName, keep stable for analytics
   @LogToServer()
   @LogToLocal({ level: 'info' })
-  public perpTokenSelectorSearch(params: {
+  public perpTokenSelectorSearch({
+    query: _query,
+    ...params
+  }: {
     query: string;
     resultCount: number;
     activeTab: string;

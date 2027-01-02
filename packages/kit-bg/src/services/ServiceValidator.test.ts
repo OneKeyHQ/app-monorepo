@@ -206,6 +206,35 @@ describe('batch address validation', () => {
       ),
     ).resolves.toEqual({ isValid: true, networkIds: ['zec--0'] });
   });
+
+  it('validates checksum-valid l-free Filecoin f3/t3 BLS addresses while blocking invalid 86-char lookalikes', async () => {
+    const validF3 =
+      'f37aerukz4jvpg7aerukz4jvpg64ebskr3jrow474qugzmhvhf6ydrqkj2jnog27upucy4fu7e6udbo6jxzhfq';
+    const invalidF3 = `${validF3.slice(0, 20)}b${validF3.slice(21)}`;
+    const context = {
+      serverBatchValidateAddress: jest.fn(async () => ({
+        isValid: true,
+        networkIds: ['fil--314'],
+      })),
+      localValidateAddress: jest.fn(async () => ({ isValid: false })),
+    };
+    await expect(
+      ServiceValidator.prototype.validateAddressBatch.call(
+        context as unknown as ServiceValidator,
+        { networkIdList: ['fil--314'], accountAddress: validF3 },
+      ),
+    ).resolves.toEqual({ isValid: true, networkIds: ['fil--314'] });
+    expect(context.serverBatchValidateAddress).toHaveBeenCalledTimes(1);
+
+    context.serverBatchValidateAddress.mockClear();
+    await expect(
+      ServiceValidator.prototype.validateAddressBatch.call(
+        context as unknown as ServiceValidator,
+        { networkIdList: ['fil--314'], accountAddress: invalidF3 },
+      ),
+    ).resolves.toEqual({ isValid: false, networkIds: [] });
+    expect(context.serverBatchValidateAddress).not.toHaveBeenCalled();
+  });
 });
 
 describe('order of the local and the server address check', () => {
@@ -404,6 +433,38 @@ describe('order of the local and the server address check', () => {
           },
         ],
       ]);
+    },
+  );
+
+  it.each([
+    ['evm--1', `${'abandon '.repeat(11)}about`],
+    ['evm--1', 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn'],
+    ['evm--1', '4'.repeat(87)],
+    ['lightning--0', `${'abandon '.repeat(11)}about`],
+    ['lightning--0', 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn'],
+  ])(
+    'does not forward unsearchable input to server on %s fallback (%s)',
+    async (networkId, address) => {
+      const serverValidateAddress = jest.fn(async () => ({
+        data: { data: { isValid: true } },
+      }));
+      const localValidateAddress = jest.fn(async () => {
+        throw new OneKeyLocalError('local runtime unavailable');
+      });
+      const context = {
+        serverValidateAddress,
+        localValidateAddress,
+        backgroundApi: {
+          serviceNetwork: { isCustomNetwork: async () => false },
+        },
+      };
+      await expect(
+        ServiceValidator.prototype.validateAddress.call(
+          context as unknown as ServiceValidator,
+          { networkId, address },
+        ),
+      ).resolves.toBe('invalid');
+      expect(serverValidateAddress).not.toHaveBeenCalled();
     },
   );
 });

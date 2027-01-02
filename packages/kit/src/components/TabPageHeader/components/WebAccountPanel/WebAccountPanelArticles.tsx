@@ -12,10 +12,10 @@ import {
 import { useHelpLink } from '@onekeyhq/kit/src/hooks/useHelpLink';
 import {
   PERP_GUIDE_CATEGORIES,
+  buildHelpSearchUrl,
   openGuideUrl,
 } from '@onekeyhq/kit/src/views/Perp/components/Guide/perpGuideData';
 import type { IPerpGuideArticle } from '@onekeyhq/kit/src/views/Perp/components/Guide/perpGuideData';
-import { HELP_CENTER_URL } from '@onekeyhq/shared/src/config/appConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { WebAccountPanelListItem } from './atoms/WebAccountPanelListItem';
@@ -73,7 +73,7 @@ export function WebAccountPanelArticles({
     if (!trimmed) {
       return;
     }
-    const url = `${HELP_CENTER_URL}?q=${encodeURIComponent(trimmed)}`;
+    const url = buildHelpSearchUrl(trimmed);
     onRequestClose();
     setTimeout(() => {
       openGuideUrl(url);

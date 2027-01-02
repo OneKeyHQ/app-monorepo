@@ -36,6 +36,23 @@ export function SearchBar({
   const compositionLock = useImeCompositionLock();
   const searchTextRef = useRef('');
   const inputRef = useRef<IInputRef | null>(null);
+  const emittedChangeDuringCompositionRef = useRef<string | undefined>(
+    undefined,
+  );
+  const pendingCompositionEchoRef = useRef<string | null>(null);
+  const compositionEchoTimerRef = useRef<
+    ReturnType<typeof setTimeout> | undefined
+  >(undefined);
+
+  const clearPendingCompositionEcho = useCallback(() => {
+    pendingCompositionEchoRef.current = null;
+    if (compositionEchoTimerRef.current !== undefined) {
+      clearTimeout(compositionEchoTimerRef.current);
+      compositionEchoTimerRef.current = undefined;
+    }
+  }, []);
+
+  useEffect(() => clearPendingCompositionEcho, [clearPendingCompositionEcho]);
 
   const resolvedAutoFocusDelayMs = autoFocus ? DEFAULT_DELAY_MS : undefined;
   const shouldDelayAutoFocus =
@@ -58,11 +75,17 @@ export function SearchBar({
 
   const onChangeTextCallback = useCallback(
     (text: string) => {
+      if (controlledValue === undefined) {
+        emittedChangeDuringCompositionRef.current =
+          compositionLock.isComposing() ? text : undefined;
+      }
       onChangeText?.(text);
       if (platformEnv.isNative) {
         onSearchTextChange?.(text.replaceAll(NATIVE_COMPOSITION_SPACE, ''));
       } else {
-        if (compositionLock.isLocked()) {
+        // Only suppress onSearchTextChange while IME composition is actively
+        // in progress, not during the post-compositionend Enter confirm guard.
+        if (compositionLock.isComposing()) {
           if (controlledValue !== undefined && !onChangeText) {
             onSearchTextChange?.(text);
           }
@@ -87,6 +110,17 @@ export function SearchBar({
     (text: string) => {
       // Only update internal state if not controlled
       if (controlledValue === undefined) {
+        if (!compositionLock.isComposing()) {
+          emittedChangeDuringCompositionRef.current = undefined;
+        }
+        if (pendingCompositionEchoRef.current !== null) {
+          const expectedEcho = pendingCompositionEchoRef.current;
+          clearPendingCompositionEcho();
+          if (text === expectedEcho) {
+            setInternalValue(text);
+            return;
+          }
+        }
         setInternalValue(text);
         if (!text) {
           onChangeTextDebounced('');
@@ -97,22 +131,66 @@ export function SearchBar({
         onChangeTextCallback(text);
       }
     },
-    [controlledValue, onChangeTextCallback, onChangeTextDebounced],
+    [
+      clearPendingCompositionEcho,
+      compositionLock,
+      controlledValue,
+      onChangeTextCallback,
+      onChangeTextDebounced,
+    ],
   );
 
   const handleClearValue = useCallback(() => {
+    emittedChangeDuringCompositionRef.current = undefined;
+    clearPendingCompositionEcho();
     handleChange('');
-  }, [handleChange]);
+  }, [clearPendingCompositionEcho, handleChange]);
+
+  const handleCompositionStart = useCallback(() => {
+    emittedChangeDuringCompositionRef.current = undefined;
+    clearPendingCompositionEcho();
+    compositionLock.start();
+  }, [clearPendingCompositionEcho, compositionLock]);
 
   const handleCompositionEnd = useCallback(
     (e: CompositionEvent) => {
       const target = e.target as HTMLInputElement;
       const finalValue = target?.value || '';
-      searchTextRef.current = finalValue;
-      onSearchTextChange?.(finalValue);
+      const alreadyEmittedDuringComposition =
+        emittedChangeDuringCompositionRef.current === finalValue;
+      emittedChangeDuringCompositionRef.current = undefined;
+      // Cancel any queued uncontrolled debounce from pre-commit composition
+      // input so stale composition text cannot overwrite the committed value.
+      onChangeTextDebounced.cancel();
+      // Mark active composition ended before notifying listeners so a
+      // same-turn input event does not get suppressed as still composing,
+      // while isLocked() continues guarding the confirming Enter key.
       compositionLock.end();
+      searchTextRef.current = finalValue;
+      if (controlledValue === undefined) {
+        // Deduplicate an immediate same-turn echo input with the exact same
+        // committed text so uncontrolled callers do not fire callbacks twice.
+        clearPendingCompositionEcho();
+        pendingCompositionEchoRef.current = finalValue;
+        compositionEchoTimerRef.current = setTimeout(() => {
+          pendingCompositionEchoRef.current = null;
+          compositionEchoTimerRef.current = undefined;
+        }, 0);
+        setInternalValue(finalValue);
+        if (!alreadyEmittedDuringComposition) {
+          onChangeText?.(finalValue);
+        }
+      }
+      onSearchTextChange?.(finalValue);
     },
-    [compositionLock, onSearchTextChange],
+    [
+      clearPendingCompositionEcho,
+      compositionLock,
+      controlledValue,
+      onChangeText,
+      onChangeTextDebounced,
+      onSearchTextChange,
+    ],
   );
 
   const handleSubmitEditing = useCallback<
@@ -175,7 +253,7 @@ export function SearchBar({
         !rest.addOns?.length && {
           addOns: clearAddOns,
         })}
-      onCompositionStart={compositionLock.start}
+      onCompositionStart={handleCompositionStart}
       onCompositionEnd={handleCompositionEnd}
       onSubmitEditing={handleSubmitEditing}
       {...(!platformEnv.isNative

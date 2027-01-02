@@ -962,3 +962,95 @@ describe('ServiceSwap token search', () => {
     expect(showToast).toHaveBeenCalledTimes(1);
   });
 });
+
+// Public test vectors: a BIP39 reference phrase and private key 1.
+const WORD_LIST_TEXT = `${'abandon '.repeat(11)}about`;
+const HEX_32 = `0x${'0'.repeat(63)}1`;
+// 64 bytes, like a transaction signature.
+const BASE58_64_BYTES = '4'.repeat(87);
+
+describe('ServiceSwap token search text', () => {
+  const previousBackgroundScope = globalThis.$onekeyIsInBackground;
+
+  beforeAll(() => {
+    globalThis.$onekeyIsInBackground = true;
+  });
+
+  afterAll(() => {
+    globalThis.$onekeyIsInBackground = previousBackgroundScope;
+  });
+
+  async function search(keywords: string, networkId?: string) {
+    const sent: unknown[] = [];
+    const client = axios.create({
+      adapter: async (config) => {
+        sent.push((config.params as IFetchTokenListParams).keywords);
+        return {
+          data: { data: [] },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        };
+      },
+    });
+    const service = new ServiceSwap({
+      backgroundApi: {
+        serviceAccountProfile: { _getWalletTypeHeader: async () => ({}) },
+      },
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue(client);
+    const tokens = await service.fetchSwapTokens({
+      keywords,
+      networkId,
+      currency: 'usd',
+      onlySwapTokens: true,
+    });
+    return { sent, tokens };
+  }
+
+  it.each<[string, string | undefined]>([
+    [WORD_LIST_TEXT, 'evm--1'],
+    [HEX_32, 'evm--1'],
+    [HEX_32.slice(2), 'evm--1'],
+    [BASE58_64_BYTES, 'evm--1'],
+    [HEX_32, 'onekeyall--0'],
+    [HEX_32.slice(2), 'onekeyall--0'],
+    [HEX_32, undefined],
+    [HEX_32.slice(2), undefined],
+  ])('requests nothing for %s on %s', async (keywords, networkId) => {
+    await expect(search(keywords, networkId)).resolves.toEqual({
+      sent: [],
+      tokens: [],
+    });
+  });
+
+  it.each<[string, string]>([
+    ['aptos--1', HEX_32],
+    ['starknet--mainnet', HEX_32],
+    ['near--0', HEX_32.slice(2)],
+    ['ada--0', `00${'ab'.repeat(32)}`],
+  ])(
+    'requests a network-scoped contract on %s for %s',
+    async (networkId, contract) => {
+      await expect(search(contract, networkId)).resolves.toEqual({
+        sent: [contract, contract],
+        tokens: [],
+      });
+      await expect(
+        search(`privateKey:${contract}`, networkId),
+      ).resolves.toEqual({
+        sent: [],
+        tokens: [],
+      });
+    },
+  );
+
+  it('requests an ordinary keyword', async () => {
+    // One request for the list and one for the wallet's own tokens.
+    await expect(search('usdc', 'evm--1')).resolves.toEqual({
+      sent: ['usdc', 'usdc'],
+      tokens: [],
+    });
+  });
+});

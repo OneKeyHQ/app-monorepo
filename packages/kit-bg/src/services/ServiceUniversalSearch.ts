@@ -30,6 +30,10 @@ import {
   PROMISE_CONCURRENCY_LIMIT,
   promiseAllSettledEnhanced,
 } from '@onekeyhq/shared/src/utils/promiseUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   getFilteredTokenBySearchKey,
@@ -74,6 +78,19 @@ const UNIVERSAL_SEARCH_STOCK_LIMIT = 10;
 // Server accepts 1-100 chars for `keyword` and 1-50 for `limit`.
 const HELP_CENTER_SEARCH_KEYWORD_MAX_LENGTH = 100;
 const HELP_CENTER_SEARCH_LIMIT = 20;
+// What each type does with the search text. A dApp search shows a web search
+// for any text; its own request has a check of its own.
+const SEARCH_TEXT_USES: Record<EUniversalSearchType, ESearchTextUse> = {
+  [EUniversalSearchType.Address]: ESearchTextUse.Address,
+  [EUniversalSearchType.MarketToken]: ESearchTextUse.Name,
+  [EUniversalSearchType.V2MarketToken]: ESearchTextUse.Token,
+  [EUniversalSearchType.MarketStock]: ESearchTextUse.Name,
+  [EUniversalSearchType.AccountAssets]: ESearchTextUse.Local,
+  [EUniversalSearchType.Dapp]: ESearchTextUse.Local,
+  [EUniversalSearchType.Perp]: ESearchTextUse.Name,
+  [EUniversalSearchType.Settings]: ESearchTextUse.Local,
+  [EUniversalSearchType.HelpCenter]: ESearchTextUse.Name,
+};
 
 @backgroundClass()
 class ServiceUniversalSearch extends ServiceBase {
@@ -212,7 +229,9 @@ class ServiceUniversalSearch extends ServiceBase {
     networkId,
     accountId,
     indexedAccountId,
-    searchTypes,
+    searchTypes: requestedTypes,
+    isLocalOnly,
+    isExplicitLookup,
     tokenListCache,
     tokenListCacheMap,
     aggregateTokenListCacheMap,
@@ -222,25 +241,49 @@ class ServiceUniversalSearch extends ServiceBase {
     accountId?: string;
     indexedAccountId?: string;
     searchTypes: EUniversalSearchType[];
+    /** Nothing is requested; for text that isLookedUpOnRequest. */
+    isLocalOnly?: boolean;
+    /** User explicitly requested looking up an ambiguous 32-byte hex value. */
+    isExplicitLookup?: boolean;
     tokenListCache?: IAccountToken[];
     tokenListCacheMap?: Record<string, ITokenFiat>;
     aggregateTokenListCacheMap?: Record<string, { tokens: IAccountToken[] }>;
   }): Promise<IUniversalSearchBatchResult> {
     const result: IUniversalSearchBatchResult = {};
+    const allowExplicitHexLookup = Boolean(!isLocalOnly && isExplicitLookup);
+    const searchTypes = new Set(
+      requestedTypes.filter(
+        (type) =>
+          canUseSearchText(
+            input,
+            SEARCH_TEXT_USES[type],
+            undefined,
+            type === EUniversalSearchType.V2MarketToken
+              ? { allowExplicitHexLookup }
+              : undefined,
+          ) &&
+          (!isLocalOnly || SEARCH_TEXT_USES[type] === ESearchTextUse.Local),
+      ),
+    );
     const promiseResults = await Promise.allSettled([
-      searchTypes.includes(EUniversalSearchType.Address)
+      searchTypes.has(EUniversalSearchType.Address)
         ? this.universalSearchOfAddress({ input, networkId })
         : Promise.resolve([]),
-      searchTypes.includes(EUniversalSearchType.V2MarketToken)
-        ? this.universalSearchOfV2MarketToken(input)
+      searchTypes.has(EUniversalSearchType.V2MarketToken)
+        ? this.universalSearchOfV2MarketToken(
+            input,
+            allowExplicitHexLookup ? { isExplicitLookup: true } : undefined,
+          )
         : Promise.resolve([]),
-      searchTypes.includes(EUniversalSearchType.MarketStock)
+      searchTypes.has(EUniversalSearchType.MarketStock)
         ? this.universalSearchOfMarketStock(input)
         : Promise.resolve([]),
-      searchTypes.includes(EUniversalSearchType.MarketToken)
+      searchTypes.has(EUniversalSearchType.MarketToken)
         ? this.universalSearchOfMarketToken(input)
         : Promise.resolve([]),
-      searchTypes.includes(EUniversalSearchType.AccountAssets) &&
+      searchTypes.has(EUniversalSearchType.AccountAssets) &&
+      // Without the cached list the tokens are fetched.
+      (!isLocalOnly || (tokenListCache && tokenListCacheMap)) &&
       accountId &&
       networkId &&
       indexedAccountId
@@ -257,10 +300,10 @@ class ServiceUniversalSearch extends ServiceBase {
             tokens: [],
             tokenMap: {} as Record<string, ITokenFiat>,
           }),
-      searchTypes.includes(EUniversalSearchType.Dapp)
+      searchTypes.has(EUniversalSearchType.Dapp)
         ? this.universalSearchOfDapp({ input })
         : Promise.resolve({ items: [] }),
-      searchTypes.includes(EUniversalSearchType.Perp)
+      searchTypes.has(EUniversalSearchType.Perp)
         ? this.universalSearchOfPerp({ input })
         : Promise.resolve({ items: [] }),
     ]);
@@ -364,8 +407,20 @@ class ServiceUniversalSearch extends ServiceBase {
   }
 
   @backgroundMethod()
-  async universalSearchOfV2MarketToken(query: string) {
-    return this.backgroundApi.serviceMarket.searchV2Token(query);
+  async universalSearchOfV2MarketToken(
+    query: string,
+    options?: { networkId?: string; isExplicitLookup?: boolean },
+  ) {
+    if (
+      !canUseSearchText(query, ESearchTextUse.Token, options?.networkId, {
+        allowExplicitHexLookup: options?.isExplicitLookup,
+      })
+    ) {
+      return [];
+    }
+    return options
+      ? this.backgroundApi.serviceMarket.searchV2Token(query, options)
+      : this.backgroundApi.serviceMarket.searchV2Token(query);
   }
 
   @backgroundMethod()
@@ -677,11 +732,6 @@ class ServiceUniversalSearch extends ServiceBase {
         batchValidateResult,
       });
       addressSearchItems = externalAddressResults.items;
-      if (process.env.NODE_ENV !== 'production') {
-        console.log('[universalSearchOfAddress] externalItems: ', {
-          items: addressSearchItems,
-        });
-      }
     }
 
     // Step 4: Merge results with address search results having priority
@@ -689,10 +739,6 @@ class ServiceUniversalSearch extends ServiceBase {
       ...addressSearchItems, // Address search results first (higher priority)
       ...accountNameResults.items, // Account name search results second
     ];
-
-    if (process.env.NODE_ENV !== 'production') {
-      console.log('[universalSearchOfAddress] mergedItems: ', mergedItems);
-    }
 
     return { items: mergedItems } as IUniversalSearchSingleResult;
   }
@@ -1057,10 +1103,6 @@ class ServiceUniversalSearch extends ServiceBase {
     });
     const sortedItems = this.sortAddressResults(items, currentNetwork);
 
-    console.log('[universalSearchOfAddress] externalItems: ', {
-      items: sortedItems,
-    });
-
     return { items: sortedItems } as IUniversalSearchSingleResult;
   }
 
@@ -1093,10 +1135,6 @@ class ServiceUniversalSearch extends ServiceBase {
       input: trimmedInput,
       networkId,
       batchValidateResult,
-    });
-
-    console.log('[searchUrlAccount] externalItems: ', {
-      items: externalAddressResults.items,
     });
 
     return externalAddressResults;
@@ -1571,7 +1609,7 @@ class ServiceUniversalSearch extends ServiceBase {
       keyword = keyword.slice(0, -1);
     }
     keyword = keyword.trim();
-    if (!keyword) {
+    if (!keyword || !canUseSearchText(input, ESearchTextUse.Name)) {
       return { items: [] };
     }
     return this.universalSearchOfHelpCenterCached(

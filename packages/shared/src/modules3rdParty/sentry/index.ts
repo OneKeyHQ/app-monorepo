@@ -25,6 +25,7 @@ import {
   buildBasicOptions,
   buildIntegrations,
   buildSentryOptions,
+  sanitizeBreadcrumbUrls,
   sanitizeSensitiveNavigationBreadcrumb,
 } from './basicOptions';
 
@@ -73,7 +74,7 @@ export const initSentry = () => {
     }),
     ...buildSentryOptions(sentryRuntime),
     beforeBreadcrumb: (breadcrumb) =>
-      sanitizeSensitiveNavigationBreadcrumb(breadcrumb),
+      sanitizeBreadcrumbUrls(sanitizeSensitiveNavigationBreadcrumb(breadcrumb)),
     integrations: [
       ...buildIntegrations(sentryRuntime),
       // https://github.com/getsentry/sentry-javascript/issues/3040

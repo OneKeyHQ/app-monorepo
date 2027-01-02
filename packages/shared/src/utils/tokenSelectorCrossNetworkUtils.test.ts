@@ -1,5 +1,6 @@
 import { getNetworkIdsMap } from '../config/networkIds';
 
+import { ESearchTextUse, canUseSearchText } from './searchInputUtils';
 import {
   ETokenSelectorSyntheticRowType,
   buildCrossNetworkSearchListData,
@@ -255,6 +256,105 @@ describe('extractCrossNetworkSearchQuery', () => {
     expect(
       extractCrossNetworkSearchQuery({ keywords: 'usdt tron', networks }),
     ).toEqual({ networkId: 'tron--0x2b6653dc', keywords: 'usdt' });
+  });
+
+  test('a word list keeps its network name', () => {
+    const keywords = 'legal winner base thank year';
+    expect(extractCrossNetworkSearchQuery({ keywords, networks })).toEqual({
+      keywords,
+    });
+  });
+
+  test('a long list of network names is not searched for one', () => {
+    const keywords = 'ethereum '.repeat(40_000).trim();
+    const startedAt = performance.now();
+    expect(extractCrossNetworkSearchQuery({ keywords, networks })).toEqual({
+      keywords,
+    });
+    expect(performance.now() - startedAt).toBeLessThan(1000);
+  });
+
+  test('a network name is taken from a 32-byte hex or Cardano 33-byte asset only where a contract has that form', () => {
+    const hex = 'ab'.repeat(32);
+    const search = (keywords: string) => {
+      const query = extractCrossNetworkSearchQuery({
+        keywords,
+        networks: [
+          ...networks,
+          { id: 'aptos--1', name: 'Aptos', code: 'apt', shortname: 'Aptos' },
+          { id: 'near--0', name: 'Near', code: 'near', shortname: 'Near' },
+          {
+            id: 'ada--0',
+            name: 'Cardano',
+            symbol: 'ADA',
+            code: 'ada',
+            shortcode: 'ada',
+            shortname: 'Cardano',
+          },
+        ] as IServerNetwork[],
+      });
+      return {
+        ...query,
+        isSent: canUseSearchText(
+          query.keywords,
+          ESearchTextUse.Token,
+          query.networkId ?? getNetworkIdsMap().onekeyall,
+        ),
+      };
+    };
+    expect(search(`aptos 0x${hex}`)).toEqual({
+      networkId: 'aptos--1',
+      keywords: `0x${hex}`,
+      isSent: true,
+    });
+    expect(search(`${hex} near`)).toEqual({
+      networkId: 'near--0',
+      keywords: hex,
+      isSent: true,
+    });
+    expect(search(`cardano 00${hex}`)).toEqual({
+      networkId: 'ada--0',
+      keywords: `00${hex}`,
+      isSent: true,
+    });
+    expect(search(`cardano ED${hex}`)).toEqual({
+      networkId: 'ada--0',
+      keywords: `ed${hex}`,
+      isSent: true,
+    });
+    expect(search(`ada ${hex}`)).toEqual({
+      networkId: 'ada--0',
+      keywords: hex,
+      isSent: true,
+    });
+    for (const keywords of [
+      `0x${hex}`,
+      hex,
+      `ethereum 0x${hex}`,
+      `ethereum ${hex}`,
+      `ethereum 00${hex}`,
+      `solana ${hex}`,
+      `aptos ${hex}`,
+      `aptos ed${hex}`,
+      `near 0x${hex}`,
+      `aptos key 0x${hex}`,
+      `cardano key 00${hex}`,
+    ]) {
+      expect(search(keywords)).toEqual({ keywords, isSent: false });
+    }
+  });
+
+  test('completes quickly on long repeated network-name inputs without freezing', () => {
+    for (const keywords of [
+      'Ethereum '.repeat(10_000),
+      'Ethereum 123 '.repeat(5000),
+    ]) {
+      const startedAt = performance.now();
+      expect(extractCrossNetworkSearchQuery({ keywords, networks })).toEqual({
+        keywords,
+      });
+      expect(performance.now() - startedAt).toBeLessThan(500);
+    }
   });
 
   test('single-word queries are never extracted', () => {

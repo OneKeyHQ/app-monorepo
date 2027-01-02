@@ -216,4 +216,20 @@ describe('initSentry', () => {
     );
     expect(event.breadcrumbs).toEqual([]);
   });
+
+  test('names requests without their queries in the copy for the native SDK', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { initSentry } =
+      require('./index.native') as typeof import('./index.native');
+    initSentry();
+    expect(
+      initMock.mock.calls[0][0].beforeBreadcrumb?.({
+        category: 'xhr',
+        data: { url: 'https://api.example/search?query=text' },
+      }),
+    ).toEqual({
+      category: 'xhr',
+      data: { url: 'https://api.example/search' },
+    });
+  });
 });

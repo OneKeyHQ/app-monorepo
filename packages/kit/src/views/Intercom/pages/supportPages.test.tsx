@@ -143,6 +143,7 @@ jest.mock('@onekeyhq/shared/src/locale', () => ({
     global_home: 'Home',
     global_close: 'Close',
     global_search: 'Search',
+    global_search_no_results_title: 'No results',
     global_no_data: 'No data',
     global_refresh: 'Refresh',
     support_collaboration__action: 'Collaboration in the app language',
@@ -1710,6 +1711,23 @@ it('shows only a retry when a help search fails', async () => {
   );
   await screen.findByTestId('support-help-retry');
   expect(screen.queryByTestId('support-help-result-123')).toBeNull();
+});
+
+it('shows the empty state for help text that is not searched', async () => {
+  mockRoute.name = 'IntercomHelp';
+  render(<SupportScreen />);
+  await screen.findByTestId('support-help-result-123');
+  fireEvent.change(screen.getByTestId('support-help-search-input'), {
+    target: { value: `${'abandon '.repeat(11)}about` },
+  });
+  expect(await screen.findByText('No results')).toBeTruthy();
+  expect(screen.queryByText('Loading')).toBeNull();
+  expect(screen.queryByTestId('support-help-retry')).toBeNull();
+  expect(screen.queryByTestId('support-help-result-123')).toBeNull();
+  expect(mockRequest).not.toHaveBeenCalledWith(
+    'articles/search',
+    expect.anything(),
+  );
 });
 
 it('labels a known help article link in the app language and other links as served', async () => {

@@ -27,6 +27,7 @@ import {
   ESwapProJumpTokenDirection,
   useSwapProJumpTokenAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/swap';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -37,6 +38,10 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   checkWrappedTokenPair,
@@ -1674,10 +1679,14 @@ export function useSwapProTokenSearch(
   },
 ) {
   const locale = useLocaleVariant();
+  const effectiveNetworkId = selectedNetworkId || getNetworkIdsMap().onekeyall;
+  const canSearch = Boolean(
+    input && canUseSearchText(input, ESearchTextUse.Token, effectiveNetworkId),
+  );
   const searchScope = `${locale}|${input.trim().toLowerCase()}|${
     selectedNetworkId ?? ''
   }`;
-  const cachedSearchTokenList = input
+  const cachedSearchTokenList = canSearch
     ? swapProSearchTokenCache.get(searchScope)
     : undefined;
   const [searchLoadingScope, setSearchLoadingScope] = useState('');
@@ -1693,7 +1702,7 @@ export function useSwapProTokenSearch(
       ? searchTokenState.items
       : (cachedSearchTokenList ?? EMPTY_SWAP_PRO_SEARCH_TOKEN_LIST);
   const searchLoading = Boolean(
-    input &&
+    canSearch &&
     searchTokenList.length === 0 &&
     cachedSearchTokenList === undefined &&
     (searchTokenState.scope !== searchScope ||
@@ -1754,8 +1763,8 @@ export function useSwapProTokenSearch(
     let isCancelled = false;
 
     void (async () => {
-      if (!input) {
-        setSearchTokenState({ items: [], scope: '' });
+      if (!canSearch) {
+        setSearchTokenState({ items: [], scope: searchScope });
         setSearchLoadingScope('');
         return;
       }
@@ -1766,6 +1775,7 @@ export function useSwapProTokenSearch(
         const searchRes =
           await backgroundApiProxy.serviceUniversalSearch.universalSearchOfV2MarketToken(
             input,
+            { networkId: effectiveNetworkId },
           );
         if (isCancelled) {
           return;
@@ -1837,6 +1847,8 @@ export function useSwapProTokenSearch(
       isCancelled = true;
     };
   }, [
+    canSearch,
+    effectiveNetworkId,
     input,
     analyticsOverride?.tokenListType,
     analyticsOverride?.tokenRole,

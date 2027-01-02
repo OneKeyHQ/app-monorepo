@@ -211,3 +211,36 @@ describe('ServiceDiscovery', () => {
     );
   });
 });
+
+// Public test vectors: a BIP39 reference phrase and private key 1.
+const WORD_LIST_TEXT = `${'abandon '.repeat(11)}about`;
+const HEX_32 = `0x${'0'.repeat(63)}1`;
+// 64 bytes, like a transaction signature.
+const BASE58_64_BYTES = '4'.repeat(87);
+
+describe('ServiceDiscovery dApp search', () => {
+  function search(keyword: string) {
+    const get = jest.fn(async () => ({ data: { data: [] } }));
+    const service = Object.assign(Object.create(ServiceDiscovery.prototype), {
+      getClient: async () => ({ get }),
+    }) as ServiceDiscovery;
+    return { get, result: service.searchDApp(keyword) };
+  }
+
+  it.each([WORD_LIST_TEXT, HEX_32, BASE58_64_BYTES])(
+    'requests nothing for %s',
+    async (keyword) => {
+      const { get, result } = search(keyword);
+      await expect(result).resolves.toEqual([]);
+      expect(get).not.toHaveBeenCalled();
+    },
+  );
+
+  it('requests an ordinary keyword', async () => {
+    const { get, result } = search('uniswap');
+    await result;
+    expect(get).toHaveBeenCalledWith('/utility/v1/discover/dapp/search', {
+      params: { keyword: 'uniswap' },
+    });
+  });
+});

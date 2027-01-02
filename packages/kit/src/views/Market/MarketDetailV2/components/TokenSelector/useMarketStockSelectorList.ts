@@ -13,6 +13,10 @@ import {
 } from '@onekeyhq/shared/src/consts/marketConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
+import {
   swrCacheUtils,
   swrKeys,
 } from '@onekeyhq/shared/src/utils/swrCacheUtils';
@@ -299,7 +303,10 @@ export function useMarketStockSelectorList({
     async () => {
       const requestQueryKey = queryKey;
       try {
-        if (searchOnly && !normalizedQuery) {
+        if (
+          (searchOnly && !normalizedQuery) ||
+          !canUseSearchText(normalizedQuery, ESearchTextUse.Name)
+        ) {
           if (queryKeyRef.current === requestQueryKey) {
             remoteQueryKeyRef.current = requestQueryKey;
           }
