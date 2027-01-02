@@ -4,6 +4,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { buildKeylessMigrationLogError } from '@onekeyhq/shared/src/logger/scopes/wallet/scenes/keylessMigration';
 import {
+  EVM_ADDRESS,
   EVM_QUANTITY,
   EVM_WORD,
   isRpcRecord,
@@ -21,13 +22,20 @@ type ISweepContext = {
   signal: AbortSignal;
 };
 
+const ERC20_TRANSFER_TOPIC =
+  '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+
 // Polls recreate the context but share one signal for the sweep.
 const reportedReceiptFailures = new WeakMap<AbortSignal, Set<string>>();
 
 async function readRpc(
   { backgroundApi, native, signal }: ISweepContext,
-  method: 'eth_getTransactionReceipt' | 'eth_getBalance' | 'eth_blockNumber',
-  params: string[],
+  method:
+    | 'eth_getTransactionReceipt'
+    | 'eth_getBalance'
+    | 'eth_blockNumber'
+    | 'eth_call',
+  params: unknown[],
 ): Promise<unknown> {
   if (signal.aborted) return undefined;
   const [value] = await backgroundApi.serviceDApp.proxyRPCCall<unknown>({
@@ -39,7 +47,7 @@ async function readRpc(
   return value;
 }
 
-export async function readEvmReceipt(
+async function readMinedReceipt(
   context: ISweepContext,
   token: IKeylessMigrationAssetItem,
 ) {
@@ -81,10 +89,74 @@ export async function readEvmReceipt(
     throw new OneKeyLocalError(EKeylessMigrationConfirmationError.Unavailable);
   }
   return {
-    token,
     reverted: receipt.status === '0x0',
-    block: new BigNumber(receipt.blockNumber),
+    blockNumber: receipt.blockNumber,
+    logs: receipt.logs,
   };
+}
+
+function addressWord(address: string) {
+  return address.slice(2).toLowerCase().padStart(64, '0');
+}
+
+function matchesHex(value: unknown, expected: string | undefined) {
+  return (
+    typeof value === 'string' && value.toLowerCase() === expected?.toLowerCase()
+  );
+}
+
+function hasTokenTransfer(logs: unknown, token: IKeylessMigrationAssetItem) {
+  const { tokenAddress, sourceAddress, targetAddress, txid } = token;
+  if (
+    !Array.isArray(logs) ||
+    !targetAddress ||
+    !EVM_ADDRESS.test(targetAddress)
+  )
+    return false;
+  const from = `0x${addressWord(sourceAddress)}`;
+  const to = `0x${addressWord(targetAddress)}`;
+  return logs.some((log: unknown) => {
+    if (!isRpcRecord(log) || !Array.isArray(log.topics)) return false;
+    return (
+      (log.removed === undefined || log.removed === false) &&
+      (log.transactionHash === undefined ||
+        matchesHex(log.transactionHash, txid)) &&
+      matchesHex(log.address, tokenAddress) &&
+      log.topics.length === 3 &&
+      matchesHex(log.topics[0], ERC20_TRANSFER_TOPIC) &&
+      matchesHex(log.topics[1], from) &&
+      matchesHex(log.topics[2], to) &&
+      typeof log.data === 'string' &&
+      EVM_WORD.test(log.data) &&
+      new BigNumber(log.data).gt(0)
+    );
+  });
+}
+
+// A successful receipt can still mean transfer() returned false. Keep the
+// broadcast protected unless we can prove the token left the source.
+export async function readEvmReceipt(
+  context: ISweepContext,
+  token: IKeylessMigrationAssetItem,
+) {
+  const receipt = await readMinedReceipt(context, token);
+  if (!receipt) return null;
+  const { reverted, blockNumber, logs } = receipt;
+  const result = { token, reverted, block: new BigNumber(blockNumber) };
+  if (reverted || token.isNative) return result;
+  const { tokenAddress, sourceAddress } = token;
+  if (EVM_ADDRESS.test(tokenAddress) && EVM_ADDRESS.test(sourceAddress)) {
+    if (hasTokenTransfer(logs, token)) return result;
+    // Every non-native transfer spends the entire scanned balance. Pin
+    // balanceOf to the mined block so a stale provider cannot prove a debit.
+    const balance = await readRpc(context, 'eth_call', [
+      { to: tokenAddress, data: `0x70a08231${addressWord(sourceAddress)}` },
+      blockNumber,
+    ]);
+    if (typeof balance === 'string' && /^0x0{64}$/i.test(balance))
+      return result;
+  }
+  throw new OneKeyLocalError(EKeylessMigrationConfirmationError.Unavailable);
 }
 
 export async function readConfirmedBalance(
@@ -146,7 +218,9 @@ export async function readEvmFundingBalance(
     native,
     signal: new AbortController().signal,
   };
-  const receipt = await readEvmReceipt(context, lastDebit);
+  const receipt = await readMinedReceipt(context, lastDebit);
   // A reverted transaction also consumed its nonce and network fee.
-  return receipt ? readConfirmedBalance(context, receipt.block) : undefined;
+  return receipt
+    ? readConfirmedBalance(context, new BigNumber(receipt.blockNumber))
+    : undefined;
 }

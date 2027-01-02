@@ -82,6 +82,15 @@ jest.mock('../../states/jotai/atoms/keyless', () => ({
   },
 }));
 
+const mockSourceAddress = `0x${'Ab'.repeat(20)}`;
+const mockTargetAddress = `0x${'Cd'.repeat(20)}`;
+const mockTokenAddress = `0x${'A'.padStart(40, '0')}`;
+const mockOtherTokenAddress = `0x${'B'.padStart(40, '0')}`;
+
+function mockAddress(index: number) {
+  return `0x${index.toString(16).padStart(40, '0')}`;
+}
+
 function makeAsset(
   overrides: Partial<IKeylessMigrationAssetItem>,
 ): IKeylessMigrationAssetItem {
@@ -93,7 +102,7 @@ function makeAsset(
     sourceAccountId:
       overrides.sourceAccountId ?? "hd-keyless-1--m/44'/60'/0'/0/0",
     sourceAccountName: overrides.sourceAccountName ?? 'Account #1',
-    sourceAddress: overrides.sourceAddress ?? '0xSourceAddress',
+    sourceAddress: overrides.sourceAddress ?? mockSourceAddress,
     tokenAddress: overrides.tokenAddress ?? '',
     symbol: overrides.symbol ?? 'ETH',
     name: overrides.name ?? 'Ethereum',
@@ -115,16 +124,49 @@ function mockTxid(index: number) {
 
 type IMockRpcRequest = {
   networkId: string;
-  request: { method: string; params: string[] };
+  request:
+    | {
+        method:
+          | 'eth_getTransactionReceipt'
+          | 'eth_getBalance'
+          | 'eth_blockNumber';
+        params: string[];
+      }
+    | { method: 'eth_call'; params: [{ to: string; data: string }, string] };
 };
 
 type IMockRpcResult =
-  | { transactionHash?: string; status?: string; blockNumber?: string }
+  | {
+      transactionHash?: string;
+      status?: string;
+      blockNumber?: string;
+      logs?: unknown[];
+    }
   | string
   | null;
 
+function mockTransferLog(address = mockTokenAddress) {
+  return {
+    address: address.toLowerCase(),
+    topics: [
+      '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef',
+      `0x${mockSourceAddress.slice(2).toLowerCase().padStart(64, '0')}`,
+      `0x${mockTargetAddress.slice(2).toLowerCase().padStart(64, '0')}`,
+    ],
+    data: mockTxid(1),
+  };
+}
+
 function mockReceipt(transactionHash: string, status = '0x1') {
-  return { transactionHash, status, blockNumber: '0x64' };
+  return {
+    transactionHash,
+    status,
+    blockNumber: '0x64',
+    logs:
+      status === '0x1'
+        ? [mockTransferLog(), mockTransferLog(mockOtherTokenAddress)]
+        : [],
+  };
 }
 
 // The preset-network proxy can return promises inside its result array.
@@ -136,6 +178,9 @@ async function mockMigrationRpc({
   }
   if (request.method === 'eth_blockNumber') {
     return [Promise.resolve('0x65')];
+  }
+  if (request.method === 'eth_call') {
+    return [Promise.resolve(mockTxid(0))];
   }
   if (request.method === 'eth_getBalance') {
     return [Promise.resolve('0x6ccd46763f10000')]; // 0.49 ETH
@@ -284,7 +329,7 @@ function createMockBackgroundApi(overrides?: Record<string, unknown>) {
           'bot-1',
         ].map((id) => ({ id })),
       })),
-      getAccountAddressForApi: jest.fn(async () => '0xSourceAddress'),
+      getAccountAddressForApi: jest.fn(async () => mockSourceAddress),
       getWallet: jest.fn(async ({ walletId }: { walletId: string }) => ({
         id: walletId,
         name: walletId === 'hd-keyless-1' ? 'My Keyless' : 'My HD Wallet',
@@ -297,7 +342,9 @@ function createMockBackgroundApi(overrides?: Record<string, unknown>) {
       getNetworkAccount: jest.fn(
         async ({ networkId }: { networkId: string }) => ({
           id: `hd-2--${networkId}`,
-          address: `0xTarget_${networkId}`,
+          address: networkId.startsWith('evm--')
+            ? mockTargetAddress
+            : `0xTarget_${networkId}`,
         }),
       ),
       getSingletonAccountsOfWallet: jest.fn(async () => ({ accounts: [] })),
@@ -786,7 +833,7 @@ describe('ServiceKeylessMigration', () => {
     expect(deniedPlan.chains[0].items[0].status).toBe(
       EKeylessMigrationItemStatus.InsufficientGas,
     );
-    expect(deniedPlan.chains[0].items[0].sourceAddress).toBe('0xSourceAddress');
+    expect(deniedPlan.chains[0].items[0].sourceAddress).toBe(mockSourceAddress);
     expect(
       Number(deniedPlan.chains[0].items[0].requiredEmergencyNativeGasAmount),
     ).toBeGreaterThan(0);
@@ -1136,7 +1183,7 @@ describe('ServiceKeylessMigration', () => {
   describe('token confirmations before a native sweep', () => {
     const token = makeAsset({
       id: 'token',
-      tokenAddress: '0xToken',
+      tokenAddress: mockTokenAddress,
       symbol: 'USDT',
       isNative: false,
       isNativeMaxSweep: false,
@@ -1144,7 +1191,7 @@ describe('ServiceKeylessMigration', () => {
     const secondToken = {
       ...token,
       id: 'second-token',
-      tokenAddress: '0xOther',
+      tokenAddress: mockOtherTokenAddress,
       fiatValue: '10',
     };
     const native = makeAsset({ id: 'native' });
@@ -2935,7 +2982,7 @@ describe('ServiceKeylessMigration', () => {
               ...native,
               id: `native-${i}`,
               sourceAccountId: `${native.sourceAccountId}-${i}`,
-              sourceAddress: `0xSource${i}`,
+              sourceAddress: mockAddress(100 + i),
             }))
           : [native];
         const stalled = Array.from(
@@ -2943,7 +2990,7 @@ describe('ServiceKeylessMigration', () => {
           (_, i) => ({
             ...token,
             id: `slow-${i}`,
-            tokenAddress: `0xSlow${i}`,
+            tokenAddress: mockAddress(200 + i),
             sourceAccountId: accounts[i % accounts.length].sourceAccountId,
             sourceAddress: accounts[i % accounts.length].sourceAddress,
           }),
@@ -2994,7 +3041,7 @@ describe('ServiceKeylessMigration', () => {
         const slow = Array.from({ length: count }, (_, i) => ({
           ...token,
           id: `stalled-${i}`,
-          tokenAddress: `0xSlow${i}`,
+          tokenAddress: mockAddress(200 + i),
         }));
         const { service, params, rpc, send } = await setup([
           ...slow,
@@ -3188,7 +3235,7 @@ describe('ServiceKeylessMigration', () => {
       const stalled = Array.from({ length: 60 }, (_, index) => ({
         ...token,
         id: `stalled-${index}`,
-        tokenAddress: `0xSlow${index}`,
+        tokenAddress: mockAddress(200 + index),
       }));
       const { service, params, rpc, send } = await setup([
         ...stalled,
@@ -3804,6 +3851,171 @@ describe('ServiceKeylessMigration', () => {
       },
     );
 
+    it.each([
+      {
+        evidence: 'a matching Transfer',
+        logs: [mockTransferLog()],
+        balance: undefined,
+        allow: true,
+      },
+      {
+        evidence: 'no logs and a zero balance',
+        logs: [],
+        balance: mockTxid(0),
+        allow: true,
+      },
+      {
+        evidence: 'no logs and an unchanged balance',
+        logs: [],
+        balance: mockTxid(10),
+        allow: false,
+      },
+      {
+        evidence: 'an unavailable balance',
+        logs: undefined,
+        balance: undefined,
+        allow: false,
+      },
+      {
+        evidence: 'an empty call result',
+        logs: [],
+        balance: '0x',
+        allow: false,
+      },
+    ])(
+      'checks ERC-20 sweep evidence for a successful receipt with $evidence',
+      async ({ logs, balance, allow }) => {
+        const { service, params, rpc, send } = await setup([
+          { ...token, balance: '10', balanceParsed: '10', decimals: 0 },
+          native,
+        ]);
+        rpc.mockImplementation(async (call) => {
+          const { method, params: values } = call.request;
+          if (method === 'eth_getTransactionReceipt')
+            return [Promise.resolve({ ...mockReceipt(values[0]), logs })];
+          if (method === 'eth_call') {
+            if (balance === undefined)
+              throw new OneKeyLocalError('RPC unavailable');
+            return [Promise.resolve(balance)];
+          }
+          return mockMigrationRpc(call);
+        });
+
+        const result = await approveSelection(service, params);
+        const calls = rpc.mock.calls.filter(
+          ([{ request }]) => request.method === 'eth_call',
+        );
+        expect(calls).toHaveLength(logs?.length ? 0 : 1);
+        if (!logs?.length) {
+          expect(calls[0][0].request.params).toEqual([
+            {
+              to: token.tokenAddress,
+              data: `0x70a08231${mockSourceAddress.slice(2).toLowerCase().padStart(64, '0')}`,
+            },
+            '0x64',
+          ]);
+        }
+        expect(result.failedCount).toBe(0);
+        expect(result.items[0]).toMatchObject({
+          id: token.id,
+          status: EKeylessMigrationItemStatus.Succeeded,
+          txid: mockTxid(1),
+        });
+        expect(send).toHaveBeenCalledTimes(allow ? 2 : 1);
+        if (allow) {
+          expect(result.succeededCount).toBe(2);
+        } else {
+          expect(result.retainedNative).toMatchObject([
+            { id: native.id, nativeSkipReason: 'priorTokenUnavailable' },
+          ]);
+          const review = await service.prepareMigrationNativeReview({
+            ...params,
+            selectedItemIds: [native.id],
+          });
+          expect(review).toMatchObject({
+            send: [],
+            failed: [],
+            blocked: [{ nativeSkipReason: 'priorTokenUnavailable' }],
+          });
+          expect(send).toHaveBeenCalledTimes(1);
+        }
+      },
+    );
+
+    it('rejects unrelated, removed, malformed and zero-value ERC-20 logs as sweep evidence', async () => {
+      const { service, params, rpc, send } = await setup();
+      await approveSelection(service, {
+        ...params,
+        includeNativeGasSweep: false,
+      });
+      const log = mockTransferLog();
+      const [topic, from, to] = log.topics;
+      const logs = [
+        null,
+        mockTransferLog(mockOtherTokenAddress),
+        { ...log, topics: [mockTxid(1), from, to] },
+        { ...log, topics: [topic, to, to] },
+        { ...log, topics: [topic, from, from] },
+        { ...log, topics: [topic, from, to, mockTxid(1)] },
+        { ...log, data: mockTxid(0) },
+        { ...log, data: '0x1' },
+        { ...log, removed: true },
+        { ...log, transactionHash: mockTxid(2) },
+      ];
+      rpc
+        .mockResolvedValueOnce([
+          Promise.resolve({ ...mockReceipt(mockTxid(1)), logs }),
+        ])
+        .mockResolvedValueOnce([Promise.resolve(mockTxid(1))]);
+      const review = await service.prepareMigrationNativeReview({
+        ...params,
+        selectedItemIds: [native.id],
+      });
+      expect(review).toMatchObject({
+        send: [],
+        failed: [],
+        blocked: [{ nativeSkipReason: 'priorTokenUnavailable' }],
+      });
+      expect(rpc).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps an unverified token on hold alongside a different token that reverted', async () => {
+      const { service, params, rpc, send } = await setup([
+        token,
+        secondToken,
+        native,
+      ]);
+      rpc.mockImplementation(async ({ request }) => {
+        if (request.method === 'eth_call')
+          return [Promise.resolve(mockTxid(1))];
+        if (request.method !== 'eth_getTransactionReceipt')
+          throw new OneKeyLocalError('Unexpected balance read');
+        const [txid] = request.params;
+        const status = txid === mockTxid(1) ? '0x1' : '0x0';
+        return [Promise.resolve({ ...mockReceipt(txid, status), logs: [] })];
+      });
+      const result = await approveSelection(service, params);
+      expect(result).toMatchObject({
+        failedCount: 1,
+        items: [
+          { id: token.id, status: EKeylessMigrationItemStatus.Succeeded },
+          {
+            id: secondToken.id,
+            errorMessage: EKeylessMigrationConfirmationError.Reverted,
+          },
+          { id: native.id, nativeSkipReason: 'priorTokenUnavailable' },
+        ],
+      });
+      const review = await service.prepareMigrationNativeReview({
+        ...params,
+        selectedItemIds: [native.id],
+      });
+      expect(review.send).toEqual([]);
+      expect(review.blocked[0].nativeSkipReason).toBe('priorTokenUnavailable');
+      expect(send).toHaveBeenCalledTimes(2);
+    });
+
     it('sends all tokens first and only uses the confirmed balance after every matching receipt succeeds', async () => {
       const { service, params, send, rpc, fetchTokens, getAddress } =
         await setup([token, secondToken, native]);
@@ -4220,7 +4432,7 @@ describe('ServiceKeylessMigration', () => {
         sourceAssets: [
           makeAsset({
             id: 'token',
-            tokenAddress: '0xToken',
+            tokenAddress: mockTokenAddress,
             isNative: false,
             isNativeMaxSweep: false,
             symbol: 'USDT',
@@ -4437,7 +4649,7 @@ describe('ServiceKeylessMigration', () => {
         const tokens = ['first', 'second', 'third'].map((id, index) =>
           makeAsset({
             id,
-            tokenAddress: id,
+            tokenAddress: mockAddress(index + 1),
             symbol: id,
             fiatValue: String(30 - index),
             isNative: false,
@@ -4506,7 +4718,9 @@ describe('ServiceKeylessMigration', () => {
       expect(send).toHaveBeenLastCalledWith(
         expect.objectContaining({
           unsignedTx: expect.objectContaining({
-            encodedTx: expect.objectContaining({ tokenAddress: '0xToken' }),
+            encodedTx: expect.objectContaining({
+              tokenAddress: mockTokenAddress,
+            }),
           }),
         }),
       );
@@ -4681,7 +4895,7 @@ describe('ServiceKeylessMigration', () => {
     const usdt = makeAsset({
       id: 'evm--1::acc1::usdt',
       symbol: 'USDT',
-      tokenAddress: '0xusdt',
+      tokenAddress: mockTokenAddress,
       balanceParsed: '100',
       fiatValue: '100',
       isNative: false,
@@ -7539,7 +7753,7 @@ describe('ServiceKeylessMigration', () => {
     );
   });
 
-  describe('filtered token identity', () => {
+  describe('scan token identity', () => {
     const mixed = '0xAbCdEf0123456789AbCdEf0123456789AbCdEf01';
     const lower = mixed.toLowerCase();
 
@@ -7574,6 +7788,137 @@ describe('ServiceKeylessMigration', () => {
         map: { [address]: { balanceParsed: '3' } },
       };
     }
+
+    it('keeps a missing token balance retryable even with a funded native coin', async () => {
+      const { fetchAccountTokens, scan } = setup();
+      const incomplete = {
+        tokens: {
+          data: [
+            { address: '', isNative: true },
+            { address: mixed, $key: 'missing' },
+          ],
+          map: { '': { balanceParsed: '1', fiatValue: '100' } },
+        },
+      };
+      fetchAccountTokens
+        .mockResolvedValueOnce(incomplete)
+        .mockResolvedValueOnce(incomplete)
+        .mockResolvedValueOnce({
+          ...incomplete,
+          smallBalanceTokens: {
+            data: [{ address: lower, $key: 'valid' }],
+            map: { valid: { balanceParsed: '2' } },
+          },
+        });
+      const first = await scan();
+      const retry = await scan('retry');
+      for (const result of [first, retry]) {
+        expect(result).toMatchObject({
+          failedScans: [
+            {
+              accountId: 'acc',
+              networkId: 'evm--1',
+              errorMessage: 'Token balance unavailable',
+            },
+          ],
+          networkIssues: [{ networkId: 'evm--1', failed: true }],
+          assets: [],
+        });
+      }
+      expect(mockAtomState.value).toMatchObject({ scanScannedCount: 0 });
+      expect(await scan('retry')).toMatchObject({
+        failedScans: [],
+        assets: [
+          { isNative: true },
+          { tokenAddress: lower, balanceParsed: '2' },
+        ],
+      });
+      expect(fetchAccountTokens).toHaveBeenCalledTimes(3);
+    });
+
+    it.each(['first', 'last'])(
+      'accepts a duplicate with a valid zero balance %s',
+      async (order) => {
+        const { fetchAccountTokens, scan } = setup();
+        const data = [
+          { address: mixed, $key: 'zero' },
+          { address: lower, $key: 'missing' },
+        ];
+        fetchAccountTokens.mockResolvedValueOnce({
+          tokens: {
+            data: order === 'first' ? data : data.toReversed(),
+            map: { zero: { balanceParsed: '0' } },
+          },
+        });
+        expect(await scan()).toMatchObject({ assets: [], failedScans: [] });
+      },
+    );
+
+    it('uses the valid balance when the same key is malformed in the other bucket', async () => {
+      const { fetchAccountTokens, scan } = setup();
+      fetchAccountTokens.mockResolvedValueOnce({
+        tokens: {
+          data: [{ address: mixed }],
+          map: { [mixed]: { balanceParsed: 'NaN' } },
+        },
+        smallBalanceTokens: tokenGroup(mixed),
+      });
+      expect(await scan()).toMatchObject({
+        assets: [{ tokenAddress: mixed, balanceParsed: '3' }],
+        failedScans: [],
+      });
+    });
+
+    it.each(['native', 'absent', 'zero', 'unavailable'])(
+      'counts Arc shared balances once with a %s primary',
+      async (primary) => {
+        const { fetchAccountTokens, scan } = setup('evm--5042');
+        const address = '0x3600000000000000000000000000000000000000';
+        const usdc = {
+          address,
+          symbol: 'USDC',
+          decimals: 6,
+          sharedBalanceExcluded: true,
+          sharedBalanceWith: '',
+        };
+        const balance = { balanceParsed: '100', price: 1, fiatValue: '100' };
+        fetchAccountTokens.mockResolvedValueOnce({
+          tokens: { data: [usdc], map: { [address]: balance } },
+          smallBalanceTokens: {
+            data:
+              primary === 'absent'
+                ? []
+                : [
+                    {
+                      address: '',
+                      symbol: 'USDC',
+                      isNative: true,
+                      decimals: 18,
+                    },
+                  ],
+            map:
+              primary === 'unavailable'
+                ? {}
+                : { '': primary === 'zero' ? { balanceParsed: '0' } : balance },
+          },
+        });
+        const result = await scan();
+        const isNative = primary === 'native';
+        expect(result).toMatchObject({
+          totalFiatValue: '100.00',
+          failedScans: [],
+          assets: [
+            {
+              tokenAddress: isNative ? '' : address,
+              isNative,
+              isNativeMaxSweep: isNative,
+              balanceParsed: '100',
+              decimals: isNative ? 18 : 6,
+            },
+          ],
+        });
+      },
+    );
 
     it.each([0, 3])(
       'matches EVM risk addresses across feeds exactly once (ordinary risk level %i)',
@@ -9987,7 +10332,7 @@ describe('migration session safety', () => {
     makeAsset({
       id,
       symbol: id,
-      tokenAddress: `0x${id}`,
+      tokenAddress: `0x${id.padStart(40, '0')}`,
       isNative: false,
       isNativeMaxSweep: false,
       fiatValue: '10',
@@ -10575,7 +10920,9 @@ describe('migration session safety', () => {
     expect(api.serviceSend.buildUnsignedTx).toHaveBeenCalledTimes(1);
     expect(estimateFee).toHaveBeenCalledWith(
       expect.objectContaining({
-        encodedTx: expect.objectContaining({ tokenAddress: '0xA' }),
+        encodedTx: expect.objectContaining({
+          tokenAddress: asset('A').tokenAddress,
+        }),
       }),
     );
     expect(after?.items.map(({ id }) => id)).toEqual(['A', 'B', 'ETH']);
@@ -10796,7 +11143,7 @@ describe('migration session safety', () => {
       expect(fetch).toHaveBeenLastCalledWith(
         expect.objectContaining({
           networkId: 'evm--1',
-          expectedAccountAddress: '0xSourceAddress',
+          expectedAccountAddress: mockSourceAddress,
           isManualRefresh: true,
         }),
       );
@@ -11169,7 +11516,7 @@ describe('migration session safety', () => {
       });
       const coin = makeAsset({
         id: 'ETH',
-        sourceAddress: '0xsourceaddress',
+        sourceAddress: mockSourceAddress.toLowerCase(),
         ...source,
       });
       const { planId } = await service.prepareScannedAssetPreview({
@@ -11616,6 +11963,51 @@ describe('migration session safety', () => {
     },
   );
 
+  it('retains the partial scan scope through selection, estimation, pause and resume', async () => {
+    const api = createMockBackgroundApi();
+    const service = new ServiceKeylessMigration({ backgroundApi: api });
+    const scanScope = {
+      networkIds: ['evm--1', 'evm--10'],
+      remainingNetworkIds: ['evm--10'],
+      sourceIndexedAccountIds: ['hd-keyless-1--0', 'hd-keyless-1--1'],
+      skipAutoCreateMissingAccounts: true,
+    };
+    const { planId } = await service.prepareScannedAssetPreview({
+      ...scanScope,
+      sourceWalletId: 'hd-keyless-1',
+      targetWalletId: 'hd-2',
+      sourceAssets: [asset('A'), asset('B'), makeAsset({ id: 'ETH' })],
+    });
+    const request = {
+      planId,
+      selectedItemIds: ['A', 'B'],
+      approvedRiskIds: ['A', 'B'],
+      includeNativeGasSweep: false,
+      signOnly: false,
+    };
+    await service.selectMigrationItems(request);
+    await service.estimateMigrationPlanFees({ planId });
+    expect((await service.getMigrationPlan({ planId }))?.scanScope).toEqual(
+      scanScope,
+    );
+    api.serviceSend.signAndSendTransaction.mockImplementationOnce(async () => {
+      await service.pauseMigration({ planId });
+      return { txid: mockTxid(1) };
+    });
+    await service.executeMigrationPlan(request);
+    expect(await service.getMigrationProgress()).toMatchObject({
+      phase: EKeylessMigrationPhase.Paused,
+      planId,
+      scanScope,
+    });
+    expect(await service.executeMigrationPlan(request)).toMatchObject({
+      phase: EKeylessMigrationPhase.Completed,
+      planId,
+      scanScope,
+      succeededCount: 2,
+    });
+  });
+
   it('does not let a new start silently resume a paused transfer with the same selection', async () => {
     const { service, api, request, estimate, send } = await preview();
     await estimate(request.selectedItemIds);
@@ -11862,7 +12254,7 @@ describe('migration session safety', () => {
     await service.retryFailedItems({ ...request, selectedItemIds: ['A'] });
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0]?.unsignedTx).toMatchObject({
-      encodedTx: { tokenAddress: '0xA' },
+      encodedTx: { tokenAddress: asset('A').tokenAddress },
     });
   });
   it.each([0, 120_000])(
@@ -11896,7 +12288,7 @@ describe('migration session safety', () => {
           fee.mock.invocationCallOrder[1],
         );
         expect(send.mock.calls[0][0]?.unsignedTx).toMatchObject({
-          encodedTx: { tokenAddress: '0xA' },
+          encodedTx: { tokenAddress: asset('A').tokenAddress },
         });
         expect(result.items.find((row) => row.id === 'A')).toMatchObject({
           status: EKeylessMigrationItemStatus.Succeeded,
@@ -11927,7 +12319,7 @@ describe('migration session safety', () => {
     );
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0]?.unsignedTx).toMatchObject({
-      encodedTx: { tokenAddress: '0xB' },
+      encodedTx: { tokenAddress: asset('B').tokenAddress },
     });
   });
 

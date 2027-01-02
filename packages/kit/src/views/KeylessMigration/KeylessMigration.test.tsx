@@ -1186,14 +1186,51 @@ describe('KeylessMigration UI flows', () => {
         signOnly: false,
         includeNativeGasSweep: true,
       };
-      mockState.progress = { ...mockState.progress, phase, ...params };
+      const scanScope = {
+        remainingNetworkIds: ['evm--10'],
+        networkIds: ['evm--1', 'evm--10'],
+        sourceIndexedAccountIds: ['hd-keyless-1--1'],
+        skipAutoCreateMissingAccounts: true,
+      };
+      Object.assign(mockState.progress, { phase, ...params, scanScope });
       const view = render(<KeylessSunsetHomeBanner />);
       await act(async () => {
         fireEvent.press(view.getByTestId('keyless-sunset-home-banner-cta'));
       });
       expect(mockPushModal).toHaveBeenCalledWith('AccountManagerStacks', {
         screen: 'KeylessMigrationProgress',
-        params,
+        params: { ...params, ...scanScope },
+      });
+      view.unmount();
+      mockState.routeParams = mockPushModal.mock.calls[0][1].params;
+      const progress = render(<KeylessMigrationProgressPage />);
+      expect(mockExecuteMigration).not.toHaveBeenCalled();
+      mockState.progress.phase = EKeylessMigrationPhase.Completed;
+      progress.rerender(<KeylessMigrationProgressPage />);
+      fireEvent.press(
+        progress.getByTestId('keyless-migration-progress-scan-remaining-btn'),
+      );
+      expect(mockReplace).toHaveBeenCalledWith('KeylessMigrationScanning', {
+        sourceWalletId: params.sourceWalletId,
+        targetWalletId: params.targetWalletId,
+        targetIndexedAccountId: params.targetIndexedAccountId,
+        sourceIndexedAccountIds: scanScope.sourceIndexedAccountIds,
+        networkIds: scanScope.remainingNetworkIds,
+        fullNetworkIds: scanScope.networkIds,
+        scanRemainingOnly: true,
+        skipAutoCreateMissingAccounts: true,
+      });
+      progress.unmount();
+      mockState.routeParams = mockReplace.mock.calls[0][1];
+      mockScanSourceWalletAssets.mockResolvedValueOnce({ assets: [] });
+      const scan = render(<KeylessMigrationScanningPage />);
+      await scan.findByTestId('keyless-migration-scan-completed-view');
+      expect(mockScanSourceWalletAssets).toHaveBeenCalledWith({
+        sourceWalletId: params.sourceWalletId,
+        sourceIndexedAccountIds: scanScope.sourceIndexedAccountIds,
+        networkIds: scanScope.remainingNetworkIds,
+        scanMode: 'remaining',
+        skipAutoCreateMissingAccounts: true,
       });
     },
   );
@@ -3860,8 +3897,12 @@ describe('KeylessMigration UI flows', () => {
       expect(mockScanSourceWalletAssets).toHaveBeenCalledTimes(2);
     }
 
-    function stopScan() {
+    function stopScan(scope?: {
+      sourceIndexedAccountIds: string[];
+      skipAutoCreateMissingAccounts: boolean;
+    }) {
       mockState.routeParams = {
+        ...scope,
         sourceWalletId: 'hd-keyless-1',
         targetWalletId: 'hd-2',
         networkIds: ['evm--10'],
@@ -4008,6 +4049,7 @@ describe('KeylessMigration UI flows', () => {
       expect(mockStopScanWithPartialResults).toHaveBeenCalledTimes(1);
       expect(mockDialogShow).not.toHaveBeenCalled();
       expect(mockCancelScan).not.toHaveBeenCalled();
+      view.unmount();
     });
 
     it('keeps the current assets and re-enables Stop if the stop request fails', async () => {
@@ -4026,7 +4068,11 @@ describe('KeylessMigration UI flows', () => {
     });
 
     it('waits for Next to preview the final partial results', async () => {
-      const { view, finish } = stopScan();
+      const sourceIndexedAccountIds = ['hd-keyless-1--1'];
+      const { view, finish } = stopScan({
+        sourceIndexedAccountIds,
+        skipAutoCreateMissingAccounts: true,
+      });
       expect(mockStopScanWithPartialResults).toHaveBeenCalledTimes(1);
       expect(
         view.getByTestId('keyless-migration-scan-detail-text'),
@@ -4083,10 +4129,18 @@ describe('KeylessMigration UI flows', () => {
         fireEvent.press(next);
       });
       expect(mockPrepareScannedAssetPreview).toHaveBeenCalledWith(
-        expect.objectContaining({ sourceAssets: finalAssets, networkIssues }),
+        expect.objectContaining({
+          sourceAssets: finalAssets,
+          networkIssues,
+          sourceIndexedAccountIds,
+          skipAutoCreateMissingAccounts: true,
+          networkIds: fullNetworkIds,
+          remainingNetworkIds: ['evm--10'],
+        }),
       );
       expect(mockPush).toHaveBeenCalledWith('KeylessMigrationPreview', {
         sourceWalletId: 'hd-keyless-1',
+        sourceIndexedAccountIds,
         targetWalletId: 'hd-2',
         networkIds: fullNetworkIds,
         planId: 'partial',

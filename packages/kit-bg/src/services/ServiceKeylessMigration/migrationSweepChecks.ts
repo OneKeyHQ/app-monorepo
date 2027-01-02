@@ -504,10 +504,8 @@ export async function checkNativeSweeps(
           ...token,
           errorMessage: ConfirmationError.Reverted,
         });
-      // In review, consent to a revert can never waive a missing receipt
-      // for another token at this source. Execution still holds on any revert.
-      if (stage === 'execution') group.hold = 'priorTokenTransferFailed';
-      else group.reverted = true;
+      // A revert must never override another token's missing transfer evidence.
+      group.reverted = true;
       reverted += 1;
     } else if (receipt.block) {
       group.lastBlock = BigNumber.max(group.lastBlock ?? 0, receipt.block);

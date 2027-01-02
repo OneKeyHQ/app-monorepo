@@ -265,9 +265,15 @@ export function KeylessMigrationScanningPage() {
     openingPreviewRef.current = true;
     setOpeningPreview(true);
     try {
+      const scanScope = {
+        sourceIndexedAccountIds,
+        networkIds: fullNetworkIds ?? networkIds,
+        remainingNetworkIds: result.remainingNetworkIds,
+      };
       const plan =
         await backgroundApiProxy.serviceKeylessMigration.prepareScannedAssetPreview(
           {
+            ...scanScope,
             sourceWalletId,
             sourceWalletName: result.sourceWalletName,
             sourceAccountCount: sourceIndexedAccountIds?.length,
@@ -287,14 +293,12 @@ export function KeylessMigrationScanningPage() {
         );
       if (!mountedRef.current || allowLeaveRef.current) return;
       const params: IPreviewParams = {
+        ...scanScope,
         sourceWalletId,
-        sourceIndexedAccountIds,
-        networkIds: fullNetworkIds ?? networkIds,
         targetWalletId,
         targetIndexedAccountId:
           targetIndexedAccountId ?? plan.targetIndexedAccountId,
         planId: plan.planId,
-        remainingNetworkIds: result.remainingNetworkIds,
         ...(result.failedScans?.length ? { hasFailedScans: true } : undefined),
       };
       if (completeWithAssets) setAutoPreview(params);

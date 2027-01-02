@@ -282,8 +282,17 @@ export type IKeylessMigrationScanResult = {
   networkIssues?: IKeylessMigrationNetworkIssue[];
 };
 
+/** Original scan selection and outstanding work, independent of transfer selection. */
+export type IMigrationScanScope = {
+  networkIds?: string[];
+  remainingNetworkIds?: string[];
+  sourceIndexedAccountIds?: string[];
+  skipAutoCreateMissingAccounts?: boolean;
+};
+
 export type IKeylessMigrationPlan = {
   planId: string;
+  scanScope?: IMigrationScanScope;
   sourceWalletId: string;
   sourceWalletName: string;
   sourceAccountCount?: number;
@@ -321,6 +330,7 @@ export type IKeylessMigrationPlan = {
 export type IKeylessMigrationProgress = {
   phase: EKeylessMigrationPhase;
   planId?: string;
+  scanScope?: IMigrationScanScope;
   sourceWalletId?: string;
   targetWalletId?: string;
   targetIndexedAccountId?: string;

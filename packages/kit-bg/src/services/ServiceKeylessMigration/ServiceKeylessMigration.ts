@@ -42,6 +42,7 @@ import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { promiseAllSettledSlidingWindow } from '@onekeyhq/shared/src/utils/promiseAllSettledSlidingWindow';
 import { PROMISE_CONCURRENCY_LIMIT } from '@onekeyhq/shared/src/utils/promiseUtils';
+import { isSharedBalanceMarkedToken } from '@onekeyhq/shared/src/utils/sharedBalanceUtils';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
 import {
   EKeylessMigrationItemStatus,
@@ -62,12 +63,14 @@ import {
   type IKeylessNonDirectHoldingsSummary,
   type IMigrationExecutionRequest,
   type IMigrationNativeReview,
+  type IMigrationScanScope,
   KEYLESS_MIGRATION_SUBSIDY_SCENARIO,
 } from '@onekeyhq/shared/types/keylessMigration';
 import type {
   IAccountToken,
   IFetchAccountTokensResp,
   ITokenData,
+  ITokenFiat,
 } from '@onekeyhq/shared/types/token';
 
 import { EDBAccountType } from '../../dbs/local/consts';
@@ -230,10 +233,11 @@ type IScanAccountEntry = {
   address: string;
 };
 
-// Classify an address before building transfer items: a risk-feed token can
-// also appear in the ordinary or small-balance list without a riskLevel.
-function collectScanTokens(
-  sourceWalletId: string,
+type IScanBalance = { key: string; token: IAccountToken; info: ITokenFiat };
+
+// A risk-feed token can also appear in the ordinary or small-balance list
+// without a riskLevel. Resolve identity across all three lists first.
+function resolveScanBalances(
   entry: IScanAccountEntry,
   resp: IFetchAccountTokensResp,
 ) {
@@ -243,89 +247,113 @@ function collectScanTokens(
     ...(hasTokenList ? resp.tokens.data : []),
     ...(resp?.smallBalanceTokens?.data ?? []),
   ];
-  const tokenMap = { ...resp?.smallBalanceTokens?.map, ...resp?.tokens?.map };
   const riskTokens = resp?.riskTokens?.data ?? [];
   // Normalize identity only. Keep the original contract address for metadata
   // lookups and transaction construction, including on case-sensitive chains.
   const isEvm = networkUtils.isEvmNetwork(entry);
   const addressKey = (address: string) =>
     isEvm ? address.toLowerCase() : address;
-  const riskyAddresses = new Set(
-    riskTokens.map((token) => addressKey(token.address || '')),
-  );
+  const tokenKey = (token: IAccountToken) => addressKey(token.address || '');
+  const riskyAddresses = new Set(riskTokens.map(tokenKey));
+  const sharedWith = new Map<string, string>();
   for (const token of candidates) {
-    if ((token.riskLevel ?? 0) > 2)
-      riskyAddresses.add(addressKey(token.address || ''));
+    const key = tokenKey(token);
+    if ((token.riskLevel ?? 0) > 2) riskyAddresses.add(key);
+    if (isSharedBalanceMarkedToken(token))
+      sharedWith.set(key, addressKey(token.sharedBalanceWith!));
   }
 
-  const assets: IKeylessMigrationAssetItem[] = [];
-  const filtered: IKeylessMigrationFilteredToken[] = [];
-  const seen = new Set<string>();
-  let missingBalance = false;
-  const collect = (token: IAccountToken, map: ITokenData['map']) => {
-    const tokenAddress = token.address || '';
-    const key = addressKey(tokenAddress);
-    if (seen.has(key)) return;
-    const isRisky = riskyAddresses.has(key);
+  // Resolve one balance per source before creating any transfer rows. A
+  // funded primary wins even without a price. On Arc its address is ''.
+  const spendable = new Map<string, IScanBalance>();
+  const excluded = new Map<string, IScanBalance>();
+  const missing = new Set<string>();
+  const groupKey = (key: string) => sharedWith.get(key) ?? key;
+  for (const token of candidates) {
+    const key = tokenKey(token);
+    if (!riskyAddresses.has(key)) missing.add(groupKey(key));
+  }
+  const collect = (token: IAccountToken, map?: ITokenData['map']) => {
+    if (!map) return;
+    const key = tokenKey(token);
     const info = scanTokenFiat(token, map) ?? map[key];
-    const balanceParsed = info?.balanceParsed || '';
-    const balance = new BigNumber(balanceParsed);
-    if (!balance.isFinite()) {
-      if (!isRisky) missingBalance = true;
-      return;
-    }
+    if (!info) return;
+    const balance = new BigNumber(info.balanceParsed ?? '');
+    if (!balance.isFinite() || balance.isNegative()) return;
+    const risky = riskyAddresses.has(key);
+    const group = risky ? key : groupKey(key);
+    if (!risky) missing.delete(group);
     if (!balance.gt(0)) return;
-    seen.add(key);
-
-    const display = {
-      id: `${entry.networkId}::${entry.accountId}::${key || 'native'}`,
-      networkId: entry.networkId,
-      networkName: entry.networkName,
-      networkLogoURI: entry.networkLogoURI,
-      sourceAccountId: entry.accountId,
-      sourceAccountName: entry.accountName,
-      sourceDeriveLabel: entry.deriveLabel,
-      sourceAddress: entry.address,
-      tokenAddress,
-      symbol: token.symbol || '',
-      name: token.name || token.symbol || '',
-      logoURI: token.logoURI,
-      balanceParsed,
-    };
-    if (isRisky) {
-      filtered.push({ ...display, fiatValue: info?.fiatValue || undefined });
-      return;
-    }
-
-    const isNative = Boolean(token.isNative || !tokenAddress);
-    assets.push({
-      ...display,
-      sourceWalletId,
-      sourceIndexedAccountId: entry.indexedAccountId,
-      decimals: token.decimals ?? 18,
-      balance: info?.balance || balanceParsed,
-      fiatValue: info?.fiatValue || '0',
-      isNative,
-      isNativeMaxSweep: isNative,
-      status: EKeylessMigrationItemStatus.Ready,
-      payer: 'user',
-    });
+    const rows = risky ? excluded : spendable;
+    const prior = rows.get(group);
+    if (!prior || (key === group && prior.key !== group))
+      rows.set(group, { key, token, info });
   };
-  for (const token of riskTokens) collect(token, resp.riskTokens.map ?? {});
-  for (const token of candidates) collect(token, tokenMap);
-  // Do not report an unavailable balance as a successful empty scan.
+  for (const token of riskTokens) collect(token, resp.riskTokens.map);
+  // Merging maps first can overwrite a valid duplicate with a malformed row.
+  for (const token of candidates) {
+    collect(token, resp?.tokens?.map);
+    collect(token, resp?.smallBalanceTokens?.map);
+  }
   let balanceError: string | undefined;
   if (!hasTokenList) balanceError = 'Missing token balance response';
-  else if (!assets.length && missingBalance)
-    balanceError = 'Token balance unavailable';
+  else if (missing.size) balanceError = 'Token balance unavailable';
   return {
-    assets,
-    filtered,
+    spendable,
+    excluded,
     balanceError,
     // Risk blocks a transfer even when there is no positive balance to display.
     isRiskyAddress: (address: string) =>
       riskyAddresses.has(addressKey(address)),
   };
+}
+
+function collectScanTokens(
+  sourceWalletId: string,
+  entry: IScanAccountEntry,
+  resp: IFetchAccountTokensResp,
+) {
+  const { spendable, excluded, balanceError, isRiskyAddress } =
+    resolveScanBalances(entry, resp);
+  const display = ({ key, token, info }: IScanBalance) => ({
+    id: `${entry.networkId}::${entry.accountId}::${key || 'native'}`,
+    networkId: entry.networkId,
+    networkName: entry.networkName,
+    networkLogoURI: entry.networkLogoURI,
+    sourceAccountId: entry.accountId,
+    sourceAccountName: entry.accountName,
+    sourceDeriveLabel: entry.deriveLabel,
+    sourceAddress: entry.address,
+    tokenAddress: token.address || '',
+    symbol: token.symbol || '',
+    name: token.name || token.symbol || '',
+    logoURI: token.logoURI,
+    balanceParsed: info.balanceParsed,
+  });
+  const filtered = Array.from(excluded.values(), (row) => ({
+    ...display(row),
+    fiatValue: row.info.fiatValue || undefined,
+  }));
+  const assets = Array.from(
+    spendable.values(),
+    (row): IKeylessMigrationAssetItem => {
+      const { token, info } = row;
+      const isNative = Boolean(token.isNative || !token.address);
+      return {
+        ...display(row),
+        sourceWalletId,
+        sourceIndexedAccountId: entry.indexedAccountId,
+        decimals: token.decimals ?? 18,
+        balance: info.balance || info.balanceParsed,
+        fiatValue: info.fiatValue || '0',
+        isNative,
+        isNativeMaxSweep: isNative,
+        status: EKeylessMigrationItemStatus.Ready,
+        payer: 'user',
+      };
+    },
+  );
+  return { assets, filtered, balanceError, isRiskyAddress };
 }
 
 function scanEntryKey(accountId: string, networkId: string) {
@@ -657,7 +685,7 @@ export default class ServiceKeylessMigration extends ServiceBase {
       progress.phase === EKeylessMigrationPhase.Cancelled ||
       progress.phase === EKeylessMigrationPhase.Failed;
     const review = finished ? buildMigrationReview(state) : undefined;
-    const snapshot = review ? { ...progress, review } : progress;
+    const snapshot = { ...progress, scanScope: state.plan.scanScope, review };
     await this.publishProgress(snapshot);
     return snapshot;
   }
@@ -3745,19 +3773,20 @@ export default class ServiceKeylessMigration extends ServiceBase {
    * subsidy quotes.
    */
   @backgroundMethod()
-  async prepareScannedAssetPreview(params: {
-    sourceWalletId: string;
-    networkIssues?: IKeylessMigrationNetworkIssue[];
-    sourceWalletName?: string;
-    sourceAccountCount?: number;
-    sourceAssets?: IKeylessMigrationAssetItem[];
-    targetWalletId: string;
-    targetIndexedAccountId?: string;
-    nonDirectHoldings?: IKeylessNonDirectHoldingsSummary;
-    skipAutoCreateMissingAccounts?: boolean;
-    reusePlanId?: string;
-    excludedItemIds?: string[];
-  }): Promise<IKeylessMigrationPlan> {
+  async prepareScannedAssetPreview(
+    params: IMigrationScanScope & {
+      sourceWalletId: string;
+      networkIssues?: IKeylessMigrationNetworkIssue[];
+      sourceWalletName?: string;
+      sourceAccountCount?: number;
+      sourceAssets?: IKeylessMigrationAssetItem[];
+      targetWalletId: string;
+      targetIndexedAccountId?: string;
+      nonDirectHoldings?: IKeylessNonDirectHoldingsSummary;
+      reusePlanId?: string;
+      excludedItemIds?: string[];
+    },
+  ): Promise<IKeylessMigrationPlan> {
     const {
       sourceWalletId,
       targetWalletId,
@@ -3803,6 +3832,14 @@ export default class ServiceKeylessMigration extends ServiceBase {
     const planId = params.reusePlanId || generateUUID();
     const plan: IKeylessMigrationPlan = {
       planId,
+      scanScope: params.remainingNetworkIds?.length
+        ? {
+            networkIds: params.networkIds?.slice(),
+            remainingNetworkIds: params.remainingNetworkIds.slice(),
+            sourceIndexedAccountIds: params.sourceIndexedAccountIds?.slice(),
+            skipAutoCreateMissingAccounts,
+          }
+        : undefined,
       sourceWalletId,
       sourceWalletName:
         params.sourceWalletName ||
@@ -4597,6 +4634,7 @@ export default class ServiceKeylessMigration extends ServiceBase {
     await publishEstimate([], queue.map(snapshotAsset));
     const plan: IKeylessMigrationPlan = {
       planId,
+      scanScope: previousState?.plan.scanScope,
       sourceWalletId,
       sourceWalletName:
         params.sourceWalletName ||

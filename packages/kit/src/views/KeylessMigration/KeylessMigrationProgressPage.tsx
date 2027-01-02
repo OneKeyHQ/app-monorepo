@@ -487,6 +487,8 @@ export function KeylessMigrationProgressPage() {
               fullNetworkIds: networkIds,
               scanRemainingOnly: true,
               skipAutoCreateMissingAccounts:
+                route.params.skipAutoCreateMissingAccounts ??
+                progress.scanScope?.skipAutoCreateMissingAccounts ??
                 scan?.params.skipAutoCreateMissingAccounts,
               targetWalletId,
               targetIndexedAccountId,

@@ -11,6 +11,7 @@ import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import type {
   IKeylessMigrationMissingAddressesSummary,
   IMigrationExecutionRequest,
+  IMigrationScanScope,
 } from '@onekeyhq/shared/types/keylessMigration';
 
 export enum EAccountManagerStacksRoutes {
@@ -152,15 +153,12 @@ export type IAccountManagerStacksParamList = {
     acknowledgedSkippedUnsupportedCount?: number;
     acknowledgedSkippedInsufficientGasCount?: number;
   };
-  [EAccountManagerStacksRoutes.KeylessMigrationProgress]: {
+  [EAccountManagerStacksRoutes.KeylessMigrationProgress]: IMigrationScanScope & {
     planId: string;
     signOnly: boolean;
     sourceWalletId: string;
-    sourceIndexedAccountIds?: string[];
-    networkIds?: string[];
     targetWalletId: string;
     targetIndexedAccountId?: string;
     includeNativeGasSweep: boolean;
-    remainingNetworkIds?: string[];
   };
 };

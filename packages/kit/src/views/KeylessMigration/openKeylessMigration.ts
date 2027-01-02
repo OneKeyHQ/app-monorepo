@@ -28,6 +28,7 @@ export async function openKeylessMigration(
     navigation.pushModal(EModalRoutes.AccountManagerStacks, {
       screen: EAccountManagerStacksRoutes.KeylessMigrationProgress,
       params: {
+        ...currentProgress.scanScope,
         planId: currentProgress.planId,
         signOnly: currentProgress.signOnly !== false,
         sourceWalletId,
