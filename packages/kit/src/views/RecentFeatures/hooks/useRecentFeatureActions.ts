@@ -138,8 +138,9 @@ export function useRecentFeatureActions() {
           void switchTabAsync(ETabRoutes.DeviceManagement);
         }
       },
+      // Not pushFullModal: on iOS it opens under this page, which is a modal.
       prime: () =>
-        navigation.pushFullModal(EModalRoutes.PrimeModal, {
+        navigation.pushModal(EModalRoutes.PrimeModal, {
           screen: EPrimePages.PrimeDashboard,
           params: { networkId: network?.id },
         }),

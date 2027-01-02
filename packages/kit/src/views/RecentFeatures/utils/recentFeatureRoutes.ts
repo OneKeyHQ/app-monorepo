@@ -1,6 +1,7 @@
 import type { IRecentFeatureId } from '@onekeyhq/shared/src/consts/recentFeatures';
 import type { IProfileDrawerItem } from '@onekeyhq/shared/src/logger/scopes/wallet/scenes/profileDrawer';
 import {
+  EChainSelectorPages,
   EDAppConnectionModal,
   EDiscoveryModalRoutes,
   EModalAddressBookRoutes,
@@ -79,6 +80,7 @@ export type IRecentFeatureRoute =
       | EModalSettingRoutes.SettingAccountDerivationModal
       | EModalAddressBookRoutes.ListItemModal
     >
+  | IPage<EModalRoutes.ChainSelectorModal, EChainSelectorPages.ChainListSearch>
   | IPage<
       EModalRoutes.DiscoveryModal,
       | EDiscoveryModalRoutes.HistoryListModal
@@ -266,6 +268,11 @@ export const RECENT_FEATURE_ROUTES: Record<
     {
       modal: EModalRoutes.SettingModal,
       screen: EModalSettingRoutes.SettingChainListSearch,
+    },
+    // The same page, opened from the network selector.
+    {
+      modal: EModalRoutes.ChainSelectorModal,
+      screen: EChainSelectorPages.ChainListSearch,
     },
   ],
   exportNet: [

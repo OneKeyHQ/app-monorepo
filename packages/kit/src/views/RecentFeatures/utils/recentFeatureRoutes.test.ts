@@ -1,5 +1,6 @@
 import { RECENT_FEATURE_IDS } from '@onekeyhq/shared/src/consts/recentFeatures';
 import {
+  EChainSelectorPages,
   EModalDeviceManagementRoutes,
   EModalRoutes,
   EModalSettingRoutes,
@@ -47,6 +48,16 @@ const NEVER_RECORDED: IRecentFeatureRoute[] = [
   {
     modal: EModalRoutes.SettingModal,
     screen: EModalSettingRoutes.SettingProtectModal,
+  },
+  // @ts-expect-error the form for a network, which also edits one
+  {
+    modal: EModalRoutes.ChainSelectorModal,
+    screen: EChainSelectorPages.AddCustomNetwork,
+  },
+  // @ts-expect-error choosing a network
+  {
+    modal: EModalRoutes.ChainSelectorModal,
+    screen: EChainSelectorPages.UnifiedNetworkSelector,
   },
   // @ts-expect-error travel mode
   {

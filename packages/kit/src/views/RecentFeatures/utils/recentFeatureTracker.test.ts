@@ -257,6 +257,16 @@ describe('recentFeatureTracker', () => {
         ),
       ],
       [
+        'addNetwork',
+        root(
+          HOME,
+          modal('m1', EModalRoutes.ChainSelectorModal, [
+            'UnifiedNetworkSelector',
+            'ChainListSearch',
+          ]),
+        ),
+      ],
+      [
         'signRec',
         root(
           HOME,
