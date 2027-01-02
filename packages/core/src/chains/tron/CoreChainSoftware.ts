@@ -22,11 +22,12 @@ import {
   type ICoreApiSignTxPayload,
   type ICurveName,
   type ISignedTxPro,
-  type IUnsignedTxPro,
 } from '../../types';
 import { ECoreApiExportedSecretKeyType } from '../../types';
 
-import type { IEncodedTxTron } from './types';
+import { verifyTronTx } from './verifiedTx';
+
+import type { IVerifiedTronTx } from './verifiedTx';
 import type { ISigner } from '../../base/ChainSigner';
 import type { IUnsignedMessageTron } from '../../types/coreTypesMessage';
 
@@ -43,16 +44,15 @@ function publicKeyToAddress(publicKey: string): string {
 }
 
 async function signTransaction(
-  unsignedTx: IUnsignedTxPro,
+  encodedTx: IVerifiedTronTx,
   signer: ISigner,
 ): Promise<ISignedTxPro> {
-  const encodedTx = unsignedTx.encodedTx as IEncodedTxTron;
   const [sig, recoveryParam] = await signer.sign(
     Buffer.from(encodedTx.txID, 'hex'),
   );
 
   const signedTx: ISignedTxPro = {
-    encodedTx: unsignedTx.encodedTx,
+    encodedTx,
     txid: encodedTx.txID,
     rawTx: JSON.stringify({
       ...encodedTx,
@@ -115,12 +115,12 @@ export default class CoreChainSoftware extends CoreChainApiBase {
     payload: ICoreApiSignTxPayload,
   ): Promise<ISignedTxPro> {
     // throw new NotImplemented();;
-    const { unsignedTx } = payload;
+    const encodedTx = verifyTronTx(payload.unsignedTx.encodedTx);
     const signer = await this.baseGetSingleSigner({
       payload,
       curve,
     });
-    return signTransaction(unsignedTx, signer);
+    return signTransaction(encodedTx, signer);
   }
 
   override async signMessage(payload: ICoreApiSignMsgPayload): Promise<string> {

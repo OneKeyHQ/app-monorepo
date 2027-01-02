@@ -47,7 +47,13 @@ let mockDevSettings: { enabled: boolean; settings: Record<string, boolean> } = {
   settings: {},
 };
 let mockSendTxStatus: Record<string, boolean> = { isSubmitting: false };
+// A TRON send that rents energy first: the one pre-send step that pays
+let mockTronRentalInfo:
+  | { isResourceRentalNeeded: boolean; isResourceRentalEnabled: boolean }
+  | undefined;
 let mockPayer = 'gasAccount';
+// What the page shows as paying the fee
+let mockEffectiveFeePayer = 'gasAccount';
 let mockFeeOverflow = false;
 let mockAcceptFeeOverflow = true;
 const mockEventListeners = new Map<string, Set<(payload: unknown) => void>>();
@@ -175,7 +181,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm', () => ({
   useSendSelectedFeeInfoAtom: () => [{ feeInfos: [] }],
   useSendFeeStatusAtom: () => [{}],
   useSendTxStatusAtom: () => [mockSendTxStatus],
-  useEffectiveFeePayerAtom: () => ['gasAccount'],
+  useEffectiveFeePayerAtom: () => [mockEffectiveFeePayer],
   useGasAccountUiStateAtom: () => [
     { selectedPayer: mockPayer, gasAccountQuote: { quoteId: 'quote-1' } },
   ],
@@ -189,7 +195,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm', () => ({
   useTxAdvancedSettingsAtom: () => [{}],
   useDecodedTxsAtom: () => [{ isBuildingDecodedTxs: false, decodedTxs: [] }],
   useSignatureConfirmActions: () => ({ current: mockActions }),
-  useTronResourceRentalInfoAtom: () => [undefined],
+  useTronResourceRentalInfoAtom: () => [mockTronRentalInfo],
   useTxFeeInfoInitAtom: () => [true],
   useDecodedTxsInitAtom: () => [true],
   useCustomRpcStatusAtom: () => [undefined],
@@ -253,6 +259,16 @@ const beforeBroadcastAction: IPrimeInfiniBeforeBroadcastAction = {
   },
 };
 
+// A rental the account pays for, along with its own fee
+function dueRental() {
+  mockPayer = 'user';
+  mockEffectiveFeePayer = 'user';
+  mockTronRentalInfo = {
+    isResourceRentalNeeded: true,
+    isResourceRentalEnabled: true,
+  };
+}
+
 function getFooterActions() {
   return mockFooterActions.mock.calls[
     mockFooterActions.mock.calls.length - 1
@@ -265,6 +281,7 @@ describe('TxConfirmActions Gas Account failure exit', () => {
     jest.clearAllMocks();
     mockVaultSettings.afterSendTxActionEnabled = false;
     mockPayer = 'gasAccount';
+    mockEffectiveFeePayer = 'gasAccount';
     mockFeeOverflow = false;
     mockAcceptFeeOverflow = true;
   });
@@ -1724,6 +1741,82 @@ describe('TxConfirmActions pre-send action', () => {
     expect(mockBatchSend).toHaveBeenCalledWith(
       expect.objectContaining(sendContext),
     );
+  });
+
+  describe('with an energy rental in the estimate', () => {
+    afterEach(() => {
+      mockTronRentalInfo = undefined;
+      mockPayer = 'gasAccount';
+      mockEffectiveFeePayer = 'gasAccount';
+    });
+
+    const confirm = async () => {
+      mockBatchSend.mockRejectedValue(new Error('broadcast failed'));
+      const preActions = jest.spyOn(
+        backgroundApiProxy.serviceSignatureConfirm,
+        'preActionsBeforeSending',
+      );
+      const update = jest.spyOn(
+        backgroundApiProxy.serviceSend,
+        'updateUnSignedTxBeforeSending',
+      );
+      render(
+        <TxConfirmActions
+          accountId="hd-1--0"
+          networkId="tron--0x2b6653dc"
+          securityCheckConfirmation="none"
+          securityCheckAcknowledgementKey="tx-1"
+        />,
+      );
+      await act(async () => {
+        await getFooterActions()
+          .onConfirm?.()
+          .catch(() => undefined);
+      });
+      expect(preActions).toHaveBeenCalledTimes(1);
+      expect(mockBatchSend).toHaveBeenCalledTimes(1);
+      return {
+        // what each step was told to rent
+        rentals: [
+          preActions.mock.calls[0][0],
+          update.mock.calls[0][0],
+          mockBatchSend.mock.calls[0][0] as object,
+        ].map((params) =>
+          'tronResourceRentalInfo' in params
+            ? params.tronResourceRentalInfo
+            : undefined,
+        ),
+        feePayer: preActions.mock.calls[0][0].feePayer,
+      };
+    };
+
+    it.each([
+      ['sponsored', 'gasAccount', 'user', 'gasAccount'],
+      ['sponsored by megafuel', 'megafuel', 'user', 'megafuel'],
+      ['paid by the chosen Gas Account', 'user', 'gasAccount', 'gasAccount'],
+      ['both', 'gasAccount', 'gasAccount', 'gasAccount'],
+    ])(
+      'rents nothing while the fee is %s',
+      async (_name, effectiveFeePayer, selectedPayer, feePayer) => {
+        dueRental();
+        mockEffectiveFeePayer = effectiveFeePayer;
+        mockPayer = selectedPayer;
+
+        await expect(confirm()).resolves.toEqual({
+          rentals: [undefined, undefined, undefined],
+          feePayer,
+        });
+      },
+    );
+
+    it('rents as shown while the user pays the fee', async () => {
+      dueRental();
+
+      await expect(confirm()).resolves.toEqual({
+        rentals: [mockTronRentalInfo, mockTronRentalInfo, mockTronRentalInfo],
+        feePayer: 'user',
+      });
+    });
   });
 });
 

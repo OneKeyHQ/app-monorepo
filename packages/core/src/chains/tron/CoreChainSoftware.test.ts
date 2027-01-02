@@ -1,9 +1,12 @@
+import { cloneDeep } from 'lodash';
+
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 import coreTestsUtils from '../../../@tests/coreTestsUtils';
 import coreTestsFixtures from '../../../@tests/fixtures/coreTestsFixtures';
 
 import CoreChainHd from './CoreChainHd';
+import CoreChainImported from './CoreChainImported';
 
 import type { IEncodedTxTron } from './types';
 
@@ -139,6 +142,129 @@ describe('TRON Core tests', () => {
     // TODO not working
     // const spy = jest.spyOn(coreApi, 'signTransaction');
     // expect(spy).toHaveBeenCalled();
+  });
+  describe('signTransaction of a tx whose id does not stand for its content', () => {
+    const encodedTx = txSamples[0].encodedTx as IEncodedTxTron;
+    const [contract] = encodedTx.raw_data.contract;
+    const withContracts = (contracts: unknown[]) => ({
+      ...encodedTx,
+      raw_data: { ...encodedTx.raw_data, contract: contracts },
+    });
+    const withValue = (value: Record<string, unknown>) =>
+      withContracts([
+        {
+          ...contract,
+          parameter: {
+            ...contract.parameter,
+            value: { ...contract.parameter.value, ...value },
+          },
+        },
+      ]);
+    const other = '411111111111111111111111111111111111111111';
+
+    it.each<[string, unknown]>([
+      ['id', { ...encodedTx, txID: 'ab'.repeat(32) }],
+      [
+        'raw bytes',
+        { ...encodedTx, raw_data_hex: `${encodedTx.raw_data_hex}00` },
+      ],
+      [
+        'id, without raw bytes',
+        { ...encodedTx, raw_data_hex: undefined, txID: 'ab'.repeat(32) },
+      ],
+      [
+        'missing id, without raw bytes',
+        { ...encodedTx, raw_data_hex: undefined, txID: undefined },
+      ],
+      ['contract count', withContracts([contract, contract])],
+      ['contract type', withContracts([{ ...contract, type: 'Unknown' }])],
+      ['payer', withValue({ owner_address: other })],
+      ['recipient', withValue({ to_address: other })],
+      ['amount', withValue({ amount: 100_001 })],
+    ])('never reaches the key: %s', async (_name, tx) => {
+      for (const coreApi of [new CoreChainHd(), new CoreChainImported()]) {
+        const getSigner = jest.spyOn(
+          coreApi as unknown as { baseGetSingleSigner: () => unknown },
+          'baseGetSingleSigner',
+        );
+        await expect(
+          coreApi.signTransaction({
+            networkInfo,
+            password: hdCredential.password,
+            credentials: { hd: hdCredential.hdCredentialHex },
+            account: hdAccounts[0],
+            unsignedTx: { encodedTx: tx as IEncodedTxTron },
+            relPaths: hdAccounts[0].relPaths,
+          }),
+        ).rejects.toThrow('does not match the transaction content');
+        expect(getSigner).not.toHaveBeenCalled();
+      }
+    });
+  });
+  describe('signTransaction of a tx not written as a node does', () => {
+    const encodedTx = txSamples[0].encodedTx as IEncodedTxTron;
+    const { raw_data_hex: _rawDataHex, ...withoutKey } = encodedTx;
+
+    it.each<[string, unknown]>([
+      ['no raw_data_hex', withoutKey],
+      ['raw_data_hex undefined', { ...encodedTx, raw_data_hex: undefined }],
+      ['raw_data_hex null', { ...encodedTx, raw_data_hex: null }],
+      ['raw_data_hex empty', { ...encodedTx, raw_data_hex: '' }],
+      ['id with 0x', { ...encodedTx, txID: `0x${encodedTx.txID}` }],
+      [
+        'id in upper case',
+        { ...encodedTx, txID: encodedTx.txID.toUpperCase() },
+      ],
+      [
+        'id with 0x in upper case',
+        { ...encodedTx, txID: `0x${encodedTx.txID.toUpperCase()}` },
+      ],
+      [
+        'id with 0x, no raw_data_hex',
+        { ...withoutKey, txID: `0x${encodedTx.txID}` },
+      ],
+    ])('signs the same: %s', async (_name, tx) => {
+      for (const coreApi of [new CoreChainHd(), new CoreChainImported()]) {
+        const sign = jest.fn(
+          async (_digest: Buffer): Promise<[Buffer, number]> => [
+            Buffer.alloc(64, 1),
+            0,
+          ],
+        );
+        jest
+          .spyOn(
+            coreApi as unknown as {
+              baseGetSingleSigner: () => Promise<{ sign: typeof sign }>;
+            },
+            'baseGetSingleSigner',
+          )
+          .mockResolvedValue({ sign });
+        const signTx = (unsigned: unknown) =>
+          coreApi.signTransaction({
+            networkInfo,
+            password: hdCredential.password,
+            credentials: { hd: hdCredential.hdCredentialHex },
+            account: hdAccounts[0],
+            unsignedTx: { encodedTx: unsigned as IEncodedTxTron },
+            relPaths: hdAccounts[0].relPaths,
+          });
+        const before = cloneDeep(tx);
+
+        const signed = await signTx(tx);
+        const expected = await signTx(encodedTx);
+
+        expect(sign).toHaveBeenCalledTimes(2);
+        expect(sign.mock.calls[0]).toEqual([
+          Buffer.from(encodedTx.txID, 'hex'),
+        ]);
+        expect(sign.mock.calls[0]).toEqual(sign.mock.calls[1]);
+        expect(signed.txid).toBe(expected.txid);
+        expect(signed.encodedTx).toEqual(encodedTx);
+        expect(JSON.parse(signed.rawTx)).toEqual(JSON.parse(expected.rawTx));
+        // What was passed in is left as it was
+        expect(tx).toStrictEqual(before);
+      }
+    });
   });
   it.skip('signMessage', async () => {
     const coreApi = new CoreChainHd();

@@ -1134,28 +1134,12 @@ class ServiceSignatureConfirm extends ServiceBase {
       networkId: string;
     } & IPreActionsBeforeSendingParams,
   ) {
-    const {
-      accountId,
-      networkId,
-      unsignedTxs,
-      tronResourceRentalInfo,
-      signOnly,
-      beforeBroadcastAction,
-      wcPayPreBroadcastRecord,
-      reviewQuoteValidUntil,
-    } = params;
+    const { accountId, networkId, ...sendContext } = params;
     const vault = await vaultFactory.getVault({
       networkId,
       accountId,
     });
-    return vault.preActionsBeforeSending({
-      unsignedTxs,
-      tronResourceRentalInfo,
-      signOnly,
-      beforeBroadcastAction,
-      wcPayPreBroadcastRecord,
-      reviewQuoteValidUntil,
-    });
+    return vault.preActionsBeforeSending(sendContext);
   }
 
   @backgroundMethod()

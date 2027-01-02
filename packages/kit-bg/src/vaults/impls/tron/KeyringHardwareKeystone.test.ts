@@ -1,7 +1,6 @@
 import { HardwareErrorCode } from '@onekeyfe/hwk-adapter-core';
 import TronWeb from 'tronweb';
 
-import { ethers } from '@onekeyhq/core/src/chains/evm/sdkEvm/ethers';
 import type { IEncodedTxTron } from '@onekeyhq/core/src/chains/tron/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
@@ -49,11 +48,39 @@ describe('KeyringHardwareKeystone.signTransaction', () => {
     connectId: 'keystone-wallet:test',
     deviceId: 'wallet-id',
   };
-  const encodedTx = {
-    txID: ethers.utils.sha256('0xdeadbeef').slice(2),
-    raw_data_hex: 'deadbeef',
-    raw_data: {},
-  } as unknown as IEncodedTxTron;
+  const encodedTx = (() => {
+    const transaction = {
+      raw_data: {
+        contract: [
+          {
+            type: 'TransferContract',
+            parameter: {
+              type_url: 'type.googleapis.com/protocol.TransferContract',
+              value: {
+                owner_address: TronWeb.utils.address.toHex(signerAddress),
+                to_address: TronWeb.utils.address.toHex(
+                  TronWeb.utils.crypto.pkToAddress(otherKey),
+                ),
+                amount: 1,
+              },
+            },
+          },
+        ],
+        ref_block_bytes: '0a95',
+        ref_block_hash: '81a16498bf36d557',
+        expiration: 1_697_179_737_000,
+        timestamp: 1_697_179_677_393,
+      },
+    };
+    const pb: unknown = TronWeb.utils.transaction.txJsonToPb(transaction);
+    return {
+      ...transaction,
+      raw_data_hex: TronWeb.utils.transaction
+        .txPbToRawDataHex(pb)
+        .replace(/^0x/, ''),
+      txID: TronWeb.utils.transaction.txPbToTxID(pb).replace(/^0x/, ''),
+    } as unknown as IEncodedTxTron;
+  })();
 
   function buildKeyring(tronSignTransaction: jest.Mock) {
     const getAdapterForVendor = jest
@@ -91,7 +118,7 @@ describe('KeyringHardwareKeystone.signTransaction', () => {
       dbDevice.deviceId,
       expect.objectContaining({
         path: dbAccount.path,
-        rawTxHex: 'deadbeef',
+        rawTxHex: encodedTx.raw_data_hex,
       }),
     );
     expect(result.txid).toBe(encodedTx.txID);
@@ -109,9 +136,9 @@ describe('KeyringHardwareKeystone.signTransaction', () => {
     ['invalid hex', 'zz'.repeat(65)],
     [
       'invalid recovery value',
-      `${signRawTransaction('deadbeef').slice(0, -2)}ff`,
+      `${signRawTransaction(encodedTx.raw_data_hex).slice(0, -2)}ff`,
     ],
-    ['wrong signer', signRawTransaction('deadbeef', otherKey)],
+    ['wrong signer', signRawTransaction(encodedTx.raw_data_hex, otherKey)],
     ['wrong transaction', signRawTransaction('deadbeee')],
   ])('rejects a transaction signature with %s', async (_label, signature) => {
     const tronSignTransaction = jest.fn().mockResolvedValue({

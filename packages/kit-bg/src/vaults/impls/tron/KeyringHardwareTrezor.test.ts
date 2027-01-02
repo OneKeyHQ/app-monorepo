@@ -1,4 +1,5 @@
 import type { IEncodedTxTron } from '@onekeyhq/core/src/chains/tron/types';
+import type { IVerifiedTronTx } from '@onekeyhq/core/src/chains/tron/verifiedTx';
 import { ThirdPartyMethodNotSupported } from '@onekeyhq/shared/src/errors/errors/thirdPartyHardwareErrors';
 
 import {
@@ -181,7 +182,7 @@ describe('buildTrezorTronSignTransactionParams', () => {
               },
             ],
           },
-        } as IEncodedTxTron,
+        } as unknown as IVerifiedTronTx,
       }),
     ).toThrow(ThirdPartyMethodNotSupported);
   });
@@ -215,7 +216,7 @@ describe('buildTrezorTronSignTransactionParams', () => {
               },
             ],
           },
-        } as IEncodedTxTron,
+        } as unknown as IVerifiedTronTx,
       }),
     ).toEqual({
       path: "m/44'/195'/0'/0/0",

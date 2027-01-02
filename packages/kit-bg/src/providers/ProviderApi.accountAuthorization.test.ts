@@ -355,6 +355,25 @@ it('Tron preserves explicit permissions and rejects foreign owners', async () =>
   }
 });
 
+it('Tron takes a transaction from a site only with its raw bytes', async () => {
+  const raw = fixtures.tron.transactions[2];
+  const h = setup('tron', fixtures.tron.address);
+  const tx = {
+    raw_data: tronUtils.deserializeTx.deserializeTransaction(
+      'TransferContract',
+      raw,
+    ),
+    txID: createHash('sha256').update(raw, 'hex').digest('hex'),
+  };
+  for (const raw_data_hex of [undefined, null, '', `${raw}00`]) {
+    await expect(
+      h.run('tron_signTransaction', { ...tx, raw_data_hex }),
+    ).rejects.toThrow('does not match raw_data_hex/txID');
+  }
+  expect(h.approve).not.toHaveBeenCalled();
+  await h.accepts('tron_signTransaction', { ...tx, raw_data_hex: raw });
+});
+
 it('preserves Babylon PSBT bytes and signer options', async () => {
   initBitcoinEcc();
   const { address, pub, psbt, uncompressed } = fixtures.babylon;
