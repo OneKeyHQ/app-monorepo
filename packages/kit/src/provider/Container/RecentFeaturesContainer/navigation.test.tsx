@@ -184,7 +184,9 @@ function Main() {
 
 const WALLET_CATEGORIES = [
   ESettingsTabNames.Wallet,
+  ESettingsTabNames.Connections,
   ESettingsTabNames.Network,
+  ESettingsTabNames.Notifications,
   ESettingsTabNames.Preferences,
   ESettingsTabNames.About,
   ESettingsTabNames.Search,
@@ -463,6 +465,25 @@ describe('recent features after real navigation', () => {
       closeModal();
       openNotifications();
       expect(await recent()).toEqual(['notif', 'prefs', 'network']);
+    });
+  });
+
+  // On a phone these two are pages inside a category.
+  describe.each([
+    ['network', ESettingsTabNames.Network],
+    ['prefs', ESettingsTabNames.Preferences],
+  ] as const)('from the category %s to another in the sidebar', (id, from) => {
+    it.each([
+      [ESettingsTabNames.Connections, ['dapp', id]],
+      // The notification settings are not a feature, only the list is.
+      [ESettingsTabNames.Notifications, [id]],
+    ])('keeps it after %s', async (to, expected) => {
+      start();
+      openSettings();
+      selectCategory(from);
+      selectCategory(to);
+      closeModal();
+      expect(await recent()).toEqual(expected);
     });
   });
 
