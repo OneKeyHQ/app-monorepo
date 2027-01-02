@@ -8,6 +8,7 @@ import type { IPerpsDepositToken } from '@onekeyhq/kit-bg/src/states/jotai/atoms
 import { isPerpsDirectDepositToken } from '../../../hooks/usePerpDepositUtils';
 
 type IAmountUnit = 'token' | 'usd';
+type IDepositShortcut = 'max' | 'partial';
 
 export function usePerpsAmountInput({
   unit,
@@ -26,7 +27,8 @@ export function usePerpsAmountInput({
     amount: string;
     unit: IAmountUnit;
     resetKey?: string;
-    usdShareDraft?: string;
+    usdShortcut?: IDepositShortcut;
+    usdDraft?: string;
   }>({ amount: '', unit, resetKey });
   const setAmount = useCallback(
     (amount: string) => setSource({ amount, unit, resetKey }),
@@ -40,16 +42,19 @@ export function usePerpsAmountInput({
         IPerpsDepositToken,
         'networkId' | 'contractAddress' | 'price'
       >,
-      shortcut: 'max' | 'partial' = 'max',
+      shortcut: IDepositShortcut = 'max',
     ) => {
       if (isPerpsDirectDepositToken(token)) {
+        // Without a price, a USD shortcut has no display value and would hide a token source.
+        if (unit === 'usd' && !priceBN.gt(0)) {
+          return;
+        }
         // Rounding a 5 USDC share to USD cents can put it below the minimum.
         setSource({
           amount: quantity.toFixed(),
           unit: 'token',
           resetKey,
-          usdShareDraft:
-            shortcut === 'partial' && unit === 'usd' ? '' : undefined,
+          usdShortcut: unit === 'usd' ? shortcut : undefined,
         });
         return;
       }
@@ -66,13 +71,10 @@ export function usePerpsAmountInput({
     () => new BigNumber(source.amount || '0'),
     [source.amount],
   );
-  const tokenAmountBN = useMemo(
-    () =>
-      source.unit === 'usd' && priceBN.gt(0)
-        ? sourceAmountBN.dividedBy(priceBN)
-        : sourceAmountBN,
-    [priceBN, source.unit, sourceAmountBN],
-  );
+  const tokenAmountBN = useMemo(() => {
+    if (source.unit === 'token') return sourceAmountBN;
+    return priceBN.gt(0) ? sourceAmountBN.dividedBy(priceBN) : new BigNumber(0);
+  }, [priceBN, source.unit, sourceAmountBN]);
   const tokenAmount = useMemo(
     () =>
       tokenAmountBN.isFinite() && tokenAmountBN.gt(0)
@@ -88,14 +90,14 @@ export function usePerpsAmountInput({
         return source.amount;
       }
       if (!priceBN.gt(0)) {
-        return source.usdShareDraft || source.amount;
+        return displayUnit === 'usd' ? (source.usdDraft ?? '') : '';
       }
       if (displayUnit === 'usd') {
         const usd = sourceAmountBN
           .multipliedBy(priceBN)
           .decimalPlaces(2, BigNumber.ROUND_HALF_UP);
-        // Padding a USD shortcut with zeros would use up the keypad's decimal places.
-        return source.usdShareDraft !== undefined
+        // Keep Max at two decimals. Partial shares leave room for more digits.
+        return source.usdShortcut === 'partial'
           ? usd.toFixed()
           : usd.toFixed(2);
       }
@@ -112,11 +114,12 @@ export function usePerpsAmountInput({
     setSource({ amount: '', unit, resetKey });
   } else if (
     unit === 'usd' &&
-    source.usdShareDraft !== undefined &&
-    source.usdShareDraft !== amount
+    source.unit === 'token' &&
+    priceBN.gt(0) &&
+    source.usdDraft !== amount
   ) {
     // Only the USD field needs a fallback. Transfers keep the exact token amount.
-    setSource({ ...source, usdShareDraft: amount });
+    setSource({ ...source, usdDraft: amount });
   }
 
   return {
