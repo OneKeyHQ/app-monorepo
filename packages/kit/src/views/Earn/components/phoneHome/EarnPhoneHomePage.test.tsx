@@ -275,6 +275,7 @@ const buildModel = (overrides: Record<string, unknown> = {}) =>
     retryAssets: jest.fn(async () => undefined),
     hasNoWallet: false,
     isPortfolioSettled: true,
+    arePositionsSettled: true,
     wallet: { isLoaded: true, hasError: false, refresh: jest.fn() },
     accountMarkets: { hasError: false, refresh: jest.fn() },
     hasPrincipalError: false,
@@ -440,6 +441,23 @@ describe("the phone home's Earn tab (P400, P466 to P477)", () => {
 });
 
 describe("the phone home's sections and tabs", () => {
+  it('keeps a holdings read failure out of the trending section', () => {
+    const model = buildModel();
+    const hold = { ...model.hold, failedSymbols: ['USDC'] };
+    const view = render(
+      <EarnPhoneHomePage
+        {...baseProps}
+        model={{ ...model, hold, isEmptyPortfolio: true }}
+      />,
+    );
+    expect(screen.queryByTestId('earn-assets-retry')).toBeNull();
+    view.rerender(
+      <EarnPhoneHomePage {...baseProps} model={{ ...model, hold }} />,
+    );
+    fireEvent.click(screen.getByTestId('earn-assets-retry'));
+    expect(hold.retry).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the holdings with a position, Trending tokens without one (P467)', () => {
     const view = render(
       <EarnPhoneHomePage {...baseProps} model={buildModel()} />,

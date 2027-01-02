@@ -20,6 +20,7 @@ const mockFormMounted = jest.fn();
 const mockFormUnmounted = jest.fn();
 let mockPayHasError = false;
 let mockPayLoaded = true;
+let mockPayFreshLoaded: boolean | undefined;
 let mockPayCanPickOther = true;
 const mockPayRefresh = jest.fn(async () => undefined);
 const mockRememberPickedPayToken = jest.fn();
@@ -37,13 +38,28 @@ const mockSwapRender = jest.fn<
     {
       isDisabled?: boolean;
       isPaymentIntentCurrent?: () => boolean;
+      fundingAssetGuard?: { available: boolean; isCurrent: () => boolean };
       isPaymentSelectionBlocked?: boolean;
+      depositToken?: {
+        symbol: string;
+        address: string;
+        decimals: number;
+        isNative?: boolean;
+      };
+      summaryRequest?: unknown;
       onOpenPayWith?: () => void;
       beforeSwap?: (amount: string, quotedAmount?: string) => Promise<boolean>;
       beforeTransfer?: (
         amount: string,
         quotedAmount?: string,
       ) => Promise<boolean>;
+      onTransferHold?: (
+        payToken:
+          | import('@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnRouter.utils').IEarnRouterPayToken
+          | undefined,
+      ) => void;
+      onSwapHold?: (isHeld: boolean) => void;
+      onAmountChange?: (value: string) => void;
       onSwapped: (result: {
         amount: string;
         balance?: string;
@@ -106,6 +122,7 @@ jest.mock(
       canPickOtherTokens: mockPayCanPickOther,
       defaultToken: mockPayToken,
       isLoaded: mockPayLoaded,
+      isFreshLoaded: mockPayFreshLoaded ?? mockPayLoaded,
       hasError: mockPayHasError,
       isExternalOwner: mockPayExternal,
       owner: mockPayExternal && !mockPayOwnerMissing ? mockPayOwner : undefined,
@@ -732,6 +749,7 @@ beforeEach(() => {
   platformEnv.isNative = false;
   mockPayHasError = false;
   mockPayLoaded = true;
+  mockPayFreshLoaded = undefined;
   mockPayCanPickOther = true;
   mockPayExternal = false;
   mockPayOwnerMissing = false;
@@ -1533,6 +1551,8 @@ it.each([undefined, 'USDT'])(
     expect(onTokenChange).toHaveBeenLastCalledWith({
       symbol: 'USDT',
       networkId: otherChain.networkId,
+      address: otherChain.token.address,
+      isNative: Boolean(otherChain.token.isNative),
       isPicked: false,
     });
     expect(screen.queryByTestId('stake-form')).toBeNull();
@@ -1542,6 +1562,8 @@ it.each([undefined, 'USDT'])(
     expect(onTokenChange).toHaveBeenLastCalledWith({
       symbol: 'USDT',
       networkId: deposit.networkId,
+      address: deposit.token.address,
+      isNative: Boolean(deposit.token.isNative),
       isPicked: true,
     });
     await waitFor(() =>
@@ -1850,6 +1872,7 @@ it('shows a wallet retry instead of an endless pay-with placeholder', async () =
   await waitFor(() => expect(mockPayRefresh).toHaveBeenCalledTimes(1));
   mockPayHasError = false;
   mockPayLoaded = true;
+  mockPayFreshLoaded = undefined;
   view.rerender(makeView());
   expect(screen.queryByTestId('earn-deposit-wallet-retry')).toBeNull();
 });
@@ -4743,3 +4766,1391 @@ it.each([
     );
   },
 );
+
+async function installEtherFiVaultRpcMock(options?: {
+  tellerPaused?: boolean;
+  allowDeposits?: boolean;
+  rate?: string;
+  decimals?: number;
+}) {
+  const { Interface } = await import('@ethersproject/abi');
+  const tellerIface = new Interface([
+    'function isPaused() view returns (bool)',
+    'function shareLockPeriod() view returns (uint256)',
+    'function assetData(address asset) view returns (bool allowDeposits, bool allowWithdraws, uint16 sharePremium)',
+  ]);
+  const referIface = new Interface([
+    'function paused() view returns (bool)',
+    'function tellerWhiteList(address teller) view returns (bool)',
+  ]);
+  const legacyAccountantIface = new Interface([
+    'function getRateInQuoteSafe(address quote) view returns (uint256)',
+    'function accountantState() view returns (address payoutAddress, uint128 feesOwedInBase, uint128 totalSharesLastUpdate, uint96 exchangeRate, uint16 allowedExchangeRateChangeUpper, uint16 allowedExchangeRateChangeLower, uint64 lastUpdateTimestamp, bool isPaused, uint32 minimumUpdateDelayInSeconds, uint16 managementFee)',
+  ]);
+  const perfAccountantIface = new Interface([
+    'function getRateInQuoteSafe(address quote) view returns (uint256)',
+    'function accountantState() view returns (address payoutAddress, uint96 highwaterMark, uint128 feesOwedInBase, uint128 totalSharesLastUpdate, uint96 exchangeRate, uint16 allowedExchangeRateChangeUpper, uint16 allowedExchangeRateChangeLower, uint64 lastUpdateTimestamp, bool isPaused, uint24 minimumUpdateDelayInSeconds, uint16 platformFee, uint16 performanceFee)',
+  ]);
+  const erc20Iface = new Interface([
+    'function decimals() view returns (uint8)',
+  ]);
+  const zeroAddr = '0x0000000000000000000000000000000000000001';
+
+  mockProxyRpc.mockImplementation(async (rawParams: unknown) => {
+    const req = (
+      rawParams as {
+        request?: { params?: Array<{ to?: string; data?: string }> };
+      }
+    )?.request?.params?.[0];
+    const to = (req?.to ?? '').toLowerCase();
+    const selector = (req?.data ?? '').slice(0, 10);
+    if (selector === tellerIface.getSighash('isPaused')) {
+      return [
+        tellerIface.encodeFunctionResult('isPaused', [
+          Boolean(options?.tellerPaused),
+        ]),
+      ];
+    }
+    if (selector === tellerIface.getSighash('shareLockPeriod')) {
+      return [tellerIface.encodeFunctionResult('shareLockPeriod', [0])];
+    }
+    if (selector === tellerIface.getSighash('assetData')) {
+      return [
+        tellerIface.encodeFunctionResult('assetData', [
+          options?.allowDeposits ?? true,
+          true,
+          0,
+        ]),
+      ];
+    }
+    if (selector === referIface.getSighash('paused')) {
+      return [referIface.encodeFunctionResult('paused', [false])];
+    }
+    if (selector === referIface.getSighash('tellerWhiteList')) {
+      return [referIface.encodeFunctionResult('tellerWhiteList', [true])];
+    }
+    if (selector === legacyAccountantIface.getSighash('getRateInQuoteSafe')) {
+      const defaultRate =
+        to === '0xea23ac6d7d11f6b181d6b98174d334478adae6b0'
+          ? '100000000'
+          : '1000000000000000000';
+      return [
+        legacyAccountantIface.encodeFunctionResult('getRateInQuoteSafe', [
+          options?.rate ?? defaultRate,
+        ]),
+      ];
+    }
+    if (selector === legacyAccountantIface.getSighash('accountantState')) {
+      if (to === '0xea23ac6d7d11f6b181d6b98174d334478adae6b0') {
+        return [
+          perfAccountantIface.encodeFunctionResult('accountantState', [
+            zeroAddr,
+            0,
+            0,
+            0,
+            '100000000',
+            10_000,
+            9000,
+            1,
+            false,
+            0,
+            0,
+            0,
+          ]),
+        ];
+      }
+      return [
+        legacyAccountantIface.encodeFunctionResult('accountantState', [
+          zeroAddr,
+          0,
+          0,
+          '1000000000000000000',
+          10_000,
+          9000,
+          1,
+          false,
+          0,
+          0,
+        ]),
+      ];
+    }
+    if (selector === erc20Iface.getSighash('decimals')) {
+      const defaultDecimals =
+        to === '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf' ? 8 : 18;
+      return [
+        erc20Iface.encodeFunctionResult('decimals', [
+          options?.decimals ?? defaultDecimals,
+        ]),
+      ];
+    }
+    return ['0x'];
+  });
+}
+
+async function renderLiquidBtcBridge() {
+  await installEtherFiVaultRpcMock();
+  const cbBtc = {
+    ...tokenInfo.token,
+    symbol: 'cbBTC',
+    address: '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf',
+    decimals: 8,
+    isNative: false,
+  };
+  const solPay = {
+    key: 'sol--101|native',
+    networkId: 'sol--101',
+    accountId: 'sol-account',
+    amount: '0.8732',
+    fiatValueUsd: '140',
+    priceUsd: '160',
+    isDepositToken: false,
+    token: {
+      $key: 'sol',
+      networkId: 'sol--101',
+      address: '',
+      symbol: 'SOL',
+      name: 'Solana',
+      decimals: 9,
+      isNative: true,
+    },
+  };
+  mockPayToken = solPay;
+  mockPayHeldTokens = [solPay];
+  mockAvailablePayTokens = [solPay];
+  mockGetEarnAssetsList.mockResolvedValue({ assets: [item(cbBtc)] });
+
+  render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, balanceParsed: '0', token: cbBtc }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0x5f46d540b6ed704c3c8789105f30e075aa900726',
+        symbol: 'cbBTC',
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+
+  await waitFor(() => expect(mockSwapRender).toHaveBeenCalled());
+  return mockSwapRender.mock.lastCall?.[0];
+}
+
+it('invalidates a pending SOL to cbBTC bridge when the vault removes and restores cbBTC (OK-70842)', async () => {
+  const initial = await renderLiquidBtcBridge();
+  mockCheckAmount.mockResolvedValue({ code: 70_006, message: '认购余额不足' });
+  const otherAsset = item({
+    ...tokenInfo.token,
+    symbol: 'WBTC',
+    address: '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599',
+    decimals: 8,
+  });
+  mockGetEarnAssetsList.mockResolvedValueOnce({ assets: [otherAsset] });
+  jest.useFakeTimers();
+  try {
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalPendingTxConfirmed, {
+        accountId: 'account-1',
+        networkId: 'evm--1',
+        txid: '0xother',
+        status: EDecodedTxStatus.Confirmed,
+      });
+    });
+    await act(async () => jest.advanceTimersByTimeAsync(3000));
+    expect(mockGetEarnAssetsList).toHaveBeenCalledTimes(2);
+    expect(initial?.isPaymentIntentCurrent?.()).toBe(true);
+    await expect(
+      initial?.beforeTransfer?.('0.00105', '0.001066'),
+    ).resolves.toBe(false);
+    expect(mockProxyRpc).not.toHaveBeenCalled();
+    expect(initial?.fundingAssetGuard?.isCurrent()).toBe(false);
+    expect(mockSwapRender.mock.lastCall?.[0].fundingAssetGuard?.available).toBe(
+      false,
+    );
+
+    await act(async () => jest.advanceTimersByTimeAsync(7000));
+    expect(mockGetEarnAssetsList).toHaveBeenCalledTimes(3);
+    expect(initial?.fundingAssetGuard?.isCurrent()).toBe(false);
+    const restored = mockSwapRender.mock.lastCall?.[0];
+    expect(restored?.fundingAssetGuard?.isCurrent()).toBe(true);
+    await expect(
+      restored?.beforeTransfer?.('0.00105', '0.001066'),
+    ).resolves.toBe(true);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('defers 70006 balance failure during cross-chain pre-funding for ether.fi Liquid BTC only when on-chain BoringVault checks pass (OK-70842)', async () => {
+  const swapProps = await renderLiquidBtcBridge();
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 70_006,
+    message: '认购余额不足',
+  });
+  await expect(
+    swapProps?.beforeTransfer?.('0.00105', '0.001066'),
+  ).resolves.toBe(true);
+  expect(mockToastError).not.toHaveBeenCalled();
+
+  await installEtherFiVaultRpcMock({ tellerPaused: true });
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 70_006,
+    message: '认购余额不足',
+  });
+  await expect(
+    swapProps?.beforeTransfer?.('0.00105', '0.001066'),
+  ).resolves.toBe(false);
+  expect(mockToastError).toHaveBeenLastCalledWith({
+    title: 'defi_action_unavailable__msg',
+  });
+
+  await installEtherFiVaultRpcMock({ rate: '200000000' });
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 70_006,
+    message: '认购余额不足',
+  });
+  // P1-01 boundary: quoted estimate 4 atomic units (minimumMintRaw=1) passes alone,
+  // while guaranteed minimum 3 atomic units (minimumMintRaw=0) must block!
+  await expect(
+    swapProps?.beforeTransfer?.('0.00000003', '0.00000004'),
+  ).resolves.toBe(false);
+  expect(mockToastError).toHaveBeenLastCalledWith({
+    title: 'swap_page.alert.minimum_amount',
+  });
+
+  // Even when destination wallet already holds >= toAmount (so server checkAmount succeeds with code=0),
+  // a sub-minimum guaranteed minToAmount (3 atomic units -> minimumMintRaw=0) must STILL block!
+  mockToastError.mockClear();
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 0,
+    message: '',
+    data: { alerts: [] },
+  });
+  await expect(
+    swapProps?.beforeTransfer?.('0.00000003', '0.00000004'),
+  ).resolves.toBe(false);
+  expect(mockToastError).toHaveBeenLastCalledWith({
+    title: 'swap_page.alert.minimum_amount',
+  });
+
+  mockToastError.mockClear();
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 70_006,
+    message: '认购余额不足',
+  });
+  await expect(
+    swapProps?.beforeTransfer?.('0.00000004', '0.00000004'),
+  ).resolves.toBe(true);
+  expect(mockToastError).not.toHaveBeenCalled();
+
+  await installEtherFiVaultRpcMock();
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 70_099,
+    message: 'vault paused',
+  });
+  await expect(
+    swapProps?.beforeTransfer?.('0.00105', '0.001066'),
+  ).resolves.toBe(false);
+  expect(mockToastError).toHaveBeenLastCalledWith({ title: 'vault paused' });
+});
+
+it('routes same-chain ERC-20 swaps into ether.fi Liquid ETH through canonical WETH only when asset-list permits WETH and recovers WETH funding records (OK-70843)', async () => {
+  await installEtherFiVaultRpcMock();
+  const nativeEth = {
+    ...tokenInfo.token,
+    symbol: 'ETH',
+    address: '',
+    decimals: 18,
+    isNative: true,
+  };
+  const canonicalWeth = {
+    ...tokenInfo.token,
+    symbol: 'WETH',
+    address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+    decimals: 18,
+    isNative: false,
+  };
+  const sUsde = {
+    key: 'evm--1|susde',
+    networkId: 'evm--1',
+    accountId: 'account-1',
+    amount: '0.1913',
+    fiatValueUsd: '0.24',
+    priceUsd: '1.25',
+    isDepositToken: false,
+    token: {
+      $key: 'susde',
+      networkId: 'evm--1',
+      address: '0x9D39A5DE30e57443BfF2A8307A4256c8797A3497',
+      symbol: 'sUSDe',
+      name: 'Staked USDe',
+      decimals: 18,
+      isNative: false,
+    },
+  };
+  mockPayToken = sUsde;
+  mockPayHeldTokens = [sUsde];
+  mockAvailablePayTokens = [sUsde];
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [item(nativeEth), item(canonicalWeth)],
+  });
+
+  const view = render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: nativeEth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+
+  await waitFor(() =>
+    expect(mockSwapRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        depositToken: expect.objectContaining({
+          symbol: 'WETH',
+          address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+          decimals: 18,
+          isNative: false,
+        }),
+        summaryRequest: expect.objectContaining({
+          kind: 'staking',
+          provider: 'etherfi',
+          symbol: 'WETH',
+          inputTokenAddress: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+        }),
+      }),
+    ),
+  );
+
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 70_006,
+    message: '认购余额不足',
+  });
+  const swapProps = mockSwapRender.mock.lastCall?.[0];
+  await expect(swapProps?.beforeSwap?.('0.01', '0.0101')).resolves.toBe(true);
+  expect(mockCheckAmount).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      provider: 'etherfi',
+      symbol: 'WETH',
+      inputTokenAddress: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+    }),
+  );
+
+  // Mobile native WETH swap pre-funding also defers 70006 when BoringVault checks pass
+  platformEnv.isNative = true;
+  view.rerender(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: nativeEth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  mockCheckAmount.mockResolvedValueOnce({
+    code: 70_006,
+    message: '认购余额不足',
+  });
+  const mobileSwapProps = mockSwapRender.mock.lastCall?.[0];
+  await expect(mobileSwapProps?.beforeSwap?.('0.01', '0.0101')).resolves.toBe(
+    true,
+  );
+  platformEnv.isNative = false;
+  view.unmount();
+
+  // P1-02: When /v1/asset-list omits WETH, do NOT fabricate WETH routing
+  mockSwapRender.mockReset();
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [item(nativeEth)],
+  });
+  const withoutWeth = render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: nativeEth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  await waitFor(() => expect(mockGetEarnAssetsList).toHaveBeenCalled());
+  for (const [renderedProps] of mockSwapRender.mock.calls) {
+    expect(renderedProps.depositToken?.symbol).not.toBe('WETH');
+  }
+  withoutWeth.unmount();
+
+  // P1-03: Cold-start reopen on native ETH detects unresolved WETH funding record and blocks duplicate deposit
+  const ethPay = {
+    key: 'evm--1|eth',
+    networkId: 'evm--1',
+    accountId: 'account-1',
+    amount: '1.5',
+    fiatValueUsd: '3600',
+    priceUsd: '2400',
+    isDepositToken: true,
+    token: {
+      $key: 'eth',
+      networkId: 'evm--1',
+      address: '',
+      symbol: 'ETH',
+      name: 'Ether',
+      decimals: 18,
+      isNative: true,
+    },
+  };
+  mockPayToken = ethPay;
+  mockPayHeldTokens = [ethPay];
+  mockAvailablePayTokens = [ethPay];
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [item(nativeEth), item(canonicalWeth)],
+  });
+  mockUseEarnFunding.mockImplementation((scope: unknown) =>
+    typeof scope === 'string' &&
+    scope.toLowerCase().includes('0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2')
+      ? { status: 'submitted', txId: '0xpending-weth-deposit' }
+      : undefined,
+  );
+  const coldEthView = render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: nativeEth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  await waitFor(() =>
+    expect(mockReconcileDestination).toHaveBeenCalledWith(
+      expect.objectContaining({
+        depositKey: expect.stringMatching(
+          /c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2/i,
+        ),
+      }),
+    ),
+  );
+  expect(mockStakeRender).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      isDisabled: true,
+    }),
+  );
+  coldEthView.unmount();
+
+  // P1-03b: Re-entering via WETH entry while paying with ETH (or ETH entry when /v1/asset-list omits WETH) STILL recovers WETH record
+  mockReconcileDestination.mockClear();
+  mockStakeRender.mockClear();
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [item(nativeEth)],
+  });
+  const coldWethView = render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: canonicalWeth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'WETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  await waitFor(() =>
+    expect(mockReconcileDestination).toHaveBeenCalledWith(
+      expect.objectContaining({
+        depositKey: expect.stringMatching(
+          /c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2/i,
+        ),
+      }),
+    ),
+  );
+  expect(mockStakeRender).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      isDisabled: true,
+    }),
+  );
+  coldWethView.unmount();
+
+  // P2-R5-01: Completed sUSDe -> WETH swap handoff survives transient 3s stake-assets refresh failure and recovers on 10s refresh
+  mockUseEarnFunding.mockReturnValue(undefined);
+  mockReconcileDestination.mockClear();
+  mockStakeRender.mockClear();
+  mockSwapRender.mockClear();
+  mockStakeApproval.mockReturnValue({
+    approve: {
+      approveType: EApproveType.Legacy,
+      approveTarget: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+    },
+    error: false,
+    retry: jest.fn(),
+  });
+  mockPayToken = sUsde;
+  mockPayHeldTokens = [sUsde];
+  mockAvailablePayTokens = [sUsde];
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [item(nativeEth), item(canonicalWeth)],
+  });
+  const handoffRecoveryView = render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: nativeEth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  await waitFor(() =>
+    expect(mockSwapRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        depositToken: expect.objectContaining({ symbol: 'WETH' }),
+      }),
+    ),
+  );
+  const swapFormProps =
+    mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+  await act(async () => {
+    swapFormProps?.onSwapped({
+      amount: '0.0123',
+      balance: '0.0123',
+      fundingKey: 'swap-weth-1',
+      fundingTxId: '0xswap-weth-1',
+      funding: { kind: 'swap', actionLabel: 'Swap' },
+    });
+  });
+  await waitFor(() =>
+    expect(mockStakeRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'WETH',
+        isDisabled: false,
+        initialAmount: '0.0123',
+        autoSubmitKey: 1,
+        completedFunding: { kind: 'swap', actionLabel: 'Swap' },
+      }),
+    ),
+  );
+
+  // Emit LocalPendingTxConfirmed: 3s refresh fails transiently, 10s refresh succeeds
+  jest.useFakeTimers();
+  try {
+    mockGetEarnAssetsList
+      .mockRejectedValueOnce(new OneKeyLocalError('transient 3s error'))
+      .mockResolvedValueOnce({
+        assets: [item(nativeEth), item(canonicalWeth)],
+      });
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalPendingTxConfirmed, {
+        accountId: 'account-1',
+        networkId: 'evm--1',
+        txid: '0xswap-weth-1',
+        status: EDecodedTxStatus.Confirmed,
+      });
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(3000);
+    });
+    expect(mockStakeRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'WETH',
+        isDisabled: true,
+        initialAmount: '0.0123',
+        autoSubmitKey: undefined,
+        completedFunding: { kind: 'swap', actionLabel: 'Swap' },
+      }),
+    );
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(7000);
+    });
+    expect(mockStakeRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'WETH',
+        isDisabled: false,
+        initialAmount: '0.0123',
+        autoSubmitKey: 1,
+        completedFunding: { kind: 'swap', actionLabel: 'Swap' },
+      }),
+    );
+
+    // P2-R6-02: If a subsequent successful /v1/asset-list refresh omits WETH (returning only ETH),
+    // the form stays pinned to WETH, disabled, with autoSubmitKey withheld until WETH returns
+    mockGetEarnAssetsList
+      .mockResolvedValueOnce({ assets: [item(nativeEth)] })
+      .mockResolvedValueOnce({
+        assets: [item(nativeEth), item(canonicalWeth)],
+      });
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalPendingTxConfirmed, {
+        accountId: 'account-1',
+        networkId: 'evm--1',
+        txid: '0xswap-weth-2',
+        status: EDecodedTxStatus.Confirmed,
+      });
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(3000);
+    });
+    expect(mockStakeRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'WETH',
+        isDisabled: true,
+        initialAmount: '0.0123',
+        autoSubmitKey: undefined,
+        completedFunding: { kind: 'swap', actionLabel: 'Swap' },
+      }),
+    );
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(7000);
+    });
+    expect(mockStakeRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'WETH',
+        isDisabled: false,
+        initialAmount: '0.0123',
+        autoSubmitKey: 1,
+        completedFunding: { kind: 'swap', actionLabel: 'Swap' },
+      }),
+    );
+  } finally {
+    handoffRecoveryView.unmount();
+    jest.useRealTimers();
+  }
+
+  // P2-R6-01: While swap confirmation modal is still open (before Done / onSwapped),
+  // transient 3s asset refresh failure and 10s recovery keep EarnRouterSwapDepositForm mounted on WETH
+  mockStakeRender.mockClear();
+  mockSwapRender.mockClear();
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [item(nativeEth), item(canonicalWeth)],
+  });
+  const preDoneView = render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: nativeEth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  await waitFor(() =>
+    expect(mockSwapRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        depositToken: expect.objectContaining({ symbol: 'WETH' }),
+      }),
+    ),
+  );
+  mockStakeRender.mockClear();
+  const preDoneCallsBefore = mockSwapRender.mock.calls.length;
+  jest.useFakeTimers();
+  try {
+    const preDoneInitialSwapProps =
+      mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+    expect(preDoneInitialSwapProps?.fundingAssetGuard?.isCurrent()).toBe(true);
+    act(() => {
+      preDoneInitialSwapProps?.onSwapHold?.(true);
+    });
+    // P2-R6-01 + P2-R7-01: Both transient error AND temporary WETH omission while swap is held before Done preserve WETH target
+    mockGetEarnAssetsList
+      .mockRejectedValueOnce(new OneKeyLocalError('pre-done 3s error'))
+      .mockResolvedValueOnce({
+        assets: [item(nativeEth)],
+      });
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalPendingTxConfirmed, {
+        accountId: 'account-1',
+        networkId: 'evm--1',
+        txid: '0xswap-pre-done',
+        status: EDecodedTxStatus.Confirmed,
+      });
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(3000);
+    });
+    expect(mockStakeRender).not.toHaveBeenCalled();
+    for (const [rendered] of mockSwapRender.mock.calls.slice(
+      preDoneCallsBefore,
+    )) {
+      expect(rendered.depositToken?.symbol).toBe('WETH');
+    }
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(7000);
+    });
+    for (const [rendered] of mockSwapRender.mock.calls.slice(
+      preDoneCallsBefore,
+    )) {
+      expect(rendered.depositToken?.symbol).toBe('WETH');
+    }
+    expect(preDoneInitialSwapProps?.fundingAssetGuard?.isCurrent()).toBe(false);
+    expect(mockSwapRender.mock.lastCall?.[0].fundingAssetGuard?.available).toBe(
+      false,
+    );
+    expect(
+      mockSwapRender.mock.lastCall?.[0].fundingAssetGuard?.isCurrent(),
+    ).toBe(false);
+    mockGetEarnAssetsList.mockResolvedValueOnce({
+      assets: [item(nativeEth), item(canonicalWeth)],
+    });
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalPendingTxConfirmed, {
+        accountId: 'account-1',
+        networkId: 'evm--1',
+        txid: '0xswap-pre-done-recover',
+        status: EDecodedTxStatus.Confirmed,
+      });
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(3000);
+    });
+    const activeSwapProps =
+      mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+    expect(activeSwapProps?.depositToken?.symbol).toBe('WETH');
+    expect(preDoneInitialSwapProps?.fundingAssetGuard?.isCurrent()).toBe(false);
+    expect(activeSwapProps?.fundingAssetGuard?.isCurrent()).toBe(true);
+    await act(async () => {
+      activeSwapProps?.onSwapped({
+        amount: '0.025',
+        balance: '0.025',
+        fundingKey: 'swap-pre-done-key',
+        fundingTxId: '0xswap-pre-done',
+        funding: { kind: 'swap', actionLabel: 'Swap' },
+      });
+      activeSwapProps?.onSwapHold?.(false);
+    });
+    expect(mockStakeRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'WETH',
+        isDisabled: false,
+        initialAmount: '0.025',
+        autoSubmitKey: 1,
+        completedFunding: { kind: 'swap', actionLabel: 'Swap' },
+      }),
+    );
+  } finally {
+    preDoneView.unmount();
+    jest.useRealTimers();
+  }
+
+  // P2-R9-02 & P2-R9-03: Direct WETH / weETH deposits on ether.fi stay on direct stake form across 3s refresh failure (showing disabled + Retry without WETH->WETH self-swap) and report directPayInputs
+  const weEthToken = {
+    ...nativeEth,
+    address: '0xCd5fE23C85820F7B72D0926FC9b05b43E359b7ee',
+    symbol: 'weETH',
+    name: 'Wrapped eETH',
+    decimals: 18,
+    networkId: 'evm--1',
+    isNative: false,
+  };
+  const directWethPayToken: typeof sUsde = {
+    ...sUsde,
+    key: 'evm--1|0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
+    networkId: 'evm--1',
+    accountId: 'account-1',
+    amount: '1.5',
+    fiatValueUsd: '3600',
+    priceUsd: '2400',
+    isDepositToken: false,
+    token: { ...canonicalWeth, $key: 'weth' },
+  };
+  mockPayToken = directWethPayToken;
+  mockPayHeldTokens = [directWethPayToken];
+  mockAvailablePayTokens = [directWethPayToken];
+  mockStakeRender.mockClear();
+  mockSwapRender.mockClear();
+  const onTokenChange = jest.fn();
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [item(nativeEth), item(canonicalWeth), item(weEthToken)],
+  });
+  const directWethView = render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: nativeEth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true, onTokenChange }}
+    />,
+  );
+  await waitFor(() =>
+    expect(mockStakeRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'WETH',
+        isDisabled: false,
+      }),
+    ),
+  );
+  expect(mockSwapRender).not.toHaveBeenCalled();
+  expect(onTokenChange).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      symbol: 'WETH',
+      directPayInputs: expect.arrayContaining([
+        expect.objectContaining({
+          address: '0xCd5fE23C85820F7B72D0926FC9b05b43E359b7ee',
+        }),
+      ]),
+    }),
+  );
+
+  jest.useFakeTimers();
+  try {
+    mockSwapRender.mockClear();
+    mockGetEarnAssetsList
+      .mockRejectedValueOnce(
+        new OneKeyLocalError('3s direct weth refresh error'),
+      )
+      .mockResolvedValueOnce({
+        assets: [item(nativeEth), item(canonicalWeth), item(weEthToken)],
+      });
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalPendingTxConfirmed, {
+        accountId: 'account-1',
+        networkId: 'evm--1',
+        txid: '0xdirect-weth-refresh',
+        status: EDecodedTxStatus.Confirmed,
+      });
+    });
+    // At t = 3s: refresh fails -> must stay on direct WETH stake form (zero WETH->WETH Swap), disabled with Retry button visible
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(3000);
+    });
+    expect(mockSwapRender).not.toHaveBeenCalled();
+    expect(screen.getByTestId('stake-assets-retry')).toBeTruthy();
+    expect(mockStakeRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'WETH',
+        isDisabled: true,
+      }),
+    );
+
+    // At t = 10s: refresh succeeds -> direct WETH stake re-enables and Retry clears
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(7000);
+    });
+    expect(mockSwapRender).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('stake-assets-retry')).toBeNull();
+    expect(mockStakeRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'WETH',
+        isDisabled: false,
+      }),
+    );
+  } finally {
+    directWethView.unmount();
+    jest.useRealTimers();
+  }
+
+  // P2-R9-01: StakeSection clears incompatible initialAmount when initialAmountPaySymbol ('USDC') differs from actual default payToken ('ETH')
+  const ethDefaultPayToken: typeof sUsde = {
+    ...sUsde,
+    key: 'evm--1|native',
+    networkId: 'evm--1',
+    accountId: 'account-1',
+    amount: '1',
+    fiatValueUsd: '2400',
+    priceUsd: '2400',
+    isDepositToken: false,
+    token: { ...nativeEth, $key: 'eth' },
+  };
+  mockPayToken = ethDefaultPayToken;
+  mockPayHeldTokens = [ethDefaultPayToken];
+  mockAvailablePayTokens = [ethDefaultPayToken];
+  mockSwapRender.mockClear();
+  const onIncompatibleAmountClear = jest.fn();
+  const usdcToken = {
+    ...nativeEth,
+    address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    symbol: 'USDC',
+    name: 'USD Coin',
+    decimals: 6,
+    networkId: 'evm--1',
+    isNative: false,
+  };
+  const incompatiblePayView = render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      initialAmount="0.125"
+      onAmountChange={onIncompatibleAmountClear}
+      tokenInfo={{ ...tokenInfo, token: usdcToken }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'morpho',
+        vault: '0x9999999999999999999999999999999999999999',
+        symbol: 'USDC',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{ acrossNetworks: true, initialAmountPaySymbol: 'USDC' }}
+    />,
+  );
+  expect(mockSwapRender).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      initialAmount: undefined,
+    }),
+  );
+  expect(onIncompatibleAmountClear).toHaveBeenCalledWith('');
+  incompatiblePayView.unmount();
+
+  // P1-R10-01: Typing 32 sUSDe, completing swap into 0.0123 WETH, and wallet refresh switching payToken to WETH preserves initialAmount='0.0123' and autoSubmitKey=1
+  mockPayToken = sUsde;
+  mockPayHeldTokens = [sUsde];
+  mockAvailablePayTokens = [sUsde];
+  mockStakeRender.mockClear();
+  mockSwapRender.mockClear();
+  mockGetEarnAssetsList.mockResolvedValue({
+    assets: [item(nativeEth), item(canonicalWeth)],
+  });
+  let controlledPayKey: string | undefined = sUsde.key;
+  const onHandoffAmount = jest.fn();
+  const onHandoffTokenChange = jest.fn();
+  const drawSwapToWethHandoff = () => (
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      offerSwitch={<div />}
+      tokenInfo={{ ...tokenInfo, token: nativeEth }}
+      protocolInfo={{
+        ...nativeProtocol,
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307eCe5Ee04E79073416C',
+        symbol: 'ETH',
+        earnAccount: {
+          ...fundingAccount,
+          accountId: 'account-1',
+          networkId: 'evm--1',
+        },
+      }}
+      payWith={{
+        acrossNetworks: true,
+        selectedKey: controlledPayKey,
+        onHandoffAmount,
+        onTokenChange: onHandoffTokenChange,
+        onSelectedKeyChange: (nextKey) => {
+          controlledPayKey = nextKey;
+        },
+      }}
+    />
+  );
+  const swapToWethHandoffView = render(drawSwapToWethHandoff());
+  await waitFor(() =>
+    expect(mockSwapRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        depositToken: expect.objectContaining({ symbol: 'WETH' }),
+      }),
+    ),
+  );
+  const typedSwapProps =
+    mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+  act(() => {
+    typedSwapProps?.onAmountChange?.('32');
+    typedSwapProps?.onTransferHold?.(sUsde);
+  });
+  expect(onHandoffTokenChange).toHaveBeenLastCalledWith(
+    expect.objectContaining({ symbol: 'sUSDe', isHeld: true }),
+  );
+  // P1-R12-01: Wallet refreshes and removes sUSDe BEFORE user clicks Done on swap confirmation
+  mockStakeRender.mockClear();
+  onHandoffTokenChange.mockClear();
+  mockPayToken = ethDefaultPayToken;
+  mockPayHeldTokens = [ethDefaultPayToken, directWethPayToken];
+  mockAvailablePayTokens = [ethDefaultPayToken, directWethPayToken];
+  swapToWethHandoffView.rerender(drawSwapToWethHandoff());
+  expect(mockStakeRender).not.toHaveBeenCalled();
+  for (const [reported] of onHandoffTokenChange.mock.calls) {
+    expect(reported).toMatchObject({ symbol: 'sUSDe', isPicked: true });
+  }
+  onHandoffTokenChange.mockClear();
+  const activeSwapProps =
+    mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+  await act(async () => {
+    activeSwapProps?.onSwapped({
+      amount: '0.0123',
+      balance: '0.0123',
+      fundingKey: 'swap-r10-weth',
+      fundingTxId: '0xswap-r10-weth',
+      funding: { kind: 'swap', actionLabel: 'Swap' },
+    });
+  });
+  expect(onHandoffAmount).toHaveBeenCalledWith(
+    expect.objectContaining({
+      amount: '0.0123',
+      symbol: 'WETH',
+      payKey: directWethPayToken.key,
+    }),
+  );
+  // Child EarnStakeForm echoes initialAmount on mount without corrupting WETH handoff
+  const mountedStakeProps =
+    mockStakeRender.mock.calls[mockStakeRender.mock.calls.length - 1]?.[0];
+  act(() => {
+    mountedStakeProps?.onAmountChange?.('0.0123');
+  });
+  mockPayToken = directWethPayToken;
+  swapToWethHandoffView.rerender(drawSwapToWethHandoff());
+  expect(controlledPayKey).toBe(directWethPayToken.key);
+  for (const [reported] of onHandoffTokenChange.mock.calls) {
+    expect(reported).toMatchObject({ symbol: 'WETH', isPicked: true });
+  }
+  expect(mockStakeRender).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      tokenSymbol: 'WETH',
+      initialAmount: '0.0123',
+      autoSubmitKey: 1,
+      isDisabled: false,
+    }),
+  );
+  // P2-R13-02: Even if wallet still only lists sUSDe during active WETH handoff, opening Pay with selects WETH and picking sUSDe exits handoff back to sUSDe swap form
+  mockPayCanPickOther = true;
+  mockPayToken = sUsde;
+  mockPayHeldTokens = [sUsde];
+  mockAvailablePayTokens = [sUsde];
+  controlledPayKey = undefined;
+  mockPushModal.mockClear();
+  swapToWethHandoffView.rerender(drawSwapToWethHandoff());
+  fireEvent.click(screen.getByRole('button', { name: 'Select token' }));
+  expect(mockPushModal).toHaveBeenCalledTimes(1);
+  const pickerModalParams = mockPushModal.mock.calls[0]?.[1]?.params as {
+    selectedToken?: {
+      address?: string;
+      isNative?: boolean;
+      networkId?: string;
+    };
+    onSelect: (
+      token: import('@onekeyhq/shared/src/routes').IEarnPayWithToken,
+    ) => void;
+  };
+  expect(pickerModalParams.selectedToken).toMatchObject({
+    address: canonicalWeth.address,
+    isNative: false,
+    networkId: 'evm--1',
+  });
+  mockSwapRender.mockClear();
+  await act(async () => {
+    pickerModalParams.onSelect({
+      symbol: sUsde.token.symbol,
+      name: sUsde.token.name,
+      networkId: 'evm--1',
+      contractAddress: sUsde.token.address,
+      decimals: sUsde.token.decimals,
+      logoURI: '',
+      isNative: false,
+      payWithAccountId: 'account-1',
+    });
+  });
+  expect(controlledPayKey).toBe(sUsde.key);
+  expect(mockSwapRender).toHaveBeenCalled();
+  swapToWethHandoffView.unmount();
+
+  // P2-R18-02 (120.1s expired first-frame cache): stale localDB ETH snapshot (isLoaded=true, isFreshLoaded=false) must NOT wipe restored '5' USDT draft before fresh ETH+USDT balances confirm
+  const ethStalePayToken = {
+    key: 'evm--1|eth',
+    token: {
+      $key: 'evm--1|eth',
+      symbol: 'ETH',
+      name: 'Ethereum',
+      address: '',
+      decimals: 18,
+      isNative: true,
+      networkId: 'evm--1',
+    },
+    networkId: 'evm--1',
+    accountId: 'account-1',
+    amount: '0.0005',
+    fiatValueUsd: '1',
+    priceUsd: '2000',
+    isDepositToken: false,
+  };
+  const usdtFreshPayToken = {
+    key: 'evm--1|usdt',
+    token: {
+      $key: 'evm--1|usdt',
+      symbol: 'USDT',
+      name: 'Tether USD',
+      address: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+      decimals: 6,
+      isNative: false,
+      networkId: 'evm--1',
+    },
+    networkId: 'evm--1',
+    accountId: 'account-1',
+    amount: '10',
+    fiatValueUsd: '10',
+    priceUsd: '1',
+    isDepositToken: false,
+  };
+  const usdcVaultToken = {
+    ...tokenInfo.token,
+    $key: 'evm--1|usdc',
+    symbol: 'USDC',
+    name: 'USD Coin',
+    address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    decimals: 6,
+    isNative: false,
+    networkId: 'evm--1',
+  };
+  const onRestoredAmountSpy = jest.fn<void, [string]>();
+  mockPayLoaded = true;
+  mockPayFreshLoaded = false;
+  mockPayCanPickOther = true;
+  mockPayToken = ethStalePayToken;
+  mockPayHeldTokens = [ethStalePayToken];
+  mockAvailablePayTokens = [ethStalePayToken];
+  const drawStaleRestore = (initialAmountPayAsset?: string) => (
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: usdcVaultToken }}
+      protocolInfo={{
+        ...nativeProtocol,
+        provider: 'Morpho',
+        symbol: 'USDC',
+        vault: '0x7777777777777777777777777777777777777777',
+      }}
+      initialAmount="5.00"
+      onAmountChange={onRestoredAmountSpy}
+      payWith={{
+        acrossNetworks: true,
+        initialAmountPaySymbol: 'USDT',
+        initialAmountPayAsset,
+      }}
+    />
+  );
+  const staleRestoreView = render(drawStaleRestore());
+  // Simulate mount echo from EarnRouterSwapDepositForm while stale ETH cache is displayed
+  act(() => {
+    const lastProps =
+      mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+    expect(lastProps?.isPaymentSelectionBlocked).toBe(true);
+    lastProps?.onAmountChange?.('5');
+  });
+  expect(mockSwapRender.mock.lastCall?.[0]?.isPaymentSelectionBlocked).toBe(
+    true,
+  );
+  expect(onRestoredAmountSpy).not.toHaveBeenCalledWith('');
+
+  // Fresh balances return ($1 ETH + $10 USDT, isFreshLoaded=true): switches to USDT and keeps '5'
+  mockPayFreshLoaded = true;
+  mockPayToken = usdtFreshPayToken;
+  mockPayHeldTokens = [usdtFreshPayToken, ethStalePayToken];
+  mockAvailablePayTokens = [usdtFreshPayToken, ethStalePayToken];
+  staleRestoreView.rerender(drawStaleRestore());
+  const finalSwapProps =
+    mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+  expect(finalSwapProps?.isPaymentSelectionBlocked).toBe(false);
+  expect(finalSwapProps?.isDisabled).toBe(false);
+  expect(onRestoredAmountSpy).not.toHaveBeenCalledWith('');
+  staleRestoreView.unmount();
+  for (const source of [
+    'evm--42161|0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9',
+    'evm--1|0x7777777777777777777777777777777777777777',
+  ]) {
+    const changedAsset = render(drawStaleRestore(source));
+    expect(onRestoredAmountSpy).toHaveBeenCalledWith('');
+    changedAsset.unmount();
+    onRestoredAmountSpy.mockClear();
+  }
+
+  // R20-01: Direct Stake / Aave Supply provisional USDC cache while '5' USDT draft is pending confirmation disables direct stake & blocks onConfirm
+  mockPayLoaded = true;
+  mockPayFreshLoaded = false;
+  mockPayToken = undefined;
+  mockPayHeldTokens = [];
+  mockAvailablePayTokens = [];
+  mockStakeRender.mockClear();
+  const directGuardView = render(drawStaleRestore());
+  expect(mockStakeRender).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      isDisabled: true,
+    }),
+  );
+  directGuardView.unmount();
+
+  // R20-02: Real user edit ('1') while provisional cache shows USDT tags '1' as USDT (never old ETH draft), so fresh ETH arrival clears '1' instead of unlocking '1 ETH'
+  const onEditDuringPendingSpy = jest.fn<void, [string]>();
+  mockPayLoaded = true;
+  mockPayFreshLoaded = false;
+  mockPayToken = usdtFreshPayToken;
+  mockPayHeldTokens = [usdtFreshPayToken];
+  mockAvailablePayTokens = [usdtFreshPayToken];
+  const drawReverseControl = () => (
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{ ...tokenInfo, token: usdcVaultToken }}
+      protocolInfo={{
+        ...nativeProtocol,
+        provider: 'Morpho',
+        symbol: 'USDC',
+        vault: '0x7777777777777777777777777777777777777777',
+      }}
+      initialAmount="5"
+      onAmountChange={onEditDuringPendingSpy}
+      payWith={{
+        acrossNetworks: true,
+        initialAmountPaySymbol: 'ETH',
+      }}
+    />
+  );
+  const reverseControlView = render(drawReverseControl());
+  const pendingSwapProps =
+    mockSwapRender.mock.calls[mockSwapRender.mock.calls.length - 1]?.[0];
+  expect(pendingSwapProps?.isDisabled).toBe(true);
+  act(() => {
+    pendingSwapProps?.onAmountChange?.('1');
+  });
+  mockPayFreshLoaded = true;
+  mockPayToken = ethStalePayToken;
+  mockPayHeldTokens = [ethStalePayToken];
+  mockAvailablePayTokens = [ethStalePayToken];
+  reverseControlView.rerender(drawReverseControl());
+  expect(onEditDuringPendingSpy).toHaveBeenLastCalledWith('');
+  reverseControlView.unmount();
+});
+
+it('reports a direct payment asset only after an empty wallet has been confirmed', () => {
+  const onTokenChange = jest.fn();
+  mockAvailablePayTokens = [];
+  const draw = () => (
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={tokenInfo}
+      protocolInfo={{ ...nativeProtocol, provider: 'Morpho' }}
+      payWith={{ acrossNetworks: true, onTokenChange }}
+    />
+  );
+  mockPayFreshLoaded = false;
+  const view = render(draw());
+  expect(onTokenChange.mock.lastCall?.[1]).toBeUndefined();
+  mockPayFreshLoaded = true;
+  view.rerender(draw());
+  expect(onTokenChange).toHaveBeenLastCalledWith(
+    undefined,
+    `evm--1|${EthereumWETH.toLowerCase()}`,
+  );
+  mockPayHasError = true;
+  view.rerender(draw());
+  expect(onTokenChange.mock.lastCall?.[1]).toBeUndefined();
+});
+
+it('does not publish the page token as a direct source after the vault asset request fails', async () => {
+  mockGetEarnAssetsList.mockRejectedValueOnce(
+    new OneKeyLocalError('asset request failed'),
+  );
+  const onTokenChange = jest.fn();
+  render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{
+        ...tokenInfo,
+        token: {
+          ...eth,
+          networkId: 'evm--1',
+          uniqueKey: 'evm--1|',
+          coingeckoId: 'ethereum',
+          logoURI: '',
+          totalSupply: '0',
+          riskLevel: 0,
+        },
+      }}
+      protocolInfo={{
+        ...nativeProtocol,
+        provider: 'etherfi',
+        vault: '0xf0bb20865277abd641a307ece5ee04e79073416c',
+        symbol: 'ETH',
+      }}
+      payWith={{ acrossNetworks: true, onTokenChange }}
+    />,
+  );
+  await screen.findByTestId('stake-assets-retry');
+  expect(onTokenChange.mock.lastCall?.[1]).toBeUndefined();
+});

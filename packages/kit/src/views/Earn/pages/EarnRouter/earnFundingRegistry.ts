@@ -218,11 +218,11 @@ export function findEarnFundingGroupConflicts(
 }
 
 // A group's records, read again whenever a funding record changes here or in
-// the background; undefined until the first read
+// the background. Undefined means pending, null means the first read failed.
 export function useEarnFundingGroup(group?: string, refreshKey = 0) {
   const [read, setRead] = useState<{
     group: string;
-    records: IEarnFundingGroupRecord[];
+    records: IEarnFundingGroupRecord[] | null;
   }>();
   useEffect(() => {
     if (!group) return;
@@ -236,7 +236,11 @@ export function useEarnFundingGroup(group?: string, refreshKey = 0) {
           if (isCurrent && current === request) setRead({ group, records });
         },
         () => {
-          // The claim still checks the store when the press runs
+          if (isCurrent && current === request) {
+            setRead((previous) =>
+              previous?.group === group ? previous : { group, records: null },
+            );
+          }
         },
       );
     };

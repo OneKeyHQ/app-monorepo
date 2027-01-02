@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 
@@ -6,6 +6,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useEarnAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
+import { ArbitrumUSDC } from '@onekeyhq/shared/src/consts/addresses';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import { EAvailableAssetsTypeEnum } from '@onekeyhq/shared/types/earn';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
@@ -15,6 +16,7 @@ import type {
 } from '@onekeyhq/shared/types/earn/earnAssetSelect';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
+import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
 
 import {
   collectLendingOffers,
@@ -30,6 +32,10 @@ import {
   useIsEarnDesktopDesign,
 } from '../../hooks/useEarnLayout';
 import {
+  buildUSDaiStrategyOfferKey,
+  filterUSDaiOtherStrategyProtocols,
+} from '../../utils/usdAiOtherStrategy';
+import {
   getEarnAssetType,
   listAssetSelectNetworks,
   matchesAssetPickContract,
@@ -40,10 +46,15 @@ import {
   groupCatalogDeposits,
 } from './earnCatalogAssets';
 import {
+  createEarnDefaultPaySymbolResolver,
   getEarnContractBalance,
   listEarnNetworkIds,
   listPayTokens,
 } from './earnRouter.utils';
+import {
+  getCachedPayWithSwapNetworks,
+  readPayWithSwapNetworks,
+} from './EarnRouterPayWith';
 import { readEarnAssetProtocols } from './readEarnAssetProtocols';
 import {
   getProtocolTokenKey,
@@ -53,6 +64,7 @@ import {
 } from './readEarnProtocolTokenAddresses';
 import { resolveEarnAssetContracts } from './resolveEarnAssetContracts';
 
+import type { IEarnDefaultPaySymbolResolver } from './earnRouter.utils';
 import type { IDesktopCatalogRow } from '../../components/desktopHome/desktopCatalog';
 import type {
   IEarnDesktopHoldOffer,
@@ -91,6 +103,9 @@ export type IEarnNetworkAssets = {
   // network it sits on, Earn's or not, the most valuable first, as Pay with
   // ranks them for its default
   heldNetworkIdsBySymbol: Map<string, string[]>;
+  heldFiatBySymbol?: Map<string, Map<string, number>>;
+  payableSymbols?: ReadonlySet<string>;
+  resolveDefaultPaySymbol?: IEarnDefaultPaySymbolResolver;
   // The networks Earn pays on, those the wallet holds any of first: the
   // selector's network column
   networks: IEarnAssetSelectNetwork[];
@@ -123,6 +138,9 @@ export function matchesOfferAssetPick(
     return false;
   if (!pick.contractAddress) return true;
   if (pick.networkId !== networkId) return false;
+  if (offer.strategyKind === 'usdai-usdc') {
+    return matchesAssetPickContract(pick, networkId, ArbitrumUSDC);
+  }
   if (offer.catalogOffer) {
     return matchesAssetPickContract(
       pick,
@@ -158,6 +176,7 @@ export const getOfferNetwork = (
 type IHeldOnNetwork = {
   amount: BigNumber;
   fiatValueUsd: BigNumber;
+  maxTokenFiatUsd: BigNumber;
   name: string;
   logoURI: string;
 };
@@ -186,6 +205,32 @@ export function useEarnNetworkAssets({
   const accountId = activeAccount.account?.id;
   const accountNetworkId = activeAccount.network?.id;
   const [{ availableAssetsByType = {} }] = useEarnAtom();
+  const payableSymbols = useMemo(
+    () =>
+      new Set(
+        Object.values(availableAssetsByType).flatMap((list) =>
+          (list ?? []).map((asset) => asset.symbol.toLowerCase()),
+        ),
+      ),
+    [availableAssetsByType],
+  );
+  const [swapNetworks, setSwapNetworks] = useState<ISwapNetwork[] | undefined>(
+    () =>
+      typeof getCachedPayWithSwapNetworks === 'function'
+        ? getCachedPayWithSwapNetworks()
+        : undefined,
+  );
+  useEffect(() => {
+    if (!enabled || networkId || typeof readPayWithSwapNetworks !== 'function')
+      return undefined;
+    let active = true;
+    void readPayWithSwapNetworks().then((networks) => {
+      if (active && networks) setSwapNetworks(networks);
+    });
+    return () => {
+      active = false;
+    };
+  }, [enabled, networkId]);
   const assets = useMemo(
     () =>
       desktop
@@ -321,6 +366,19 @@ export function useEarnNetworkAssets({
   const wallet = useEarnDesktopWalletHoldings({
     isActive: enabled,
     refreshNetworkIds,
+    isPaySource: !networkId
+      ? (group) =>
+          (!swapNetworks?.length ||
+            swapNetworks.some(
+              (net) =>
+                net.networkId === group.networkId && net.supportCrossChainSwap,
+            )) &&
+          listPayTokens({
+            group,
+            depositSymbol: '',
+            payableSymbols: payableSymbols.size ? payableSymbols : undefined,
+          }).length > 0
+      : undefined,
   });
   const { hasError: walletHasError, refresh: refreshWallet } = wallet;
   const hasCatalogError = Boolean(
@@ -383,12 +441,20 @@ export function useEarnNetworkAssets({
           contractAddress: address,
         }),
       ]);
-    for (const { item } of rows) {
+    for (const { item, offers } of rows) {
       for (const offer of item.offers) {
         byAddress.set(
           addressKey(offer.networkId, offer.token.address),
           item.assetId,
         );
+      }
+      for (const offer of offers) {
+        if (offer.strategyKind === 'usdai-usdc') {
+          byAddress.set(
+            addressKey(getOfferNetworkId(offer), ArbitrumUSDC),
+            item.assetId,
+          );
+        }
       }
     }
     wallet.networkGroups.forEach((group) => {
@@ -405,6 +471,10 @@ export function useEarnNetworkAssets({
           byNetwork.set(group.networkId, {
             amount: (kept?.amount ?? new BigNumber(0)).plus(item.amount),
             fiatValueUsd: (kept?.fiatValueUsd ?? new BigNumber(0)).plus(
+              item.fiatValueUsd,
+            ),
+            maxTokenFiatUsd: BigNumber.max(
+              kept?.maxTokenFiatUsd ?? 0,
               item.fiatValueUsd,
             ),
             name: kept?.name || item.token.name,
@@ -429,7 +499,33 @@ export function useEarnNetworkAssets({
 
   // The desktop public catalog follows the home list, even on networks
   // the wallet cannot use. Keep wallet scope for account recommendations.
-  const { accountNetworkIds, isLoaded: isWalletLoaded } = wallet;
+  const {
+    accountNetworkIds,
+    isLoaded: isWalletLoaded,
+    isFreshLoaded: isWalletFreshLoaded,
+  } = wallet;
+  const isAuthoritativeWalletLoaded = isWalletFreshLoaded ?? isWalletLoaded;
+  const resolveDefaultPaySymbol = useMemo(
+    () =>
+      typeof createEarnDefaultPaySymbolResolver === 'function'
+        ? createEarnDefaultPaySymbolResolver({
+            groups: wallet.networkGroups,
+            payableSymbols,
+            swapNetworks,
+            getSwapNetworks:
+              typeof getCachedPayWithSwapNetworks === 'function'
+                ? getCachedPayWithSwapNetworks
+                : undefined,
+            isWalletLoaded: isAuthoritativeWalletLoaded,
+          })
+        : undefined,
+    [
+      isAuthoritativeWalletLoaded,
+      payableSymbols,
+      swapNetworks,
+      wallet.networkGroups,
+    ],
+  );
   return useMemo(() => {
     const accountScope =
       !networkId && accountNetworkIds.length
@@ -473,15 +569,34 @@ export function useEarnNetworkAssets({
     );
     const offersBySymbol = new Map<string, IEarnDesktopHoldOffer[]>();
     const tokens: IEarnAssetSelectToken[] = [];
+    const legacyUsdAiStrategies = !desktop
+      ? filterUSDaiOtherStrategyProtocols(inScope).map((item) => ({
+          ...item,
+          symbol: item.symbol || 'USDai',
+        }))
+      : [];
     keys.forEach((groupId) => {
       const group = catalogOffers?.get(groupId);
       const projected = group?.offers;
       const key = group?.item.symbol.toLowerCase() ?? groupId;
       const symbolProtocols = protocolsBySymbol.get(key) ?? [];
       const lending = lendingInScope.get(key) ?? [];
+      const extraUsdcStrategies =
+        !desktop && key === 'usdc'
+          ? legacyUsdAiStrategies.filter(
+              (strategyItem) =>
+                !symbolProtocols.some(
+                  (own) =>
+                    own.provider.name.toLowerCase() ===
+                      strategyItem.provider.name.toLowerCase() &&
+                    own.network.networkId === strategyItem.network.networkId,
+                ),
+            )
+          : [];
       const networkIds = new Set<string>([
         ...(projected?.map(getOfferNetworkId) ?? []),
         ...symbolProtocols.map((item) => item.network.networkId),
+        ...extraUsdcStrategies.map((item) => item.network.networkId),
         ...lending.map((offer) => offer.market.networkId),
       ]);
       const collected: IEarnDesktopHoldOffer[] = [];
@@ -491,22 +606,38 @@ export function useEarnNetworkAssets({
         : held.bySymbol.get(key);
       const addresses: IEarnAssetSelectToken['addresses'] = [];
       networkIds.forEach((id) => {
-        const onNetwork =
-          projected?.filter((offer) => getOfferNetworkId(offer) === id) ??
-          collectNetworkOffers({
-            networkId: id,
-            protocols: symbolProtocols,
-            lendingOffers: lending,
-          });
+        const onNetwork = projected
+          ? projected.filter((offer) => getOfferNetworkId(offer) === id)
+          : [
+              ...collectNetworkOffers({
+                networkId: id,
+                protocols: symbolProtocols,
+                lendingOffers: lending,
+              }),
+              ...(extraUsdcStrategies.length
+                ? collectNetworkOffers({
+                    networkId: id,
+                    protocols: extraUsdcStrategies,
+                    lendingOffers: [],
+                  }).map((offer) => ({
+                    ...offer,
+                    key: buildUSDaiStrategyOfferKey(offer.key),
+                    strategyKind: 'usdai-usdc' as const,
+                  }))
+                : []),
+            ].toSorted((a, b) => b.apr - a.apr);
         if (!onNetwork.length) {
           return;
         }
         collected.push(...onNetwork);
         const named = getOfferNetwork(onNetwork[0]);
         const heldHere = inWallet?.get(id);
+        const bestNetworkRate = Math.max(
+          ...onNetwork.map((offer) => offer.apr),
+        );
         networks.push({
           ...named,
-          rate: onNetwork[0].apr,
+          rate: bestNetworkRate,
           balance: heldHere?.amount.gt(0)
             ? heldHere.amount.toFixed()
             : undefined,
@@ -520,10 +651,14 @@ export function useEarnNetworkAssets({
         const seenAddresses = new Set<string>();
         onNetwork.forEach((offer) => {
           const address =
-            offer.catalogOffer?.token.address ??
-            (offer.kind === 'lending'
-              ? offer.offer.tokenAddress
-              : protocolTokenAddresses.get(getProtocolTokenKey(offer.item)));
+            offer.strategyKind === 'usdai-usdc'
+              ? ArbitrumUSDC
+              : (offer.catalogOffer?.token.address ??
+                (offer.kind === 'lending'
+                  ? offer.offer.tokenAddress
+                  : protocolTokenAddresses.get(
+                      getProtocolTokenKey(offer.item),
+                    )));
           if (!address) return;
           const keyAddress = normalizeTokenContractAddress({
             networkId: id,
@@ -588,15 +723,27 @@ export function useEarnNetworkAssets({
     });
     const networks = listAssetSelectNetworks(tokens);
     const heldNetworkIdsBySymbol = new Map<string, string[]>();
+    const heldFiatBySymbol = new Map<string, Map<string, number>>();
     held.bySymbol.forEach((byNetwork, key) => {
-      const ids = Array.from(byNetwork)
+      const positiveEntries = Array.from(byNetwork)
         .filter(([, item]) => item.amount.gt(0))
         .toSorted(
           (a, b) => b[1].fiatValueUsd.comparedTo(a[1].fiatValueUsd) ?? 0,
-        )
-        .map(([id]) => id);
-      if (ids.length) {
-        heldNetworkIdsBySymbol.set(key, ids);
+        );
+      if (positiveEntries.length) {
+        heldNetworkIdsBySymbol.set(
+          key,
+          positiveEntries.map(([id]) => id),
+        );
+        heldFiatBySymbol.set(
+          key,
+          new Map(
+            positiveEntries.map(([id, item]) => [
+              id,
+              item.maxTokenFiatUsd.toNumber(),
+            ]),
+          ),
+        );
       }
     });
     return {
@@ -646,6 +793,9 @@ export function useEarnNetworkAssets({
           },
       offersBySymbol,
       heldNetworkIdsBySymbol,
+      heldFiatBySymbol,
+      payableSymbols,
+      resolveDefaultPaySymbol,
       networks,
       networkById: new Map(networks.map((item) => [item.id, item])),
       stableSymbols,
@@ -677,8 +827,10 @@ export function useEarnNetworkAssets({
     lendingOffers,
     network,
     networkId,
+    payableSymbols,
     protocolTokenAddresses,
     protocols,
+    resolveDefaultPaySymbol,
     stableSymbols,
   ]);
 }

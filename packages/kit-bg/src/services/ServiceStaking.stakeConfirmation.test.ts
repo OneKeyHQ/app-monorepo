@@ -70,4 +70,41 @@ describe('ServiceStaking stake confirmation', () => {
       expect(params.amount).toBe('0.0100');
     },
   );
+
+  it('clears autoToast on errors when disableAutoToast is true without sending it as a query param (OK-70841)', async () => {
+    const service = new ServiceStaking({ backgroundApi: {} });
+    const apiError = Object.assign(new Error('余额不足'), {
+      code: 70_028,
+      autoToast: true,
+    });
+    const get = jest.fn().mockRejectedValue(apiError);
+    jest
+      .spyOn(service, 'getClient')
+      .mockResolvedValue({ get } as unknown as AxiosInstance);
+
+    await expect(
+      service.getTransactionConfirmation({
+        provider: 'etherfi',
+        networkId: 'evm--1',
+        symbol: 'USDC',
+        vault: '0xvault',
+        accountAddress: '0x1111111111111111111111111111111111111111',
+        action: ECheckAmountActionType.STAKING,
+        amount: '1.25',
+        disableAutoToast: true,
+      }),
+    ).rejects.toBe(apiError);
+    expect(apiError.autoToast).toBe(false);
+    expect(get).toHaveBeenCalledWith('/earn/v1/transaction-confirmation', {
+      params: {
+        provider: 'etherfi',
+        networkId: 'evm--1',
+        symbol: 'USDC',
+        vault: '0xvault',
+        accountAddress: '0x1111111111111111111111111111111111111111',
+        action: ECheckAmountActionType.STAKING,
+        amount: '1.25',
+      },
+    });
+  });
 });

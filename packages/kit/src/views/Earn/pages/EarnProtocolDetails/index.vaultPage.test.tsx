@@ -113,6 +113,12 @@ let mockTotalEarnedParams:
   | Parameters<typeof useHoldingTotalEarned>[0]
   | undefined;
 
+jest.mock('../../hooks/useVerifiedExternalWalletOwner', () => ({
+  useVerifiedExternalWalletOwner: () => ({
+    isReady: true,
+    isCurrent: () => true,
+  }),
+}));
 jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
 // The phone tabs' scroll anchor
 jest.mock('react-native', () => ({

@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 import {
   Badge,
   Empty,
-  Icon,
   SizableText,
   Skeleton,
   Stack,
@@ -63,10 +62,9 @@ import {
   isDisplayableMetricText,
 } from '../../utils/protocolListUtils';
 import {
-  USD_AI_OTHER_STRATEGY_LABEL,
-  USD_AI_OTHER_STRATEGY_SUBTITLE,
   USD_AI_USDC_PAY_KEY,
   fetchUSDaiOtherStrategyProtocols,
+  getUSDaiStrategyCopy,
 } from '../../utils/usdAiOtherStrategy';
 
 import type { IEarnSortOption } from '../../components/EarnMobileSortControl';
@@ -240,7 +238,23 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
       ]);
 
       setProtocolData(data);
-      setOtherStrategyProtocols(otherStrategyData);
+      setOtherStrategyProtocols(
+        otherStrategyData
+          .filter(
+            (strategyItem) =>
+              !data.some(
+                (own) =>
+                  earnUtils.isUSDaiProvider({
+                    providerName: own.provider.name,
+                  }) &&
+                  own.network.networkId === strategyItem.network.networkId,
+              ),
+          )
+          .map((strategyItem) => ({
+            ...strategyItem,
+            symbol: 'USDai',
+          })),
+      );
     } catch (_error) {
       setProtocolData([]);
       setOtherStrategyProtocols([]);
@@ -366,36 +380,40 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
     [isDesktopLayout, navigation],
   );
 
-  const visibleOtherStrategyProtocols = useMemo(() => {
-    if (isFixedRateCategory || otherStrategyProtocols.length === 0) {
-      return [];
-    }
-    if (selectedNetworkIds.length === 0) {
-      return otherStrategyProtocols;
-    }
-    const selectedSet = new Set(selectedNetworkIds);
-    return otherStrategyProtocols.filter((item) =>
-      selectedSet.has(item.network.networkId),
-    );
-  }, [isFixedRateCategory, otherStrategyProtocols, selectedNetworkIds]);
+  const isUsdAiStrategyItem = useCallback(
+    (protocol: IStakeProtocolListItem) =>
+      isUsdcRoute &&
+      protocol.symbol?.toUpperCase() === 'USDAI' &&
+      earnUtils.isUSDaiProvider({ providerName: protocol.provider.name }),
+    [isUsdcRoute],
+  );
+
+  const handleRowPress = useCallback(
+    async (protocol: IStakeProtocolListItem) => {
+      if (isUsdAiStrategyItem(protocol)) {
+        await handleOtherStrategyPress(protocol);
+        return;
+      }
+      await handleProtocolPress(protocol);
+    },
+    [handleOtherStrategyPress, handleProtocolPress, isUsdAiStrategyItem],
+  );
 
   const protocolDisplayData = useMemo(() => {
-    return protocolData.filter((item) => {
+    const filtered = protocolData.filter((item) => {
       const category = getProtocolCategory(item);
       return isFixedRateCategory
         ? category === EProtocolCategory.FixedRate
         : category === EProtocolCategory.SimpleEarn;
     });
-  }, [isFixedRateCategory, protocolData]);
+    return isFixedRateCategory
+      ? filtered
+      : [...filtered, ...otherStrategyProtocols];
+  }, [isFixedRateCategory, otherStrategyProtocols, protocolData]);
 
   const { availableNetworkIds, networkAssetCounts } = useMemo(
-    () =>
-      getProtocolNetworkData(
-        isFixedRateCategory
-          ? protocolDisplayData
-          : [...protocolDisplayData, ...otherStrategyProtocols],
-      ),
-    [isFixedRateCategory, otherStrategyProtocols, protocolDisplayData],
+    () => getProtocolNetworkData(protocolDisplayData),
+    [protocolDisplayData],
   );
 
   const networkFilteredProtocolData = useMemo(() => {
@@ -507,8 +525,16 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
             }
           : undefined,
         render: (item) => {
-          const providerName = normalizeToEarnProvider(item.provider.name);
+          const providerName =
+            getEarnProviderDisplayName(item.provider.name) ||
+            normalizeToEarnProvider(item.provider.name) ||
+            item.provider.name;
           const { detailText, maturityTitle } = getMaturityDisplay(item);
+          const isStrategy = isUsdAiStrategyItem(item);
+          const strategyCopy = getUSDaiStrategyCopy(intl.locale);
+          const simpleEarnSubtitle = isStrategy
+            ? strategyCopy.subtitle
+            : item?.provider?.vaultName;
 
           return (
             <XStack jc="center" ai="center">
@@ -531,6 +557,11 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
                   >
                     {isFixedRateCategory ? maturityTitle : providerName}
                   </SizableText>
+                  {!isFixedRateCategory && isStrategy ? (
+                    <Badge badgeType="info" badgeSize="sm" flexShrink={0}>
+                      <Badge.Text>{strategyCopy.strategyBadge}</Badge.Text>
+                    </Badge>
+                  ) : null}
                   {!isFixedRateCategory
                     ? item.provider.badges?.map((badge) => (
                         <Badge
@@ -559,9 +590,9 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
                     {/* Walkthrough r3: mobile subtitle keeps only the vault
                         name; TVL moved to the right column under APY (the
                         server-side description bundles "TVL · vault") */}
-                    {item?.provider?.vaultName ? (
+                    {simpleEarnSubtitle ? (
                       <SizableText size="$bodySmMedium" color="$textSubdued">
-                        {item.provider.vaultName}
+                        {simpleEarnSubtitle}
                       </SizableText>
                     ) : null}
                   </>
@@ -725,7 +756,13 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
         },
       },
     ];
-  }, [intl, isTableLayout, isNativeTableLayout, isFixedRateCategory]);
+  }, [
+    intl,
+    isTableLayout,
+    isNativeTableLayout,
+    isFixedRateCategory,
+    isUsdAiStrategyItem,
+  ]);
 
   const shouldShowCategoryTabs =
     protocolCategoryCounts.simpleEarnCount > 0 &&
@@ -956,12 +993,11 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
           onSortChange={
             isTableLayout || isFixedRateCategory ? handleSortChange : undefined
           }
-          onPressRow={handleProtocolPress}
+          onPressRow={handleRowPress}
           enableDrillIn={isDesktopLayout}
           isLoading={isLoading}
           ListEmptyComponent={
-            selectedNetworkIds.length > 0 &&
-            visibleOtherStrategyProtocols.length === 0 ? (
+            selectedNetworkIds.length > 0 ? (
               <Empty
                 px="$pagePadding"
                 icon="SearchOutline"
@@ -972,176 +1008,6 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
             ) : undefined
           }
         />
-        {visibleOtherStrategyProtocols.length > 0 ? (
-          <YStack px="$pagePadding" pt="$2" pb="$4" gap="$2">
-            <SizableText size="$bodyMd" color="$text" py="$2">
-              {USD_AI_OTHER_STRATEGY_LABEL}
-            </SizableText>
-            {visibleOtherStrategyProtocols.map((item) => {
-              const providerDisplayName =
-                getEarnProviderDisplayName(item.provider.name) ||
-                normalizeToEarnProvider(item.provider.name) ||
-                item.provider.name;
-              const showMobileTvl =
-                !isTableLayout && isDisplayableMetricText(item.tvl?.text);
-              return (
-                <Stack
-                  key={`${item.network.networkId}-${item.provider.name}-${item.provider.vault ?? ''}`}
-                  testID={`earn-other-strategy-${item.provider.name.toLowerCase()}`}
-                  role="button"
-                  cursor="pointer"
-                  bg="$bgSubdued"
-                  hoverStyle={{ bg: '$bgHover' }}
-                  pressStyle={{ bg: '$bgActive' }}
-                  borderRadius="$3"
-                  px="$3"
-                  py="$1"
-                  onPress={() => {
-                    void handleOtherStrategyPress(item);
-                  }}
-                >
-                  {isTableLayout ? (
-                    <XStack minHeight={56} py="$1.5" gap="$3" ai="center">
-                      <XStack flex={5} minWidth={0} ai="center" gap="$3">
-                        <Token
-                          size="sm"
-                          borderRadius="$2"
-                          tokenImageUri={item.provider.logoURI}
-                        />
-                        <YStack flex={1} minWidth={0} gap="$0.5">
-                          <XStack ai="center" gap="$2" minWidth={0}>
-                            <SizableText
-                              size="$bodyLgMedium"
-                              numberOfLines={1}
-                              flexShrink={1}
-                              minWidth={0}
-                            >
-                              {providerDisplayName}
-                            </SizableText>
-                            {item.provider.badges?.map((badge) => (
-                              <Badge
-                                my="auto"
-                                key={badge.tag}
-                                badgeType={badge.badgeType}
-                                badgeSize="sm"
-                                flexShrink={1}
-                                minWidth={0}
-                              >
-                                <Badge.Text>{badge.tag}</Badge.Text>
-                              </Badge>
-                            ))}
-                          </XStack>
-                          <SizableText
-                            size="$bodySm"
-                            color="$textSubdued"
-                            numberOfLines={1}
-                          >
-                            {USD_AI_OTHER_STRATEGY_SUBTITLE}
-                          </SizableText>
-                        </YStack>
-                      </XStack>
-                      <XStack flex={1} jc="flex-end" ai="center">
-                        <NetworkAvatarGroup
-                          networkIds={[item.network.networkId]}
-                          size="$5"
-                          variant="spread"
-                          maxVisible={3}
-                        />
-                      </XStack>
-                      <XStack flex={2} jc="flex-end" ai="center">
-                        <SizableText size="$bodyLgMedium">
-                          <EarnText size="$bodyLg" text={item.tvl} />
-                        </SizableText>
-                      </XStack>
-                      <XStack flex={2} jc="flex-end" ai="center">
-                        <AprText
-                          hideSuffix
-                          asset={{
-                            aprWithoutFee: item.provider.aprWithoutFee ?? '',
-                            aprInfo: item.aprInfo,
-                            rewardUnit: item.provider.rewardUnit,
-                          }}
-                        />
-                      </XStack>
-                      {isDesktopLayout ? (
-                        <XStack jc="flex-end" ai="center" pl="$2">
-                          <Icon
-                            name="ChevronRightSmallOutline"
-                            size="$5"
-                            color="$iconSubdued"
-                          />
-                        </XStack>
-                      ) : null}
-                    </XStack>
-                  ) : (
-                    <XStack py="$3" gap="$3" ai="center" jc="space-between">
-                      <XStack flex={1} minWidth={0} ai="center" gap="$3">
-                        <Token
-                          size="md"
-                          borderRadius="$2"
-                          tokenImageUri={item.provider.logoURI}
-                          showNetworkIcon
-                          networkId={item.network.networkId}
-                        />
-                        <YStack flex={1} minWidth={0} gap="$0.5">
-                          <XStack ai="center" gap="$2" minWidth={0}>
-                            <SizableText
-                              size="$bodyLgMedium"
-                              numberOfLines={1}
-                              flexShrink={1}
-                              minWidth={0}
-                            >
-                              {providerDisplayName}
-                            </SizableText>
-                            {item.provider.badges?.map((badge) => (
-                              <Badge
-                                my="auto"
-                                key={badge.tag}
-                                badgeType={badge.badgeType}
-                                badgeSize="sm"
-                                flexShrink={1}
-                                minWidth={0}
-                              >
-                                <Badge.Text>{badge.tag}</Badge.Text>
-                              </Badge>
-                            ))}
-                          </XStack>
-                          <SizableText
-                            size="$bodySmMedium"
-                            color="$textSubdued"
-                            numberOfLines={1}
-                          >
-                            {USD_AI_OTHER_STRATEGY_SUBTITLE}
-                          </SizableText>
-                        </YStack>
-                      </XStack>
-                      <YStack ai="flex-end" gap="$0.5" flexShrink={0}>
-                        <AprText
-                          asset={{
-                            aprWithoutFee: item.provider.aprWithoutFee ?? '',
-                            aprInfo: item.aprInfo,
-                            rewardUnit: item.provider.rewardUnit,
-                          }}
-                        />
-                        {showMobileTvl ? (
-                          <SizableText
-                            size="$bodySm"
-                            color="$textSubdued"
-                            numberOfLines={1}
-                          >
-                            {`${item.tvl?.text ?? ''} ${intl.formatMessage({
-                              id: ETranslations.earn_tvl,
-                            })}`}
-                          </SizableText>
-                        ) : null}
-                      </YStack>
-                    </XStack>
-                  )}
-                </Stack>
-              );
-            })}
-          </YStack>
-        ) : null}
       </YStack>
     );
   }, [
@@ -1149,15 +1015,13 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
     protocolData,
     otherStrategyProtocols.length,
     mobileProtocolData,
-    visibleOtherStrategyProtocols,
     categoryTabs,
     sortKey,
     sortDirection,
     handleSortChange,
     columns,
     selectedCategory,
-    handleProtocolPress,
-    handleOtherStrategyPress,
+    handleRowPress,
     isDesktopLayout,
     isTableLayout,
     isNativeTableLayout,

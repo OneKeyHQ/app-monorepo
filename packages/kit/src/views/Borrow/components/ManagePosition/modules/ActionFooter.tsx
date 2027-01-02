@@ -31,8 +31,8 @@ import { useIsEarnPhoneSheet } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollo
 import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
 import { useIsEarnWideDesktop } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import {
-  EARN_FOOT_ROW_INSET,
   EarnFormFooter,
+  useEarnFootRowInset,
   useIsEarnActionInline,
 } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
 import { EstimateNetworkFee } from '@onekeyhq/kit/src/views/Staking/components/EstimateNetworkFee';
@@ -554,7 +554,7 @@ export function ActionFooter({
   // Every action's fee on the desktop design, over the ways and the button,
   // in line with the rows over it and the words in the amount box: their
   // 14 px inset from the button's edges (D473 had 16; 12-11)
-  const feeInset = isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET;
+  const feeInset = useEarnFootRowInset(Boolean(isInModalContext));
   const hasFeeFigure = showsFeeValue && Boolean(estimateFeeResp);
   // In a window the row is there while it has something to show: before an
   // amount it would be its label over a dash (QA 048, 055). A page's form,

@@ -191,7 +191,15 @@ jest.mock('./EarnDesktopYourLoans', () => ({
   useEarnDesktopYourLoansProps: jest.fn(),
 }));
 jest.mock('./EarnPhoneHome', () => ({
-  EarnPhoneHome: ({ header }: { header: React.ReactNode }) => header,
+  EarnPhoneHome: ({
+    header,
+    assetsError,
+  }: ComponentProps<typeof import('./EarnPhoneHome').EarnPhoneHome>) => (
+    <>
+      {header}
+      {assetsError}
+    </>
+  ),
 }));
 jest.mock('./EarnPhoneLoansPreview', () => ({}));
 
@@ -367,10 +375,26 @@ describe('the line over the tabs for a read that failed', () => {
       retryAssets,
     });
     mockHold.mockReturnValue({ failedSymbols: ['SOL'], retry: retryHold });
-    render(<Home />);
+    const view = render(<Home />);
+    expect(screen.queryByTestId('earn-assets-retry')).toBeNull();
+    mockMarkets.mockReturnValue(markets([loan('3')]));
+    view.rerender(<Home />);
     fireEvent.click(screen.getByTestId('earn-assets-retry'));
     expect(retryHold).toHaveBeenCalledTimes(1);
     expect(retryAssets).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late holdings failure on the narrow empty home', () => {
+    mockWide = false;
+    const empty: typeof portfolioData = {
+      ...portfolioData,
+      isSettled: true,
+      principalRead: 'complete',
+    };
+    const view = render(<Home data={empty} />);
+    mockHold.mockReturnValue({ failedSymbols: ['USDC'], retry: retryHold });
+    view.rerender(<Home data={empty} />);
+    expect(screen.queryByTestId('earn-assets-retry')).toBeNull();
   });
 
   it('says a refresh of the tokens that failed while the list keeps its rows, as that list does not', () => {
@@ -983,6 +1007,57 @@ describe('desktop home snapshot reuse for protocol split and Hold-to-Earn', () =
     principalRead: 'complete',
   };
 
+  it('keeps the empty portfolio on trending tiles even with eligible spot assets', () => {
+    const sampleHoldRow = {
+      key: 'usdc',
+      token: { symbol: 'USDC', logoURI: 'https://example.org/usdc-wallet.png' },
+      asset: { symbol: 'USDC', logoURI: 'https://example.org/usdc.png' },
+      networkIds: ['evm--1'],
+      offers: [],
+      amount: '100',
+      fiatValueUsd: '100',
+    };
+    mockHold.mockReturnValue({
+      rows: [sampleHoldRow],
+      isLoaded: true,
+      isDisplayUnavailable: false,
+    });
+    const emptySettled: typeof portfolioData = {
+      ...portfolioData,
+      investments: [],
+      isSettled: true,
+      principalRead: 'complete',
+    };
+    // A cold recommendation can finish before the portfolio read.
+    const view = render(<Home />);
+    expect(screen.getByTestId('tiles').dataset).toMatchObject({
+      loading: 'false',
+      holdCount: '0',
+    });
+    view.rerender(<Home data={emptySettled} value="0" income="0" />);
+    expect(screen.getByTestId('tiles').dataset).toMatchObject({
+      loading: 'false',
+      holdCount: '0',
+      holdDisabled: 'false',
+    });
+
+    // A revisit must not bring back the spot-only wallet's recommendations.
+    mockHold.mockReturnValue({
+      rows: [],
+      isLoaded: false,
+      isDisplayUnavailable: false,
+    });
+    view.unmount();
+    render(
+      <Home data={{ ...portfolioData, isLoading: true, isSettled: false }} />,
+    );
+    expect(screen.getByTestId('tiles').dataset).toMatchObject({
+      loading: 'false',
+      holdCount: '0',
+      holdDisabled: 'false',
+    });
+  });
+
   it('skips waiting for Hold-to-Earn balances once an empty portfolio is confirmed and on revisit', () => {
     mockHold.mockReturnValue({
       rows: [],
@@ -1089,7 +1164,7 @@ describe('desktop home snapshot reuse for protocol split and Hold-to-Earn', () =
       holdDisabled: 'false',
     });
 
-    // Switch to uncached account B: must not leak account A's snapshot
+    // Switch to uncached account B: must not leak account A's snapshot or block with a Hold-to-Earn skeleton
     mockMarkets.mockReturnValue(markets([], 'B'));
     mockHold.mockReturnValue({
       rows: [],
@@ -1101,7 +1176,36 @@ describe('desktop home snapshot reuse for protocol split and Hold-to-Earn', () =
     );
     expect(screen.getByTestId('hero').dataset.cachedProtocols).toBe('');
     expect(screen.getByTestId('tiles').dataset).toMatchObject({
-      loading: 'true',
+      loading: 'false',
+      hasPositions: 'true',
+      holdCount: '0',
     });
+
+    // Empty-position revisit on account A with cached hold rows must not expose Retry when getHoldingEarn fails
+    mockMarkets.mockReturnValue(markets([], 'A'));
+    mockHold.mockReturnValue({
+      rows: [],
+      isLoaded: true,
+      isDisplayUnavailable: true,
+      failedSymbols: ['USDC'],
+      retry: jest.fn(async () => undefined),
+    });
+    revisit.rerender(
+      <Home
+        data={{
+          ...portfolioData,
+          investments: [],
+          isLoading: false,
+          isSettled: true,
+          principalRead: 'complete',
+        }}
+      />,
+    );
+    expect(screen.getByTestId('tiles').dataset).toMatchObject({
+      hasPositions: 'false',
+      holdCount: '0',
+      holdDisabled: 'false',
+    });
+    expect(screen.queryByTestId('earn-assets-retry')).toBeNull();
   });
 });

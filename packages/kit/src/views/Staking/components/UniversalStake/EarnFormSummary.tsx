@@ -782,16 +782,18 @@ const HERO_PARTS_HEIGHT = 20;
  * large figure on the background, the tokens that make it up in a line
  * under it. Before an amount the figure is a grey zero, as the amount box's
  */
-function EarnOutcomeHero({
+export function EarnOutcomeHero({
   outcome,
   isPending,
   isDimmed,
+  isUnavailable,
   fadesIn,
   testID,
 }: {
   outcome: IEarnOutcome;
   isPending?: boolean;
   isDimmed?: boolean;
+  isUnavailable?: boolean;
   fadesIn?: boolean;
   testID?: string;
 }) {
@@ -800,6 +802,9 @@ function EarnOutcomeHero({
   const hasValues = values.length > 0;
   const total = hasValues ? sumOutcomeFiat(values) : undefined;
   let figure = outcome.isEarning ? `${currencyInfo.symbol}0.00` : '0';
+  if (isUnavailable && !hasValues) {
+    figure = '–';
+  }
   let parts = '';
   if (total) {
     figure = total;

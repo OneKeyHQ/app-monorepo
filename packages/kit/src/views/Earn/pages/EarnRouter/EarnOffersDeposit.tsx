@@ -32,8 +32,15 @@ import {
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useEarnPortfolioInvestmentsAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
+import { validateAmountInputForStaking } from '@onekeyhq/kit/src/utils/validateAmountInput';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import {
+  ArbitrumUSDC,
+  ArbitrumUSDai,
+  EthereumWETH,
+} from '@onekeyhq/shared/src/consts/addresses';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EModalStakingRoutes,
   ETabEarnRoutes,
@@ -92,11 +99,12 @@ import {
 } from '../../hooks/useEarnLayout';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 import { useVerifiedExternalWalletOwner } from '../../hooks/useVerifiedExternalWalletOwner';
-import { takesEarnPayWith } from '../../protocols';
+import { getEarnProtocol, takesEarnPayWith } from '../../protocols';
 import {
   earnPortfolioAccountScope,
   earnPortfolioDataScope,
 } from '../../utils/portfolioAccountScope';
+import { USD_AI_USDC_PAY_KEY } from '../../utils/usdAiOtherStrategy';
 import { getEarnAssetClassLabel } from '../EarnAssetSelect/earnAssetClassLabel';
 import { EarnAssetLogos } from '../EarnAssetSelect/EarnAssetLogos';
 import { scopeAssetSelectTokens } from '../EarnAssetSelect/earnAssetSelect.utils';
@@ -119,7 +127,11 @@ import {
   EarnOfferFormSkeleton,
   EarnOffersBesideLayout,
 } from './EarnOffersBesideLayout';
-import { parseEarnProtocolOfferKey } from './earnRouter.utils';
+import {
+  getEarnPaymentAssetId,
+  parseEarnProtocolOfferKey,
+  parsePickedPayTokenKey,
+} from './earnRouter.utils';
 import {
   buildOfferRowProps,
   getOfferLogo,
@@ -127,6 +139,7 @@ import {
   getOfferTarget,
   useEarnRouterOffers,
 } from './EarnRouterOffer';
+import { getCachedPayWithSwapNetworks } from './EarnRouterPayWith';
 import {
   EarnOfferCardsSkeleton,
   EarnPositionSkeleton,
@@ -148,6 +161,7 @@ import { useEarnOfferVisibility } from './useEarnOfferVisibility';
 import { warmEarnDepositFormData } from './warmEarnDepositFormData';
 
 import type { IEarnDepositDoneInfo } from './EarnDepositDone';
+import type { IEarnDefaultPaySymbolResolver } from './earnRouter.utils';
 import type { IEarnNetworkAssets } from './useEarnNetworkAssets';
 import type { IEarnAmountBoxCarry } from '../../../Staking/components/StakingAmountInput';
 import type { IEarnOutcome } from '../../../Staking/components/UniversalStake/EarnFormSummary';
@@ -403,6 +417,34 @@ function getOfferFormKind(offer: IEarnDesktopHoldOffer, symbol: string) {
     return normalizedSymbol;
   }
   return 'normal';
+}
+
+function isConfirmedChainNativeSymbol(
+  offerNetworkId: string,
+  symbol: string,
+  loadedNetwork?: { id: string; symbol?: string } | null,
+) {
+  const upper = symbol.trim().toUpperCase();
+  if (!upper) return false;
+  if (loadedNetwork && loadedNetwork.id === offerNetworkId) {
+    return loadedNetwork.symbol?.trim().toUpperCase() === upper;
+  }
+  const ids = getNetworkIdsMap();
+  if (
+    offerNetworkId === ids.eth ||
+    offerNetworkId === ids.arbitrum ||
+    offerNetworkId === ids.base ||
+    offerNetworkId === 'evm--10'
+  ) {
+    return upper === 'ETH';
+  }
+  if (offerNetworkId === 'evm--56') return upper === 'BNB';
+  if (offerNetworkId === 'evm--137') {
+    return upper === 'POL' || upper === 'MATIC';
+  }
+  if (offerNetworkId === 'evm--43114') return upper === 'AVAX';
+  if (offerNetworkId === ids.sol) return upper === 'SOL';
+  return false;
 }
 
 type IOfferFormParams = {
@@ -706,6 +748,26 @@ function largestHeldSymbol(
     .toSorted((a, b) => (b.fiatValue ?? 0) - (a.fiatValue ?? 0))[0]?.symbol;
 }
 
+function getOfferDirectInputsKey(
+  scope: string,
+  offer: IEarnDesktopHoldOffer,
+): string | undefined {
+  if (offer.kind !== 'protocol') return undefined;
+  const netId = getOfferNetworkId(offer);
+  const provider = offer.item.provider.name.toLowerCase();
+  const vault = (offer.item.provider.vault ?? '').trim().toLowerCase();
+  return `${scope}|${netId}|${provider}|${vault}`;
+}
+
+type IEarnOfferDraft = {
+  amount?: string;
+  amountPayCurrency?: string;
+  amountPayKey?: string;
+  amountPayAsset?: string;
+  payKey?: string;
+  strategyPickedPayKey?: string;
+};
+
 /**
  * The deposit modal opened for a token on one network (a row of Earns on
  * your holding, or a better rate after a withdrawal): every offer for it
@@ -735,8 +797,14 @@ function EarnOffersDepositContent({
   onOpenAssetSelect,
   pickPill,
   startPayKey,
+  startStrategyPickedPayKey,
+  startAmountPayCurrency,
+  startAmountPayKey,
+  getScopedAmountPayAsset,
+  hasInitialAmountProp,
   onLeaveForDetails,
   onScopedPayKeyChange,
+  onScopedAmountChange,
   isScopedDraftCurrent,
   onCompareClass,
   onRunningChange,
@@ -808,8 +876,22 @@ function EarnOffersDepositContent({
   utm?: IEarnUtmParams;
   // Pay with's token to start on (the window opened again as it was left)
   startPayKey?: string;
+  startStrategyPickedPayKey?: string;
+  startAmountPayCurrency?: string;
+  startAmountPayKey?: string;
+  getScopedAmountPayAsset: () => string | undefined;
+  hasInitialAmountProp?: boolean;
   draftOwner?: { accountId: string; ownerToken: string };
-  onScopedPayKeyChange?: (value: string | undefined) => void;
+  onScopedPayKeyChange?: (
+    value: string | undefined,
+    strategyPickedValue?: string,
+  ) => void;
+  onScopedAmountChange?: (meta: {
+    amount: string;
+    amountPayCurrency?: string;
+    amountPayKey?: string;
+    amountPayAsset?: string;
+  }) => void;
   isScopedDraftCurrent?: () => boolean;
   // Details closes the window for an offer's page: what the window held, so
   // Back from that page can open it again
@@ -900,6 +982,7 @@ function EarnOffersDepositContent({
         (offersBySymbol.get(token.symbol.toLowerCase()) ?? [])
           .filter(
             (offer) =>
+              !offer.strategyKind &&
               (!token.assetId ||
                 token.assetId === offer.catalogAsset?.assetId) &&
               isInScope(offer),
@@ -1036,11 +1119,108 @@ function EarnOffersDepositContent({
   // Sent with an amount of the token itself, Pay with starts on that token
   // even before the withdrawal lands in the wallet
   const [payKey, setPayKey] = useState<string | undefined>(startPayKey);
+  const [strategyPickedPayKey, setStrategyPickedPayKey] = useState<
+    string | undefined
+  >(startStrategyPickedPayKey);
+  const selectedStrategyKindRef = useRef<string | undefined>(undefined);
+  const activeEffectivePayKeyRef = useRef<string | undefined>(startPayKey);
+  const activePayTokenSymbolRef = useRef<string | undefined>(undefined);
+  const activePayTokenIsPickedRef = useRef(false);
+  const activeSelectedOfferKeyRef = useRef<string | undefined>(undefined);
+  const activeSelectedDepositRouteRef = useRef<string | undefined>(undefined);
+  const activeSelectedSymbolRef = useRef<string | undefined>(undefined);
+  const activeOfferNetworkIdRef = useRef<string | undefined>(networkId);
+  const activePickedClassSymbolRef = useRef<string | undefined>(undefined);
+  const activeOfferDirectInputsKeyRef = useRef<string | undefined>(undefined);
+  const activeDefaultAssetScopeKeyRef = useRef<string | undefined>(undefined);
+  const activeResolverParamsRef = useRef<
+    Parameters<IEarnDefaultPaySymbolResolver>[0] | undefined
+  >(undefined);
+  const paymentAssetRef = useRef<string | undefined>(undefined);
+  const currentResolvedPayCurrencyRef = useRef<string | undefined>(undefined);
+  const amountPayCurrencyRef = useRef<string | undefined>(undefined);
+  const isPendingPayCurrencyResolutionRef = useRef(false);
+  const [hasSwitchedOffer, setHasSwitchedOffer] = useState(false);
+  const lastSelectedOfferRef = useRef<
+    { frameScope: string; pickId: string; key: string } | undefined
+  >(undefined);
+  const [handoffPayCurrency, setHandoffPayCurrency] = useState<
+    string | undefined
+  >(undefined);
+  const handoffPayCurrencyRef = useRef<string | undefined>(undefined);
+  const handoffBoundKeyRef = useRef<string | undefined>(undefined);
+  const handoffScopeRef = useRef<string | undefined>(undefined);
+  const activeHandoffScopeRef = useRef<string | undefined>(undefined);
+  const clearHandoffCurrency = useCallback(() => {
+    handoffPayCurrencyRef.current = undefined;
+    handoffBoundKeyRef.current = undefined;
+    handoffScopeRef.current = undefined;
+    setHandoffPayCurrency((prev) => (prev === undefined ? prev : undefined));
+  }, []);
+  const defaultPayRevisionRef = useRef(0);
+  const [childDefaultPayResolver, setChildDefaultPayResolver] = useState<
+    IEarnDefaultPaySymbolResolver | undefined
+  >(undefined);
+  const latestChildDefaultResolverRef = useRef<
+    IEarnDefaultPaySymbolResolver | undefined
+  >(undefined);
+  const defaultPaySymbolByOfferKeyRef = useRef(
+    new Map<string, { symbol: string; revision: number }>(),
+  );
+  const defaultPaySymbolByNetworkAssetRef = useRef(
+    new Map<string, { symbol: string; revision: number }>(),
+  );
+  const paySymbolByKeyRef = useRef(
+    new Map<string, string>(
+      startAmountPayKey &&
+        startAmountPayCurrency &&
+        !startAmountPayCurrency.startsWith('KEY:')
+        ? [[startAmountPayKey, startAmountPayCurrency.toUpperCase()]]
+        : [],
+    ),
+  );
+  const offerTokenByRouteRef = useRef(
+    new Map<string, { address: string; isNative: boolean; decimals: number }>(),
+  );
+  const lastFrameScopeRef = useRef(frameScope);
+  if (lastFrameScopeRef.current !== frameScope) {
+    lastFrameScopeRef.current = frameScope;
+    defaultPaySymbolByOfferKeyRef.current.clear();
+    defaultPaySymbolByNetworkAssetRef.current.clear();
+    paySymbolByKeyRef.current.clear();
+    offerTokenByRouteRef.current.clear();
+    latestChildDefaultResolverRef.current = undefined;
+    if (childDefaultPayResolver !== undefined) {
+      setChildDefaultPayResolver(undefined);
+    }
+    handoffPayCurrencyRef.current = undefined;
+    handoffBoundKeyRef.current = undefined;
+    handoffScopeRef.current = undefined;
+    if (handoffPayCurrency !== undefined) {
+      setHandoffPayCurrency(undefined);
+    }
+    lastSelectedOfferRef.current = undefined;
+    activePayTokenSymbolRef.current = undefined;
+    activePayTokenIsPickedRef.current = false;
+    if (hasSwitchedOffer) {
+      setHasSwitchedOffer(false);
+    }
+  }
+  const [directPayInputsByOffer, setDirectPayInputsByOffer] = useState<
+    Record<string, Array<{ address?: string; isNative?: boolean }>>
+  >({});
   const handlePayKeyChange = useCallback(
     (value: string | undefined) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
+      const nextStrategyPicked =
+        selectedStrategyKindRef.current === 'usdai-usdc' ? value : undefined;
+      if (value !== activeEffectivePayKeyRef.current) {
+        activePayTokenIsPickedRef.current = false;
+      }
+      activeEffectivePayKeyRef.current = value;
       setPayKey(value);
-      onScopedPayKeyChange?.(value);
+      setStrategyPickedPayKey(nextStrategyPicked);
+      onScopedPayKeyChange?.(value, nextStrategyPicked);
     },
     [isScopedDraftCurrent, onScopedPayKeyChange],
   );
@@ -1049,14 +1229,196 @@ function EarnOffersDepositContent({
   const [payToken, setPayToken] = useState<{
     symbol: string;
     networkId?: string;
+    address?: string;
+    isNative?: boolean;
     isPicked: boolean;
+    isHeld?: boolean;
+    ownerPayKey?: string;
+    observedPayKey?: string;
+    ownerOfferKey?: string;
+    ownerDepositRoute?: string;
+    hasChildResolver?: boolean;
   }>();
+  const [keepsInitialUsdAiUsdcKey, setKeepsInitialUsdAiUsdcKey] = useState(
+    () =>
+      startPayKey === USD_AI_USDC_PAY_KEY && !offerKey?.startsWith('strategy:'),
+  );
+  const handleDefaultPayResolverChange = useCallback<
+    NonNullable<IManagePositionPayWith['onDefaultPayResolverChange']>
+  >(
+    (resolver, depositToken) => {
+      if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
+      const ownerDepositRoute = activeSelectedDepositRouteRef.current;
+      let didUpdateOfferToken = false;
+      if (depositToken && ownerDepositRoute) {
+        const trimmedDepositAddress = depositToken.address?.trim() ?? '';
+        const nextIsNative = Boolean(
+          depositToken.isNative ?? !trimmedDepositAddress,
+        );
+        const nextDecimals = depositToken.decimals ?? 18;
+        const existing = offerTokenByRouteRef.current.get(ownerDepositRoute);
+        if (
+          !existing ||
+          existing.address !== trimmedDepositAddress ||
+          existing.isNative !== nextIsNative ||
+          existing.decimals !== nextDecimals
+        ) {
+          offerTokenByRouteRef.current.set(ownerDepositRoute, {
+            address: trimmedDepositAddress,
+            isNative: nextIsNative,
+            decimals: nextDecimals,
+          });
+          didUpdateOfferToken = true;
+        }
+      }
+      if (
+        latestChildDefaultResolverRef.current === resolver &&
+        !didUpdateOfferToken
+      )
+        return;
+      latestChildDefaultResolverRef.current = resolver;
+      defaultPaySymbolByOfferKeyRef.current.clear();
+      defaultPaySymbolByNetworkAssetRef.current.clear();
+      if (
+        !handoffPayCurrencyRef.current &&
+        !activeEffectivePayKeyRef.current &&
+        resolver &&
+        resolver.isAuthoritative !== false
+      ) {
+        const resolved = resolver(
+          activeResolverParamsRef.current ?? {
+            depositSymbol: activeSelectedSymbolRef.current ?? '',
+            depositNetworkId: activeOfferNetworkIdRef.current ?? '',
+            preferSymbol: activePickedClassSymbolRef.current,
+          },
+        );
+        const fallbackSym = resolved || activeSelectedSymbolRef.current;
+        if (fallbackSym) {
+          currentResolvedPayCurrencyRef.current = fallbackSym.toUpperCase();
+        }
+        if (!resolved) {
+          setPayToken((prev) =>
+            prev &&
+            !prev.isHeld &&
+            !prev.isPicked &&
+            !prev.ownerPayKey &&
+            prev.observedPayKey === undefined
+              ? undefined
+              : prev,
+          );
+        }
+      }
+      setChildDefaultPayResolver(() => resolver);
+    },
+    [isScopedDraftCurrent],
+  );
   const handlePayTokenChange = useCallback<
     NonNullable<IManagePositionPayWith['onTokenChange']>
   >(
-    (token) => {
+    (token, directPaymentAsset) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
-      setPayToken(token);
+      paymentAssetRef.current = token
+        ? getEarnPaymentAssetId(token)
+        : directPaymentAsset;
+      const observedPayKey = activeEffectivePayKeyRef.current;
+      const effectiveOwnerPayKey = token?.isPicked ? observedPayKey : undefined;
+      const ownerOfferKey = activeSelectedOfferKeyRef.current;
+      const ownerDepositRoute = activeSelectedDepositRouteRef.current;
+      const defaultAssetScopeKey = activeDefaultAssetScopeKeyRef.current;
+      const vaultInputsKey = activeOfferDirectInputsKeyRef.current;
+      if (
+        token?.resolveDefaultPaySymbol &&
+        latestChildDefaultResolverRef.current !== token.resolveDefaultPaySymbol
+      ) {
+        latestChildDefaultResolverRef.current = token.resolveDefaultPaySymbol;
+        setChildDefaultPayResolver(() => token.resolveDefaultPaySymbol);
+      }
+      if (!token) {
+        activePayTokenSymbolRef.current = undefined;
+        activePayTokenIsPickedRef.current = false;
+      }
+      if (!token && !observedPayKey) {
+        defaultPaySymbolByOfferKeyRef.current.clear();
+        defaultPaySymbolByNetworkAssetRef.current.clear();
+        if (!handoffPayCurrencyRef.current) {
+          const fallbackSym = activeSelectedSymbolRef.current;
+          if (fallbackSym) {
+            currentResolvedPayCurrencyRef.current = fallbackSym.toUpperCase();
+          }
+        }
+      }
+      if (token?.symbol) {
+        const upperTokenSymbol = token.symbol.toUpperCase();
+        activePayTokenSymbolRef.current = upperTokenSymbol;
+        activePayTokenIsPickedRef.current = Boolean(token.isPicked);
+        if (
+          !handoffPayCurrencyRef.current &&
+          selectedStrategyKindRef.current !== 'usdai-usdc'
+        ) {
+          currentResolvedPayCurrencyRef.current = upperTokenSymbol;
+        }
+        if (effectiveOwnerPayKey) {
+          paySymbolByKeyRef.current.set(effectiveOwnerPayKey, upperTokenSymbol);
+        } else if (
+          !token.isPicked &&
+          token.resolveDefaultPaySymbol?.isAuthoritative !== false
+        ) {
+          defaultPayRevisionRef.current += 1;
+          const rev = defaultPayRevisionRef.current;
+          if (!observedPayKey) {
+            defaultPaySymbolByOfferKeyRef.current.clear();
+            defaultPaySymbolByNetworkAssetRef.current.clear();
+            if (ownerOfferKey) {
+              defaultPaySymbolByOfferKeyRef.current.set(ownerOfferKey, {
+                symbol: upperTokenSymbol,
+                revision: rev,
+              });
+            }
+            if (!handoffPayCurrencyRef.current) {
+              currentResolvedPayCurrencyRef.current = upperTokenSymbol;
+            }
+            if (defaultAssetScopeKey) {
+              defaultPaySymbolByNetworkAssetRef.current.set(
+                defaultAssetScopeKey,
+                {
+                  symbol: upperTokenSymbol,
+                  revision: rev,
+                },
+              );
+            }
+          } else if (ownerOfferKey) {
+            defaultPaySymbolByOfferKeyRef.current.set(ownerOfferKey, {
+              symbol: upperTokenSymbol,
+              revision: rev,
+            });
+          }
+        }
+      }
+      if (token?.directPayInputs && vaultInputsKey) {
+        const nextInputs = token.directPayInputs;
+        setDirectPayInputsByOffer((prev) => {
+          const existing = prev[vaultInputsKey];
+          if (
+            existing &&
+            JSON.stringify(existing) === JSON.stringify(nextInputs)
+          ) {
+            return prev;
+          }
+          return { ...prev, [vaultInputsKey]: nextInputs };
+        });
+      }
+      setPayToken(
+        token
+          ? {
+              ...token,
+              ownerPayKey: effectiveOwnerPayKey,
+              observedPayKey,
+              ownerOfferKey,
+              ownerDepositRoute,
+              hasChildResolver: Boolean(token.resolveDefaultPaySymbol),
+            }
+          : undefined,
+      );
     },
     [isScopedDraftCurrent],
   );
@@ -1077,11 +1439,13 @@ function EarnOffersDepositContent({
       selectedKey: payKey,
       onSelectedKeyChange: handlePayKeyChange,
       preferSymbol: pickedClass ? classPaySymbol : undefined,
+      onDefaultPayResolverChange: handleDefaultPayResolverChange,
       onTokenChange: handlePayTokenChange,
       acrossNetworks: isAcrossNetworks,
     }),
     [
       classPaySymbol,
+      handleDefaultPayResolverChange,
       isAcrossNetworks,
       openingAmount,
       payKey,
@@ -1108,14 +1472,24 @@ function EarnOffersDepositContent({
   const payPlaceOf = useCallback(
     (
       offer: IEarnDesktopHoldOffer,
-    ): { symbol: string; networkId?: string } | undefined => {
+    ):
+      | {
+          symbol: string;
+          networkId?: string;
+          address?: string;
+          isNative?: boolean;
+        }
+      | undefined => {
       if (payToken?.isPicked) {
         return payToken;
       }
       const offerSymbol = getOfferSymbol(offer, tokenSymbol);
-      const paySymbol = pickedClass
-        ? (classPaySymbol ?? payToken?.symbol)
-        : offerSymbol;
+      let paySymbol = offerSymbol;
+      if (pickedClass) {
+        paySymbol = classPaySymbol ?? payToken?.symbol ?? '';
+      } else if (offer.strategyKind === 'usdai-usdc') {
+        paySymbol = 'USDC';
+      }
       if (!paySymbol) {
         return undefined;
       }
@@ -1137,12 +1511,29 @@ function EarnOffersDepositContent({
         held.includes(offerNetworkId) &&
         (paySymbol.toLowerCase() === offerSymbol.toLowerCase() ||
           canSwapOnCardNetwork);
+      const resolvedNetworkId = paysOnCardNetwork ? offerNetworkId : held[0];
+      if (
+        payToken &&
+        payToken.symbol.toLowerCase() === paySymbol.toLowerCase() &&
+        payToken.networkId === resolvedNetworkId
+      ) {
+        return payToken;
+      }
+      const matchedCatalogAddress = (assetTokens ?? [])
+        .find((item) => item.symbol.toLowerCase() === paySymbol.toLowerCase())
+        ?.addresses?.find(
+          (entry) => entry.networkId === resolvedNetworkId,
+        )?.address;
       return {
         symbol: paySymbol,
-        networkId: paysOnCardNetwork ? offerNetworkId : held[0],
+        networkId: resolvedNetworkId,
+        ...(matchedCatalogAddress
+          ? { address: matchedCatalogAddress, isNative: false }
+          : undefined),
       };
     },
     [
+      assetTokens,
       classPaySymbol,
       heldNetworksOf,
       isAcrossNetworks,
@@ -1181,23 +1572,86 @@ function EarnOffersDepositContent({
           ? 'swap'
           : undefined;
       }
-      if (place.networkId !== getOfferNetworkId(offer)) {
+      const offerNetworkId = getOfferNetworkId(offer);
+      if (place.networkId !== offerNetworkId) {
         return 'bridge';
       }
       const offerSymbol = getOfferSymbol(offer, tokenSymbol).toLowerCase();
-      return place.symbol.toLowerCase() === offerSymbol ? undefined : 'swap';
+      const placeSymbol = place.symbol.toLowerCase();
+      if (placeSymbol === offerSymbol) {
+        return undefined;
+      }
+      const vaultInputsKey = getOfferDirectInputsKey(frameScope, offer);
+      const directInputs = vaultInputsKey
+        ? directPayInputsByOffer[vaultInputsKey]
+        : undefined;
+      if (directInputs) {
+        const normalizedPlaceAddress =
+          !place.isNative && place.address
+            ? normalizeTokenContractAddress({
+                networkId: offerNetworkId,
+                contractAddress: place.address,
+              })?.toLowerCase()
+            : undefined;
+        const matchesDirectInput = directInputs.some((input) =>
+          place.isNative || input.isNative
+            ? Boolean(place.isNative) && Boolean(input.isNative)
+            : Boolean(normalizedPlaceAddress) &&
+              Boolean(input.address) &&
+              normalizeTokenContractAddress({
+                networkId: offerNetworkId,
+                contractAddress: input.address ?? '',
+              })?.toLowerCase() === normalizedPlaceAddress,
+        );
+        return matchesDirectInput ? undefined : 'swap';
+      }
+      if (
+        offer.kind === 'protocol' &&
+        offerNetworkId === getNetworkIdsMap().eth &&
+        offerSymbol === 'eth' &&
+        placeSymbol === 'weth' &&
+        !place.isNative &&
+        Boolean(place.address) &&
+        normalizeTokenContractAddress({
+          networkId: offerNetworkId,
+          contractAddress: place.address ?? '',
+        })?.toLowerCase() === EthereumWETH.toLowerCase() &&
+        getEarnProtocol(
+          offer.item.provider.name,
+        ).supportsCanonicalWrappedStakeToken()
+      ) {
+        return undefined;
+      }
+      return 'swap';
     },
-    [payPlaceOf, tokenSymbol],
+    [directPayInputsByOffer, frameScope, payPlaceOf, tokenSymbol],
   );
 
   // A pick in the title keeps the card it was on where the new list has
   // it: one token's card stays checked as its kind is compared, and back
   const [keyPickId, setKeyPickId] = useState(pickId);
+  const [keyAssetScope, setKeyAssetScope] = useState(assetScope);
   // What was typed, carried to a form another token starts over
   const typedAmountRef = useRef(openingAmount ?? '');
   const [startAmount, setStartAmount] = useState(openingAmount);
   if (keyPickId !== pickId) {
     setKeyPickId(pickId);
+    setKeyAssetScope(assetScope);
+    handoffPayCurrencyRef.current = undefined;
+    handoffBoundKeyRef.current = undefined;
+    handoffScopeRef.current = undefined;
+    if (handoffPayCurrency !== undefined) {
+      setHandoffPayCurrency(undefined);
+    }
+    if (keepsInitialUsdAiUsdcKey) {
+      setKeepsInitialUsdAiUsdcKey(false);
+    }
+    lastSelectedOfferRef.current = undefined;
+    activePayTokenSymbolRef.current = undefined;
+    activePayTokenIsPickedRef.current = false;
+    if (hasSwitchedOffer) {
+      setHasSwitchedOffer(false);
+    }
     setStartAmount(typedAmountRef.current || undefined);
     // A kind starts on the wallet's largest holding of it, else on what Pay
     // with showed; a token picked in Pay with stays either way
@@ -1238,6 +1692,9 @@ function EarnOffersDepositContent({
     } else {
       setPick({ key: undefined, route: undefined, assetScope });
     }
+  } else if (keyAssetScope !== assetScope) {
+    setKeyAssetScope(assetScope);
+    setStartAmount(typedAmountRef.current || undefined);
   }
   // The offer asked for, else the best rate, once both the protocol list and
   // the lending markets are in: a market paying more would otherwise take the
@@ -1334,7 +1791,10 @@ function EarnOffersDepositContent({
     (openingGuide
       ? offers.find((o) => !o.catalogOffer?.disable && isGuideVaultOffer(o))
       : undefined);
-  const firstEnabled = offers.find((offer) => !offer.catalogOffer?.disable);
+  const firstEnabled =
+    offers.find(
+      (offer) => !offer.catalogOffer?.disable && !offer.strategyKind,
+    ) ?? offers.find((offer) => !offer.catalogOffer?.disable);
   const allDisabled = isLoaded && offers.length > 0 && !firstEnabled;
   const needsFirstChoice = Boolean(
     isLoaded &&
@@ -1382,6 +1842,319 @@ function EarnOffersDepositContent({
     isLoaded && !needsFirstChoice && !(isRunning && switchingSource)
       ? (match ?? heldOffer ?? firstEnabled)
       : heldOffer;
+  selectedStrategyKindRef.current = selected?.strategyKind;
+  activeSelectedOfferKeyRef.current = selected?.key;
+  activeOfferDirectInputsKeyRef.current = selected
+    ? getOfferDirectInputsKey(frameScope, selected)
+    : undefined;
+  const currentHandoffScopeKey = selected
+    ? JSON.stringify([
+        frameScope,
+        assetScope,
+        getOfferNetworkId(selected) || networkId,
+        selected.key,
+      ])
+    : undefined;
+  activeHandoffScopeRef.current = currentHandoffScopeKey;
+  if (
+    (handoffPayCurrency !== undefined ||
+      handoffPayCurrencyRef.current !== undefined) &&
+    handoffScopeRef.current !== currentHandoffScopeKey
+  ) {
+    handoffPayCurrencyRef.current = undefined;
+    handoffBoundKeyRef.current = undefined;
+    handoffScopeRef.current = undefined;
+    if (handoffPayCurrency !== undefined) {
+      setHandoffPayCurrency(undefined);
+    }
+  }
+  const effectiveHandoffPayCurrency =
+    handoffScopeRef.current === currentHandoffScopeKey
+      ? handoffPayCurrency
+      : undefined;
+  const matchesArbitrumPayKeyContract = useCallback(
+    (key: string | undefined, targetContract: string) => {
+      if (!key) return false;
+      const arbNetworkId = getNetworkIdsMap().arbitrum;
+      const normalizedContract = normalizeTokenContractAddress({
+        networkId: arbNetworkId,
+        contractAddress: targetContract,
+      })?.toLowerCase();
+      if (!normalizedContract) return false;
+      const picked = parsePickedPayTokenKey(key);
+      if (picked) {
+        return (
+          picked.networkId === arbNetworkId &&
+          normalizeTokenContractAddress({
+            networkId: arbNetworkId,
+            contractAddress: picked.address,
+          })?.toLowerCase() === normalizedContract
+        );
+      }
+      const hasExplicitOtherNetwork =
+        (key.includes('|') && !key.startsWith(`${arbNetworkId}|`)) ||
+        (/evm--\d+/i.test(key) && !key.includes(arbNetworkId));
+      if (hasExplicitOtherNetwork) return false;
+      const isArbScoped =
+        key.startsWith(`${arbNetworkId}|`) ||
+        key.includes(arbNetworkId) ||
+        (!isAcrossNetworks && (scopeNetworkId ?? networkId) === arbNetworkId);
+      return isArbScoped && key.toLowerCase().includes(normalizedContract);
+    },
+    [isAcrossNetworks, networkId, scopeNetworkId],
+  );
+  const isStrategyUsdcKey = useCallback(
+    (key: string | undefined) =>
+      key === USD_AI_USDC_PAY_KEY ||
+      matchesArbitrumPayKeyContract(key, ArbitrumUSDC),
+    [matchesArbitrumPayKeyContract],
+  );
+  const isStrategyUsdAiAllowedKey = useCallback(
+    (key: string | undefined) =>
+      isStrategyUsdcKey(key) ||
+      matchesArbitrumPayKeyContract(key, ArbitrumUSDai),
+    [isStrategyUsdcKey, matchesArbitrumPayKeyContract],
+  );
+  const isArbitrumUsdAiSelected = Boolean(
+    selected?.kind === 'protocol' &&
+    getOfferNetworkId(selected) === getNetworkIdsMap().arbitrum &&
+    earnUtils.isUSDaiProvider({ providerName: selected.item.provider.name }),
+  );
+  const preservesOpenedUsdAiUsdcKey =
+    keepsInitialUsdAiUsdcKey && isArbitrumUsdAiSelected;
+  let effectivePayKey = payKey;
+  if (selected?.strategyKind === 'usdai-usdc') {
+    if (
+      payKey &&
+      payKey === strategyPickedPayKey &&
+      isStrategyUsdAiAllowedKey(payKey)
+    ) {
+      effectivePayKey = payKey;
+    } else {
+      effectivePayKey = isStrategyUsdcKey(payKey)
+        ? payKey
+        : USD_AI_USDC_PAY_KEY;
+    }
+  } else if (
+    selected &&
+    payKey === USD_AI_USDC_PAY_KEY &&
+    !preservesOpenedUsdAiUsdcKey
+  ) {
+    effectivePayKey = undefined;
+  }
+  activeEffectivePayKeyRef.current = effectivePayKey;
+  useEffect(() => {
+    if (
+      selected &&
+      selected.strategyKind !== 'usdai-usdc' &&
+      strategyPickedPayKey
+    ) {
+      setStrategyPickedPayKey(undefined);
+      if (payKey !== USD_AI_USDC_PAY_KEY) {
+        onScopedPayKeyChange?.(payKey, undefined);
+      }
+    }
+    if (
+      selected &&
+      !selected.strategyKind &&
+      payKey === USD_AI_USDC_PAY_KEY &&
+      !preservesOpenedUsdAiUsdcKey
+    ) {
+      handlePayKeyChange(undefined);
+    }
+  }, [
+    handlePayKeyChange,
+    onScopedPayKeyChange,
+    payKey,
+    preservesOpenedUsdAiUsdcKey,
+    selected,
+    strategyPickedPayKey,
+  ]);
+  const [amountPayCurrency, setAmountPayCurrency] = useState<
+    string | undefined
+  >(() => {
+    if (!openingAmount) return undefined;
+    if (startAmountPayCurrency) {
+      return startAmountPayCurrency.startsWith('KEY:')
+        ? startAmountPayCurrency
+        : startAmountPayCurrency.toUpperCase();
+    }
+    const initialKey = startAmountPayKey ?? startPayKey;
+    return initialKey ? `KEY:${initialKey}` : undefined;
+  });
+  const initialAmountPaySymbol =
+    amountPayCurrency && !amountPayCurrency.startsWith('KEY:')
+      ? amountPayCurrency
+      : undefined;
+  const prefersOpeningDepositToken = Boolean(
+    openingAmount &&
+    startAmount !== undefined &&
+    (hasInitialAmountProp ?? true),
+  );
+  const resolveExplicitPayKeyCurrency = useCallback(
+    (key: string | undefined): string | undefined => {
+      if (!key) return undefined;
+      if (isStrategyUsdcKey(key)) return 'USDC';
+      if (matchesArbitrumPayKeyContract(key, ArbitrumUSDai)) return 'USDAI';
+      const known = paySymbolByKeyRef.current.get(key);
+      if (known) return known;
+      const parsedKey = parsePickedPayTokenKey(key);
+      if (parsedKey) {
+        if (
+          !parsedKey.address &&
+          parsedKey.networkId === getNetworkIdsMap().eth
+        ) {
+          return 'ETH';
+        }
+        if (parsedKey.address) {
+          const normalizedKeyAddress = normalizeTokenContractAddress({
+            networkId: parsedKey.networkId,
+            contractAddress: parsedKey.address,
+          })?.toLowerCase();
+          const matchedAsset = (assetTokens ?? []).find((item) =>
+            item.addresses?.some(
+              (entry) =>
+                entry.networkId === parsedKey.networkId &&
+                normalizeTokenContractAddress({
+                  networkId: parsedKey.networkId,
+                  contractAddress: entry.address,
+                })?.toLowerCase() === normalizedKeyAddress,
+            ),
+          );
+          if (matchedAsset) {
+            return matchedAsset.symbol.toUpperCase();
+          }
+        }
+      }
+      return `KEY:${key}`;
+    },
+    [assetTokens, isStrategyUsdcKey, matchesArbitrumPayKeyContract],
+  );
+  const handleFormSelectedPayKeyChange = useCallback(
+    (value: string | undefined) => {
+      if (value !== USD_AI_USDC_PAY_KEY) {
+        setKeepsInitialUsdAiUsdcKey(false);
+      }
+      const activeHandoffCurrency = handoffPayCurrencyRef.current;
+      if (activeHandoffCurrency) {
+        const explicitKnown = value
+          ? resolveExplicitPayKeyCurrency(value)
+          : undefined;
+        const isIncompatibleKnownTarget = Boolean(
+          explicitKnown &&
+          !explicitKnown.startsWith('KEY:') &&
+          explicitKnown !== activeHandoffCurrency,
+        );
+        if (
+          value &&
+          !isIncompatibleKnownTarget &&
+          (!handoffBoundKeyRef.current || handoffBoundKeyRef.current === value)
+        ) {
+          handoffBoundKeyRef.current = value;
+          paySymbolByKeyRef.current.set(value, activeHandoffCurrency);
+          handlePayKeyChange(value);
+          onScopedAmountChange?.({
+            amount: typedAmountRef.current,
+            amountPayCurrency: activeHandoffCurrency,
+            amountPayKey: value,
+          });
+          return;
+        }
+        clearHandoffCurrency();
+      }
+      handlePayKeyChange(value);
+      if (value && value !== USD_AI_USDC_PAY_KEY && typedAmountRef.current) {
+        const nextCurrency = resolveExplicitPayKeyCurrency(value);
+        setAmountPayCurrency(nextCurrency);
+        if (nextCurrency && !nextCurrency.startsWith('KEY:')) {
+          onScopedAmountChange?.({
+            amount: typedAmountRef.current,
+            amountPayCurrency: nextCurrency,
+            amountPayKey: value,
+          });
+        }
+      }
+    },
+    [
+      clearHandoffCurrency,
+      handlePayKeyChange,
+      onScopedAmountChange,
+      resolveExplicitPayKeyCurrency,
+    ],
+  );
+  const handleHandoffAmount = useCallback<
+    NonNullable<IManagePositionPayWith['onHandoffAmount']>
+  >(
+    ({ amount: landedAmount, symbol: landedSymbol, payKey: landedPayKey }) => {
+      if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
+      if (!landedAmount || !landedSymbol) {
+        clearHandoffCurrency();
+        typedAmountRef.current = '';
+        setStartAmount(undefined);
+        setAmountPayCurrency(undefined);
+        onScopedAmountChange?.({
+          amount: '',
+          amountPayCurrency: undefined,
+          amountPayKey: undefined,
+        });
+        onAmountChange?.('');
+        return;
+      }
+      const normalizedSymbol = landedSymbol.toUpperCase();
+      handoffPayCurrencyRef.current = normalizedSymbol;
+      handoffBoundKeyRef.current = landedPayKey;
+      handoffScopeRef.current = activeHandoffScopeRef.current;
+      setHandoffPayCurrency(normalizedSymbol);
+      currentResolvedPayCurrencyRef.current = normalizedSymbol;
+      typedAmountRef.current = landedAmount;
+      setStartAmount(landedAmount);
+      setAmountPayCurrency(normalizedSymbol);
+      if (landedPayKey) {
+        paySymbolByKeyRef.current.set(landedPayKey, normalizedSymbol);
+        handlePayKeyChange(landedPayKey);
+      }
+      onScopedAmountChange?.({
+        amount: landedAmount,
+        amountPayCurrency: normalizedSymbol,
+        amountPayKey: landedPayKey ?? activeEffectivePayKeyRef.current,
+        amountPayAsset: undefined,
+      });
+      onAmountChange?.(landedAmount);
+    },
+    [
+      clearHandoffCurrency,
+      handlePayKeyChange,
+      isScopedDraftCurrent,
+      onAmountChange,
+      onScopedAmountChange,
+    ],
+  );
+  // A responsive layout can replace an offer's catalog key without a
+  // new payment selection. Keep the source attached to the amount.
+  const initialAmountPayAsset =
+    startAmount && !effectivePayKey && !effectiveHandoffPayCurrency
+      ? getScopedAmountPayAsset()
+      : undefined;
+  const payWithWithStrategy = useMemo<IManagePositionPayWith>(
+    () => ({
+      ...payWith,
+      preferDepositToken: prefersOpeningDepositToken,
+      selectedKey: effectivePayKey,
+      onSelectedKeyChange: handleFormSelectedPayKeyChange,
+      onHandoffAmount: handleHandoffAmount,
+      initialAmountPayAsset,
+      initialAmountPaySymbol,
+    }),
+    [
+      effectivePayKey,
+      handleFormSelectedPayKeyChange,
+      handleHandoffAmount,
+      initialAmountPayAsset,
+      initialAmountPaySymbol,
+      payWith,
+      prefersOpeningDepositToken,
+    ],
+  );
   useLayoutEffect(() => {
     committedOffer.current = selected
       ? { scope: pickScope, offer: selected }
@@ -1407,7 +2180,702 @@ function EarnOffersDepositContent({
   const selectedSymbol = selected
     ? getOfferSymbol(selected, tokenSymbol)
     : tokenSymbol;
+  const selectedDepositRoute = selected
+    ? getDepositRoute(selected, selectedSymbol)
+    : undefined;
+  activeSelectedDepositRouteRef.current = selectedDepositRoute;
+  activeSelectedSymbolRef.current = selectedSymbol;
+  activeOfferNetworkIdRef.current = selected
+    ? getOfferNetworkId(selected) || networkId
+    : networkId;
+  activePickedClassSymbolRef.current = pickedClass ? classPaySymbol : undefined;
   const selectedLogo = logoOf(selectedSymbol) ?? logoURI;
+  const isSelectedUsdAiOffer = Boolean(
+    selected?.kind === 'protocol' &&
+    earnUtils.isUSDaiProvider({ providerName: selected.item.provider.name }),
+  );
+  const selectedDefaultAssetScopeKey =
+    selected && !pickedClass && !isSelectedUsdAiOffer
+      ? `${frameScope}|${getOfferNetworkId(selected) || networkId}|${selectedSymbol.toLowerCase()}`
+      : undefined;
+  activeDefaultAssetScopeKeyRef.current = selectedDefaultAssetScopeKey;
+  const heldFiatBySymbol = networkAssets?.heldFiatBySymbol;
+  const networkPayableSymbols = networkAssets?.payableSymbols;
+  const networkDefaultPayResolver = networkAssets?.resolveDefaultPaySymbol;
+  const parentHoldingsContentKey = useMemo(() => {
+    if (networkDefaultPayResolver?.walletFingerprint !== undefined) {
+      return `fp:${networkDefaultPayResolver.walletFingerprint}|loaded:${String(networkDefaultPayResolver.isAuthoritative ?? true)}`;
+    }
+    const fiatEntries: string[] = [];
+    heldFiatBySymbol?.forEach((byNet, sym) => {
+      const netParts = Array.from(byNet.entries())
+        .toSorted(([a], [b]) => a.localeCompare(b))
+        .map(([netId, val]) => `${netId}:${val}`)
+        .join(',');
+      fiatEntries.push(`${sym}=[${netParts}]`);
+    });
+    const netEntries: string[] = [];
+    heldNetworkIdsBySymbol?.forEach((nets, sym) => {
+      netEntries.push(`${sym}=[${nets.join(',')}]`);
+    });
+    const tokenBalances = heldFiatBySymbol?.size
+      ? ''
+      : (assetTokens ?? [])
+          .filter(
+            (item) =>
+              (item.fiatValue ?? 0) > 0 || Number(item.balance ?? 0) > 0,
+          )
+          .map(
+            (item) =>
+              `${item.symbol.toLowerCase()}:${item.balance ?? ''}:${item.fiatValue ?? ''}`,
+          )
+          .toSorted()
+          .join(',');
+    return `fiat:${fiatEntries.toSorted().join(';')}|nets:${netEntries.toSorted().join(';')}|tok:${tokenBalances}`;
+  }, [
+    assetTokens,
+    heldFiatBySymbol,
+    heldNetworkIdsBySymbol,
+    networkDefaultPayResolver,
+  ]);
+  const lastParentHoldingsContentKeyRef = useRef(parentHoldingsContentKey);
+  if (lastParentHoldingsContentKeyRef.current !== parentHoldingsContentKey) {
+    lastParentHoldingsContentKeyRef.current = parentHoldingsContentKey;
+    latestChildDefaultResolverRef.current = undefined;
+    if (childDefaultPayResolver !== undefined) {
+      setChildDefaultPayResolver(undefined);
+    }
+    defaultPaySymbolByOfferKeyRef.current.clear();
+    defaultPaySymbolByNetworkAssetRef.current.clear();
+  }
+  const getHeldNetworksForSymbol = useCallback(
+    (sym: string): string[] => {
+      const normalized = sym.toLowerCase();
+      const fromMap = heldNetworksOf(normalized);
+      if (fromMap.length) return fromMap;
+      const matchedTokens = (assetTokens ?? []).filter(
+        (item) =>
+          item.symbol.toLowerCase() === normalized &&
+          ((item.fiatValue ?? 0) > 0 || Number(item.balance ?? 0) > 0),
+      );
+      if (!matchedTokens.length) return [];
+      const netIds = matchedTokens.flatMap((item) => {
+        const networksList = item.networks ?? [];
+        const heldNets = networksList.filter(
+          (n) => (n.fiatValue ?? 0) > 0 || Number(n.balance ?? 0) > 0,
+        );
+        return (heldNets.length ? heldNets : networksList).map((n) => n.id);
+      });
+      return netIds.length
+        ? netIds
+        : [scopeNetworkId ?? networkId].filter(Boolean);
+    },
+    [assetTokens, heldNetworksOf, networkId, scopeNetworkId],
+  );
+  const findDefaultHeldFallbackSymbol = useCallback(
+    (
+      offerNetworkId: string,
+      canSwapOnOfferNetwork: boolean,
+    ): string | undefined => {
+      const swapNetworks =
+        typeof getCachedPayWithSwapNetworks === 'function'
+          ? getCachedPayWithSwapNetworks()
+          : undefined;
+      const bridgeNetworkIds = swapNetworks?.length
+        ? new Set(
+            swapNetworks
+              .filter((item) => item.supportCrossChainSwap)
+              .map((item) => item.networkId),
+          )
+        : undefined;
+      const bridgesIntoOffer = bridgeNetworkIds
+        ? bridgeNetworkIds.has(offerNetworkId)
+        : true;
+      const canUseNetwork = (netId: string) =>
+        netId === offerNetworkId ||
+        (isAcrossNetworks &&
+          bridgesIntoOffer &&
+          (!bridgeNetworkIds || bridgeNetworkIds.has(netId)));
+      const candidates: Array<{
+        symbol: string;
+        score: number;
+        isLocal: boolean;
+        localScore: number;
+      }> = [];
+      if (heldNetworkIdsBySymbol?.size) {
+        heldNetworkIdsBySymbol.forEach((rawNets, sym) => {
+          const normalizedSym = sym.toLowerCase();
+          if (
+            networkPayableSymbols?.size &&
+            !networkPayableSymbols.has(normalizedSym) &&
+            normalizedSym !== 'eth' &&
+            normalizedSym !== 'sol' &&
+            normalizedSym !== 'bnb' &&
+            normalizedSym !== 'pol'
+          ) {
+            return;
+          }
+          const nets = rawNets.filter(canUseNetwork);
+          const eligible = isAcrossNetworks
+            ? nets.length > 0
+            : nets.includes(offerNetworkId);
+          if (!eligible) return;
+          const fiatByNet = heldFiatBySymbol?.get(normalizedSym);
+          const eligibleFiatValues = fiatByNet
+            ? Array.from(fiatByNet.entries())
+                .filter(([id]) => canUseNetwork(id))
+                .map(([, v]) => v)
+            : [];
+          const maxHeldFiat = eligibleFiatValues.length
+            ? Math.max(0, ...eligibleFiatValues)
+            : undefined;
+          const localHeldFiat = fiatByNet?.get(offerNetworkId);
+          const tokenMatch = (assetTokens ?? []).find(
+            (t) => t.symbol.toLowerCase() === normalizedSym,
+          );
+          const isLocal =
+            canSwapOnOfferNetwork && nets.includes(offerNetworkId);
+          const localNet = tokenMatch?.networks?.find(
+            (n) => n.id === offerNetworkId,
+          );
+          const matchNets = tokenMatch?.networks ?? [];
+          const maxMatchNetFiat = matchNets.some(
+            (n) => n.fiatValue !== undefined,
+          )
+            ? Math.max(0, ...matchNets.map((n) => n.fiatValue ?? 0))
+            : undefined;
+          const totalScore =
+            maxHeldFiat ?? maxMatchNetFiat ?? tokenMatch?.fiatValue ?? 0;
+          const localScore =
+            localHeldFiat ??
+            localNet?.fiatValue ??
+            (nets[0] === offerNetworkId ? totalScore : 0);
+          candidates.push({
+            symbol: sym.toUpperCase(),
+            score: totalScore,
+            isLocal,
+            localScore,
+          });
+        });
+      } else if (assetTokens?.length) {
+        for (const item of assetTokens) {
+          const normalizedItemSym = item.symbol.toLowerCase();
+          const isPayableAllowed =
+            !networkPayableSymbols?.size ||
+            networkPayableSymbols.has(normalizedItemSym);
+          const hasValue =
+            isPayableAllowed &&
+            ((item.fiatValue ?? 0) > 0 || Number(item.balance ?? 0) > 0);
+          if (hasValue) {
+            const networksList = (item.networks ?? []).filter((n) =>
+              canUseNetwork(n.id),
+            );
+            const nets = networksList.map((n) => n.id);
+            const eligible = isAcrossNetworks
+              ? nets.length > 0 || !(item.networks ?? []).length
+              : !(item.networks ?? []).length || nets.includes(offerNetworkId);
+            if (eligible) {
+              const isLocal =
+                canSwapOnOfferNetwork && nets.includes(offerNetworkId);
+              const localNet = networksList.find(
+                (n) => n.id === offerNetworkId,
+              );
+              const maxNetFiat = networksList.some(
+                (n) => n.fiatValue !== undefined,
+              )
+                ? Math.max(0, ...networksList.map((n) => n.fiatValue ?? 0))
+                : undefined;
+              const totalScore = maxNetFiat ?? item.fiatValue ?? 0;
+              candidates.push({
+                symbol: item.symbol.toUpperCase(),
+                score: totalScore,
+                isLocal,
+                localScore: localNet?.fiatValue ?? totalScore,
+              });
+            }
+          }
+        }
+      }
+      if (!candidates.length) return undefined;
+      candidates.sort((a, b) => {
+        if (a.isLocal !== b.isLocal) {
+          return a.isLocal ? -1 : 1;
+        }
+        return a.isLocal ? b.localScore - a.localScore : b.score - a.score;
+      });
+      return candidates[0]?.symbol;
+    },
+    [
+      assetTokens,
+      heldFiatBySymbol,
+      heldNetworkIdsBySymbol,
+      isAcrossNetworks,
+      networkPayableSymbols,
+    ],
+  );
+  const resolvedStrategyPayCurrency = useMemo(() => {
+    if (!selected) return undefined;
+    if (effectiveHandoffPayCurrency) {
+      return effectiveHandoffPayCurrency;
+    }
+    if (selected.strategyKind === 'usdai-usdc') {
+      return matchesArbitrumPayKeyContract(effectivePayKey, ArbitrumUSDai)
+        ? 'USDAI'
+        : 'USDC';
+    }
+    const activeChildResolver =
+      latestChildDefaultResolverRef.current && childDefaultPayResolver
+        ? childDefaultPayResolver
+        : latestChildDefaultResolverRef.current;
+    if (effectivePayKey) {
+      if (isStrategyUsdcKey(effectivePayKey)) {
+        return 'USDC';
+      }
+      if (matchesArbitrumPayKeyContract(effectivePayKey, ArbitrumUSDai)) {
+        return 'USDAI';
+      }
+      if (
+        payToken &&
+        !payToken.isPicked &&
+        (payToken.ownerOfferKey === selected.key ||
+          Boolean(
+            selectedDepositRoute &&
+            payToken.ownerDepositRoute === selectedDepositRoute,
+          )) &&
+        payToken.observedPayKey === effectivePayKey &&
+        payToken.symbol
+      ) {
+        return payToken.symbol.toUpperCase();
+      }
+      if (payToken?.ownerPayKey === effectivePayKey && payToken.symbol) {
+        return payToken.symbol.toUpperCase();
+      }
+      return resolveExplicitPayKeyCurrency(effectivePayKey);
+    }
+    const offerNet = getOfferNetworkId(selected) || networkId;
+    const providerName =
+      selected.kind === 'protocol'
+        ? selected.item.provider.name
+        : selected.offer.market.provider;
+    const isUsdAiOnArbitrum =
+      selected.kind === 'protocol' &&
+      earnUtils.isUSDaiProvider({
+        providerName: selected.item.provider.name,
+      }) &&
+      offerNet === getNetworkIdsMap().arbitrum;
+    const shouldPreferNetworkResolver = Boolean(
+      activeChildResolver &&
+      networkDefaultPayResolver &&
+      activeChildResolver.walletFingerprint !== undefined &&
+      activeChildResolver.walletFingerprint ===
+        networkDefaultPayResolver.walletFingerprint &&
+      (networkDefaultPayResolver.filterMask ?? 0) >
+        (activeChildResolver.filterMask ?? 0),
+    );
+    const liveDefaultResolver = shouldPreferNetworkResolver
+      ? networkDefaultPayResolver
+      : (activeChildResolver ?? networkDefaultPayResolver);
+    const catalogToken = selected.catalogOffer?.token;
+    const rawOfferAddress =
+      catalogToken?.address ??
+      (selected.kind === 'lending' ? selected.offer.tokenAddress : undefined) ??
+      (assetTokens ?? [])
+        .find((t) => t.symbol.toLowerCase() === selectedSymbol.toLowerCase())
+        ?.addresses?.find((a) => a.networkId === offerNet)?.address;
+    const cachedRouteToken = selectedDepositRoute
+      ? offerTokenByRouteRef.current.get(selectedDepositRoute)
+      : undefined;
+    let hasResolvedOfferToken = false;
+    let trimmedOfferAddress = '';
+    let isNativeDepositToken = false;
+    let offerDecimals = catalogToken?.decimals ?? 18;
+    if (rawOfferAddress !== undefined) {
+      trimmedOfferAddress = rawOfferAddress.trim();
+      isNativeDepositToken = !trimmedOfferAddress;
+      offerDecimals =
+        catalogToken?.decimals ?? cachedRouteToken?.decimals ?? 18;
+      hasResolvedOfferToken = true;
+      if (selectedDepositRoute) {
+        offerTokenByRouteRef.current.set(selectedDepositRoute, {
+          address: trimmedOfferAddress,
+          isNative: isNativeDepositToken,
+          decimals: offerDecimals,
+        });
+      }
+    } else if (cachedRouteToken) {
+      trimmedOfferAddress = cachedRouteToken.address;
+      isNativeDepositToken = cachedRouteToken.isNative;
+      offerDecimals = cachedRouteToken.decimals;
+      hasResolvedOfferToken = true;
+    } else if (
+      isConfirmedChainNativeSymbol(offerNet, selectedSymbol, network)
+    ) {
+      trimmedOfferAddress = '';
+      isNativeDepositToken = true;
+      offerDecimals = 18;
+      hasResolvedOfferToken = true;
+    }
+    const vaultInputsKey = getOfferDirectInputsKey(frameScope, selected);
+    const directInputs = vaultInputsKey
+      ? directPayInputsByOffer[vaultInputsKey]
+      : undefined;
+    const usesCanonicalWethSwap =
+      selected.kind === 'protocol' &&
+      isNativeDepositToken &&
+      offerNet === getNetworkIdsMap().eth &&
+      selectedSymbol.toUpperCase() === 'ETH' &&
+      getEarnProtocol(
+        selected.item.provider.name,
+      ).supportsCanonicalWrappedStakeToken();
+    const resolverParams: Parameters<IEarnDefaultPaySymbolResolver>[0] = {
+      depositSymbol: selectedSymbol,
+      depositNetworkId: offerNet,
+      preferSymbol: pickedClass ? classPaySymbol : undefined,
+      depositToken: hasResolvedOfferToken
+        ? {
+            address: trimmedOfferAddress,
+            isNative: isNativeDepositToken,
+            decimals: offerDecimals,
+          }
+        : undefined,
+      swapOutputToken: usesCanonicalWethSwap
+        ? {
+            address: EthereumWETH,
+            isNative: false,
+            decimals: 18,
+          }
+        : undefined,
+      zapInputs: directInputs,
+      supportsSwapFunding:
+        selected.kind === 'lending' ||
+        !(typeof earnUtils.isProtocolExecutedStake === 'function'
+          ? earnUtils.isProtocolExecutedStake({
+              providerName: selected.item.provider.name,
+            })
+          : false),
+      supportsStandaloneSwap: isEarnDesktopDesignPlatform() || isAcrossNetworks,
+      acrossNetworks: isAcrossNetworks,
+    };
+    activeResolverParamsRef.current = resolverParams;
+    const matchesSelectedOfferOrRoute =
+      payToken?.ownerOfferKey === selected.key ||
+      Boolean(
+        selectedDepositRoute &&
+        payToken?.ownerDepositRoute === selectedDepositRoute,
+      );
+    // A wallet refresh can select the newly purchased token while the
+    // confirmation is still open. The form owns the source until release.
+    if (payToken?.isHeld && matchesSelectedOfferOrRoute) {
+      return payToken.symbol.toUpperCase();
+    }
+    if (!prefersOpeningDepositToken) {
+      if (
+        payToken &&
+        !payToken.isPicked &&
+        !payToken.ownerPayKey &&
+        payToken.observedPayKey === undefined &&
+        matchesSelectedOfferOrRoute &&
+        (!payToken.hasChildResolver ||
+          (!hasResolvedOfferToken && !shouldPreferNetworkResolver))
+      ) {
+        return payToken.symbol.toUpperCase();
+      }
+      if (
+        !isUsdAiOnArbitrum &&
+        takesEarnPayWith(providerName) &&
+        liveDefaultResolver
+      ) {
+        const resolvedLiveDefault = liveDefaultResolver(resolverParams);
+        if (resolvedLiveDefault) {
+          return resolvedLiveDefault.toUpperCase();
+        }
+        if (liveDefaultResolver.isAuthoritative !== false) {
+          return selectedSymbol.toUpperCase();
+        }
+      }
+      const cachedOfferEntry = defaultPaySymbolByOfferKeyRef.current.get(
+        selected.key,
+      );
+      const cachedAssetEntry = selectedDefaultAssetScopeKey
+        ? defaultPaySymbolByNetworkAssetRef.current.get(
+            selectedDefaultAssetScopeKey,
+          )
+        : undefined;
+      let cachedDefaultSymbol: string | undefined;
+      if (cachedOfferEntry && cachedAssetEntry) {
+        cachedDefaultSymbol =
+          cachedAssetEntry.revision >= cachedOfferEntry.revision
+            ? cachedAssetEntry.symbol
+            : cachedOfferEntry.symbol;
+      } else {
+        cachedDefaultSymbol =
+          cachedAssetEntry?.symbol ?? cachedOfferEntry?.symbol;
+      }
+      if (cachedDefaultSymbol) {
+        return cachedDefaultSymbol;
+      }
+    }
+    if (prefersOpeningDepositToken) {
+      return selectedSymbol.toUpperCase();
+    }
+    const hasContractDepositToken =
+      selected.kind === 'lending'
+        ? Boolean(selected.offer.tokenAddress?.trim())
+        : Boolean(selected.catalogOffer?.token?.address?.trim());
+    const canSwapOnOfferNet =
+      networkUtils.isEvmNetwork({ networkId: offerNet }) ||
+      (isAcrossNetworks && hasContractDepositToken);
+    if (isUsdAiOnArbitrum) {
+      if (pickedClass && classPaySymbol?.toLowerCase() === 'usdc') {
+        return getHeldNetworksForSymbol('usdc').includes(offerNet)
+          ? 'USDC'
+          : 'USDAI';
+      }
+      const usdAiSymbolKey = 'USDai'.toLowerCase();
+      if (getHeldNetworksForSymbol(usdAiSymbolKey).includes(offerNet)) {
+        return 'USDAI';
+      }
+      if (getHeldNetworksForSymbol('usdc').includes(offerNet)) {
+        return 'USDC';
+      }
+      return 'USDAI';
+    }
+    if (pickedClass && classPaySymbol) {
+      if (getHeldNetworksForSymbol(classPaySymbol).length > 0) {
+        return classPaySymbol.toUpperCase();
+      }
+      return (
+        findDefaultHeldFallbackSymbol(offerNet, canSwapOnOfferNet) ??
+        selectedSymbol.toUpperCase()
+      );
+    }
+    const offerHeld = getHeldNetworksForSymbol(selectedSymbol);
+    const holdsOffer = isAcrossNetworks
+      ? offerHeld.length > 0
+      : offerHeld.includes(offerNet);
+    if (holdsOffer) {
+      return selectedSymbol.toUpperCase();
+    }
+    const canFallbackToHeld =
+      takesEarnPayWith(providerName) && (canSwapOnOfferNet || isAcrossNetworks);
+    return (
+      (canFallbackToHeld
+        ? findDefaultHeldFallbackSymbol(offerNet, canSwapOnOfferNet)
+        : undefined) ?? selectedSymbol.toUpperCase()
+    );
+  }, [
+    assetTokens,
+    childDefaultPayResolver,
+    classPaySymbol,
+    directPayInputsByOffer,
+    effectiveHandoffPayCurrency,
+    effectivePayKey,
+    findDefaultHeldFallbackSymbol,
+    frameScope,
+    getHeldNetworksForSymbol,
+    isAcrossNetworks,
+    isStrategyUsdcKey,
+    matchesArbitrumPayKeyContract,
+    network,
+    networkDefaultPayResolver,
+    networkId,
+    payToken,
+    pickedClass,
+    prefersOpeningDepositToken,
+    resolveExplicitPayKeyCurrency,
+    selected,
+    selectedDefaultAssetScopeKey,
+    selectedDepositRoute,
+    selectedSymbol,
+  ]);
+  currentResolvedPayCurrencyRef.current = resolvedStrategyPayCurrency;
+  activePayTokenSymbolRef.current = payToken?.symbol?.toUpperCase();
+  activePayTokenIsPickedRef.current = Boolean(payToken?.isPicked);
+  amountPayCurrencyRef.current = amountPayCurrency;
+  isPendingPayCurrencyResolutionRef.current = false;
+  const [amountResetEpoch, setAmountResetEpoch] = useState(0);
+  const [committedCurrencyContext, setCommittedCurrencyContext] = useState<
+    { selectionIdentity: string; payKey: string | undefined } | undefined
+  >(undefined);
+  const pendingDraftAmountClearRef = useRef(false);
+  const candidateAmount = typedAmountRef.current || startAmount;
+  const selectionIdentity = selected
+    ? `${pickId}|${selectedDepositRoute ?? selected.key}`
+    : undefined;
+  if (
+    selectionIdentity &&
+    (!committedCurrencyContext ||
+      committedCurrencyContext.selectionIdentity !== selectionIdentity ||
+      committedCurrencyContext.payKey !== effectivePayKey)
+  ) {
+    setCommittedCurrencyContext({
+      selectionIdentity,
+      payKey: effectivePayKey,
+    });
+  }
+  if (!candidateAmount) {
+    if (amountPayCurrency !== undefined) {
+      setAmountPayCurrency(undefined);
+    }
+  } else if (selected && selectionIdentity && resolvedStrategyPayCurrency) {
+    const isStrategy = selected.strategyKind === 'usdai-usdc';
+    const exceedsStrategyUsdcDecimals =
+      isStrategy &&
+      resolvedStrategyPayCurrency === 'USDC' &&
+      !validateAmountInputForStaking(candidateAmount, 6);
+    const isSameSelectionPayKeyTransition = Boolean(
+      committedCurrencyContext &&
+      committedCurrencyContext.selectionIdentity === selectionIdentity &&
+      committedCurrencyContext.payKey !== effectivePayKey,
+    );
+    if (!amountPayCurrency) {
+      if (exceedsStrategyUsdcDecimals) {
+        pendingDraftAmountClearRef.current = true;
+        typedAmountRef.current = '';
+        setStartAmount(undefined);
+        setAmountResetEpoch((epoch) => epoch + 1);
+      } else if (!resolvedStrategyPayCurrency.startsWith('KEY:')) {
+        setAmountPayCurrency(resolvedStrategyPayCurrency);
+      }
+    } else if (
+      amountPayCurrency !== resolvedStrategyPayCurrency ||
+      exceedsStrategyUsdcDecimals
+    ) {
+      const isUnconfirmedOpaqueTargetForKnownCurrency =
+        resolvedStrategyPayCurrency.startsWith('KEY:') &&
+        !amountPayCurrency.startsWith('KEY:') &&
+        effectivePayKey === payKey &&
+        !exceedsStrategyUsdcDecimals;
+      const isSameKeySymbolUpgrade =
+        Boolean(effectivePayKey) &&
+        amountPayCurrency === `KEY:${effectivePayKey}` &&
+        !resolvedStrategyPayCurrency.startsWith('KEY:');
+      const isActiveHandoffSameSelection = Boolean(
+        handoffPayCurrencyRef.current &&
+        committedCurrencyContext?.selectionIdentity === selectionIdentity &&
+        !exceedsStrategyUsdcDecimals,
+      );
+      const selectedOfferNet = getOfferNetworkId(selected) || networkId;
+      const hasResolvedSelectedOfferToken = Boolean(
+        selected.catalogOffer?.token?.address !== undefined ||
+        (selected.kind === 'lending' &&
+          selected.offer.tokenAddress !== undefined) ||
+        (assetTokens ?? [])
+          .find((t) => t.symbol.toLowerCase() === selectedSymbol.toLowerCase())
+          ?.addresses?.some((a) => a.networkId === selectedOfferNet) ||
+        (selectedDepositRoute &&
+          offerTokenByRouteRef.current.has(selectedDepositRoute)) ||
+        isConfirmedChainNativeSymbol(selectedOfferNet, selectedSymbol, network),
+      );
+      const isPendingOfferTokenSameSelection = Boolean(
+        !hasResolvedSelectedOfferToken &&
+        !effectivePayKey &&
+        committedCurrencyContext?.selectionIdentity === selectionIdentity &&
+        !exceedsStrategyUsdcDecimals,
+      );
+      const activeChildResolverForGuard =
+        latestChildDefaultResolverRef.current && childDefaultPayResolver
+          ? childDefaultPayResolver
+          : latestChildDefaultResolverRef.current;
+      const shouldPreferNetworkResolverForGuard = Boolean(
+        activeChildResolverForGuard &&
+        networkDefaultPayResolver &&
+        activeChildResolverForGuard.walletFingerprint !== undefined &&
+        activeChildResolverForGuard.walletFingerprint ===
+          networkDefaultPayResolver.walletFingerprint &&
+        (networkDefaultPayResolver.filterMask ?? 0) >
+          (activeChildResolverForGuard.filterMask ?? 0),
+      );
+      const activeDefaultResolverForGuard = shouldPreferNetworkResolverForGuard
+        ? networkDefaultPayResolver
+        : (activeChildResolverForGuard ?? networkDefaultPayResolver);
+      const selectedProviderName =
+        selected.kind === 'protocol'
+          ? selected.item.provider.name
+          : selected.offer.market.provider;
+      const isRestoredScopedDraft = Boolean(
+        openingAmount &&
+        startAmountPayCurrency &&
+        hasInitialAmountProp === false,
+      );
+      const isPendingWalletDefaultForDraft = Boolean(
+        (!effectivePayKey || !payToken?.isPicked) &&
+        selected.strategyKind !== 'usdai-usdc' &&
+        !prefersOpeningDepositToken &&
+        takesEarnPayWith(selectedProviderName) &&
+        !exceedsStrategyUsdcDecimals &&
+        ((activeDefaultResolverForGuard &&
+          activeDefaultResolverForGuard.isAuthoritative === false) ||
+          (isRestoredScopedDraft &&
+            !activeDefaultResolverForGuard &&
+            !payToken &&
+            (!committedCurrencyContext ||
+              committedCurrencyContext.selectionIdentity ===
+                selectionIdentity)) ||
+          (networkAssets?.isLoaded === false &&
+            !activeDefaultResolverForGuard)),
+      );
+      isPendingPayCurrencyResolutionRef.current =
+        isPendingOfferTokenSameSelection || isPendingWalletDefaultForDraft;
+      if (
+        isUnconfirmedOpaqueTargetForKnownCurrency ||
+        isActiveHandoffSameSelection ||
+        isPendingOfferTokenSameSelection ||
+        isPendingWalletDefaultForDraft
+      ) {
+        // Keep known draft currency (or active swap/bridge handoff amount) intact
+      } else if (
+        !exceedsStrategyUsdcDecimals &&
+        (isSameKeySymbolUpgrade || isSameSelectionPayKeyTransition)
+      ) {
+        setAmountPayCurrency(resolvedStrategyPayCurrency);
+      } else {
+        pendingDraftAmountClearRef.current = true;
+        typedAmountRef.current = '';
+        setStartAmount(undefined);
+        setAmountPayCurrency(undefined);
+        setAmountResetEpoch((epoch) => epoch + 1);
+      }
+    }
+  }
+  useEffect(() => {
+    const currentAmount = typedAmountRef.current || startAmount;
+    if (
+      currentAmount &&
+      amountPayCurrency &&
+      !amountPayCurrency.startsWith('KEY:')
+    ) {
+      let confirmedAmountPayKey: string | undefined;
+      if (handoffBoundKeyRef.current) {
+        confirmedAmountPayKey = handoffBoundKeyRef.current;
+      } else if (
+        activeEffectivePayKeyRef.current &&
+        (activeEffectivePayKeyRef.current === USD_AI_USDC_PAY_KEY ||
+          selectedStrategyKindRef.current === 'usdai-usdc' ||
+          activePayTokenIsPickedRef.current)
+      ) {
+        confirmedAmountPayKey = activeEffectivePayKeyRef.current;
+      } else if (
+        isPendingPayCurrencyResolutionRef.current &&
+        startAmountPayKey &&
+        startAmountPayCurrency &&
+        amountPayCurrency === startAmountPayCurrency.toUpperCase()
+      ) {
+        confirmedAmountPayKey = startAmountPayKey;
+      }
+      onScopedAmountChange?.({
+        amount: currentAmount,
+        amountPayCurrency,
+        amountPayKey: confirmedAmountPayKey,
+      });
+    }
+  }, [
+    amountPayCurrency,
+    onScopedAmountChange,
+    startAmount,
+    startAmountPayCurrency,
+    startAmountPayKey,
+  ]);
   const { dbAccount } = activeAccount;
   // Only a matching single-account identity proves incompatibility.
   // Indexed wallets can create a missing address in the normal form.
@@ -1454,9 +2922,33 @@ function EarnOffersDepositContent({
       nextPayPlace.symbol.toLowerCase() === payToken.symbol.toLowerCase() &&
       nextPayPlace.networkId === payToken.networkId,
     );
+  const nextPayRoute = selected ? payRouteOf(selected) : undefined;
+  const hasPriorOfferInView = Boolean(
+    selected &&
+    lastSelectedOfferRef.current &&
+    lastSelectedOfferRef.current.frameScope === frameScope &&
+    lastSelectedOfferRef.current.pickId === pickId &&
+    lastSelectedOfferRef.current.key !== selected.key,
+  );
+  if (hasPriorOfferInView && !hasSwitchedOffer) {
+    setHasSwitchedOffer(true);
+  }
+  if (selected) {
+    lastSelectedOfferRef.current = {
+      frameScope,
+      pickId,
+      key: selected.key,
+    };
+  }
+  const effectiveHasSwitchedOffer = hasSwitchedOffer || hasPriorOfferInView;
   const amountBoxCarry = useMemo(
-    () => ({ box: amountBox, keepsToken: keepsPayToken }),
-    [amountBox, keepsPayToken],
+    () => ({
+      box: amountBox,
+      keepsToken: keepsPayToken,
+      payRoute: nextPayRoute,
+      hasSwitchedOffer: effectiveHasSwitchedOffer,
+    }),
+    [amountBox, effectiveHasSwitchedOffer, keepsPayToken, nextPayRoute],
   );
   // Kept from then on, so a refresh that reorders close rates doesn't swap
   // the form while it is being filled
@@ -1487,23 +2979,111 @@ function EarnOffersDepositContent({
     () => ({ quoteKey }),
     [quoteKey],
   );
+  useEffect(() => {
+    if (!pendingDraftAmountClearRef.current) return;
+    pendingDraftAmountClearRef.current = false;
+    typedAmountRef.current = '';
+    outcomeCarry.current = undefined;
+    onScopedAmountChange?.({
+      amount: '',
+      amountPayCurrency: undefined,
+      amountPayKey: undefined,
+    });
+    onAmountChange?.('');
+  }, [
+    amountPayCurrency,
+    amountResetEpoch,
+    onAmountChange,
+    onScopedAmountChange,
+    outcomeCarry,
+    startAmount,
+  ]);
   // An offer filling another form starts it over, and the typed amount goes
   // along (typedAmountRef and startAmount above)
   const handleAmountChange = useCallback(
     (value: string) => {
       if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
+      const previousAmount = typedAmountRef.current;
+      // The amount input normalizes trailing zeroes on mount.
+      const isMountEcho =
+        value !== '' &&
+        !!previousAmount &&
+        new BigNumber(value).eq(previousAmount);
+      const isResolverPendingNow =
+        isPendingPayCurrencyResolutionRef.current ||
+        ((!activeEffectivePayKeyRef.current ||
+          !activePayTokenIsPickedRef.current) &&
+          selectedStrategyKindRef.current !== 'usdai-usdc' &&
+          (latestChildDefaultResolverRef.current?.isAuthoritative === false ||
+            (!latestChildDefaultResolverRef.current &&
+              networkDefaultPayResolver?.isAuthoritative === false)));
+      const preservesPendingDraftCurrency = Boolean(
+        isMountEcho &&
+        isResolverPendingNow &&
+        amountPayCurrencyRef.current &&
+        !amountPayCurrencyRef.current.startsWith('KEY:'),
+      );
       typedAmountRef.current = value;
+      let nextPayCurrency: string | undefined;
+      if (value) {
+        if (handoffPayCurrencyRef.current) {
+          nextPayCurrency = handoffPayCurrencyRef.current;
+        } else if (preservesPendingDraftCurrency) {
+          nextPayCurrency = amountPayCurrencyRef.current;
+        } else {
+          const resolvedCurrency = currentResolvedPayCurrencyRef.current;
+          nextPayCurrency =
+            resolvedCurrency && !resolvedCurrency.startsWith('KEY:')
+              ? resolvedCurrency
+              : activePayTokenSymbolRef.current ||
+                activeSelectedSymbolRef.current?.toUpperCase();
+        }
+      }
+      let nextPayKey: string | undefined;
+      if (value) {
+        if (handoffBoundKeyRef.current) {
+          nextPayKey = handoffBoundKeyRef.current;
+        } else if (preservesPendingDraftCurrency) {
+          nextPayKey = startAmountPayKey;
+        } else if (
+          activeEffectivePayKeyRef.current &&
+          (activeEffectivePayKeyRef.current === USD_AI_USDC_PAY_KEY ||
+            selectedStrategyKindRef.current === 'usdai-usdc' ||
+            activePayTokenIsPickedRef.current)
+        ) {
+          nextPayKey = activeEffectivePayKeyRef.current;
+        }
+      }
+      setAmountPayCurrency(nextPayCurrency);
       if (value === '') {
         setStartAmount(undefined);
+      } else {
+        setStartAmount((prev) => (prev === undefined ? prev : value));
       }
       // A box with no amount left (emptied, or "0." after a Backspace) has
       // no figures to carry to the next protocol, nor to the next amount
       if (!new BigNumber(value).gt(0)) {
         outcomeCarry.current = undefined;
       }
+      onScopedAmountChange?.({
+        amount: value,
+        amountPayCurrency: nextPayCurrency,
+        amountPayKey: nextPayKey,
+        ...(!isMountEcho && {
+          amountPayAsset:
+            value && !nextPayKey ? paymentAssetRef.current : undefined,
+        }),
+      });
       onAmountChange?.(value);
     },
-    [isScopedDraftCurrent, onAmountChange, outcomeCarry],
+    [
+      isScopedDraftCurrent,
+      networkDefaultPayResolver,
+      onAmountChange,
+      onScopedAmountChange,
+      outcomeCarry,
+      startAmountPayKey,
+    ],
   );
   // What went in: the form's own figure (paid in another token, or typed),
   // read as the deposit lands, with the result the form showed for it. A
@@ -1619,6 +3199,12 @@ function EarnOffersDepositContent({
   // Every offer in view: a pick goes to the form at once, with what was typed
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
+  const payKeyRef = useRef(effectivePayKey);
+  const payTokenRef = useRef(payToken);
+  useLayoutEffect(() => {
+    payKeyRef.current = effectivePayKey;
+    payTokenRef.current = payToken;
+  }, [effectivePayKey, payToken]);
   const handleRoutePick = useCallback(
     (offer: IEarnDesktopHoldOffer) => {
       if (
@@ -1628,15 +3214,45 @@ function EarnOffersDepositContent({
       ) {
         return;
       }
+      clearHandoffCurrency();
+      setKeepsInitialUsdAiUsdcKey(false);
+      let forcedStrategyUsdcPayKey = false;
+      if (offer.strategyKind === 'usdai-usdc') {
+        if (!isStrategyUsdcKey(payKeyRef.current)) {
+          handlePayKeyChange(USD_AI_USDC_PAY_KEY);
+          forcedStrategyUsdcPayKey = true;
+        }
+      } else if (payKeyRef.current === USD_AI_USDC_PAY_KEY) {
+        handlePayKeyChange(undefined);
+      }
       easeModalHeightChanges();
-      setStartAmount(typedAmountRef.current || undefined);
+      const carriedAmount = typedAmountRef.current || undefined;
+      if (
+        forcedStrategyUsdcPayKey &&
+        carriedAmount &&
+        ((payTokenRef.current &&
+          payTokenRef.current.symbol.toUpperCase() !== 'USDC') ||
+          !validateAmountInputForStaking(carriedAmount, 6))
+      ) {
+        // Clear the account's draft as well as the amount in this form.
+        handleAmountChange('');
+      } else {
+        setStartAmount(carriedAmount);
+      }
+      setHasSwitchedOffer(true);
       setPick({
         key: offer.key,
         route: getCatalogDepositRoute(offer),
         assetScope,
       });
     },
-    [assetScope],
+    [
+      assetScope,
+      clearHandoffCurrency,
+      handleAmountChange,
+      handlePayKeyChange,
+      isStrategyUsdcKey,
+    ],
   );
   const warmOfferForm = useWarmOfferForm({
     networkId,
@@ -1787,10 +3403,6 @@ function EarnOffersDepositContent({
     ]),
   );
   const detailsInFlight = useRef(false);
-  const payKeyRef = useRef(payKey);
-  useLayoutEffect(() => {
-    payKeyRef.current = payKey;
-  }, [payKey]);
   const handleOpenDetails = useCallback(
     async (offer: IEarnDesktopHoldOffer) => {
       if (detailsInFlight.current || isRunningRef.current) return;
@@ -1841,6 +3453,9 @@ function EarnOffersDepositContent({
         const targetNetworkId = getOfferNetworkId(offer);
         const typed = typedAmountRef.current;
         const selectedPayKey = payKeyRef.current;
+        const currency = amountPayCurrencyRef.current;
+        const paymentAsset = paymentAssetRef.current;
+        const draftAsset = getScopedAmountPayAsset();
         const indexedAccountId =
           detailsSelection.indexedAccountId ||
           detailsAccount.indexedAccount?.id;
@@ -1863,6 +3478,10 @@ function EarnOffersDepositContent({
         if (
           !(await detailsOwner.verifyCurrent()) ||
           !isCurrent() ||
+          isScopedDraftCurrent?.() === false ||
+          amountPayCurrencyRef.current !== currency ||
+          paymentAssetRef.current !== paymentAsset ||
+          getScopedAmountPayAsset() !== draftAsset ||
           typedAmountRef.current !== typed ||
           payKeyRef.current !== selectedPayKey
         )
@@ -1920,6 +3539,15 @@ function EarnOffersDepositContent({
           vaultName: offer.item.provider.vaultName,
           logoURI: logoOf(offerSymbol) ?? logoURI,
           ...carried,
+          draftAccountId:
+            detailsSelection.othersWalletAccountId || indexedAccountId,
+          // A provisional wallet default cannot rebind an existing draft.
+          initialAmountPayAsset: paymentAsset
+            ? (draftAsset ?? paymentAsset)
+            : undefined,
+          initialAmountPaySymbol: currency?.startsWith('KEY:')
+            ? undefined
+            : currency,
         });
       } finally {
         detailsInFlight.current = false;
@@ -1931,6 +3559,8 @@ function EarnOffersDepositContent({
       detailsSelection.othersWalletAccountId,
       detailsOwner,
       detailsScope,
+      getScopedAmountPayAsset,
+      isScopedDraftCurrent,
       isPhoneSheet,
       logoOf,
       logoURI,
@@ -2053,11 +3683,14 @@ function EarnOffersDepositContent({
   // Beside the form only where the modal is wide and the window holds it;
   // under the amount box otherwise
   const isRoutesBeside = routesBeside && isWindowColumns;
-  // Past 1024 px the form moves beside the offers or under them and is built
-  // anew there: it starts on what was typed, as for another token's form
-  const [shownBeside, setShownBeside] = useState(isRoutesBeside);
-  if (shownBeside !== isRoutesBeside) {
-    setShownBeside(isRoutesBeside);
+  // Across 1024 px or 768 px (beside layout, phone sheet, or inline pick row),
+  // a layout container change rebuilds the form on what was typed so far.
+  const hasPickRow = Boolean(pickPill);
+  const formContainerKey = `${String(isRoutesBeside)}|${String(isPhoneSheet)}|${String(hasPickRow)}`;
+  const [shownFormContainer, setShownFormContainer] =
+    useState(formContainerKey);
+  if (shownFormContainer !== formContainerKey) {
+    setShownFormContainer(formContainerKey);
     setStartAmount(typedAmountRef.current || undefined);
   }
   const routes = listsRoutes ? (
@@ -2194,15 +3827,12 @@ function EarnOffersDepositContent({
       {pickPill}
     </XStack>
   ) : null;
-  const withPick = (form: ReactNode) =>
-    pickRow ? (
-      <YStack>
-        {pickRow}
-        {form}
-      </YStack>
-    ) : (
-      form
-    );
+  const withPick = (content: ReactNode) => (
+    <YStack>
+      {pickRow}
+      {content}
+    </YStack>
+  );
   if (allDisabled && !isRunning) return withPick(<YStack>{routes}</YStack>);
   const catalogUnavailable =
     desktopCatalog &&
@@ -2293,11 +3923,11 @@ function EarnOffersDepositContent({
               value={offersServerOrderDepositHost}
             >
               <OfferDepositForm
-                // Another network's offer starts the form over on its network
+                // Another network's offer, strategy mode, or currency reset starts the form over cleanly
                 key={`${getOfferNetworkId(selected)}|${getOfferFormKind(
                   selected,
                   selectedSymbol,
-                )}`}
+                )}|${selected.strategyKind ?? ''}|${amountResetEpoch}`}
                 offer={selected}
                 catalogEnabled={desktopCatalog || isRunning}
                 symbol={selectedSymbol}
@@ -2305,7 +3935,7 @@ function EarnOffersDepositContent({
                 logoURI={selectedLogo}
                 logoOf={logoOf}
                 initialAmount={startAmount}
-                payWith={payWith}
+                payWith={payWithWithStrategy}
                 offerSwitch={offerSwitch}
                 onAmountChange={handleAmountChange}
                 onHeaderRightChange={onHeaderRightChange}
@@ -2323,45 +3953,41 @@ function EarnOffersDepositContent({
       </EarnFormRunningContext.Provider>
     </EarnGuideFooterSlotContext.Provider>
   );
-  if (isPhoneSheet) {
-    // Its lines (what goes in, the fee) under the offer's card, as the
-    // phone design orders them
-    return (
-      <EarnFormCompactContext.Provider value>
-        {withPick(
-          <EarnFormOffersInlineContext.Provider value>
-            <EarnSheetPhoneLayout
-              form={form}
-              strip={renderFacts(selected, true, true)}
-            />
-          </EarnFormOffersInlineContext.Provider>,
-        )}
-      </EarnFormCompactContext.Provider>
-    );
-  }
+  const facts =
+    isRoutesBeside || isPhoneSheet
+      ? renderFacts(selected, true, true)
+      : undefined;
   return (
     <EarnFormCompactContext.Provider value>
-      {isRoutesBeside ? (
-        <EarnOffersBesideLayout
-          header={pickRow}
-          form={form}
-          facts={renderFacts(selected, true, true)}
-          column={routes}
-        />
-      ) : (
-        withPick(
-          <EarnFormOffersInlineContext.Provider value={listsRoutes}>
-            {form}
-          </EarnFormOffersInlineContext.Provider>,
-        )
-      )}
+      <EarnFormOffersInlineContext.Provider
+        value={isPhoneSheet || (!isRoutesBeside && listsRoutes)}
+      >
+        {platformEnv.isNative ? (
+          withPick(
+            isPhoneSheet ? (
+              <EarnSheetPhoneLayout form={form} strip={facts} />
+            ) : (
+              form
+            ),
+          )
+        ) : (
+          <EarnOffersBesideLayout
+            header={pickRow}
+            form={form}
+            facts={facts}
+            column={routes}
+            beside={isRoutesBeside && !isPhoneSheet}
+            phone={isPhoneSheet}
+          />
+        )}
+      </EarnFormOffersInlineContext.Provider>
     </EarnFormCompactContext.Provider>
   );
 }
 
 type IEarnOffersDepositProps = Omit<
   ComponentProps<typeof EarnOffersDepositContent>,
-  'onScopedPayKeyChange' | 'isScopedDraftCurrent'
+  'onScopedPayKeyChange' | 'isScopedDraftCurrent' | 'getScopedAmountPayAsset'
 >;
 
 export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
@@ -2378,26 +4004,44 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
       ? getEarnDraftExternalIdentity(activeAccount.dbAccount, accountId)
       : undefined;
   const initialIdentity = useRef(currentIdentity);
-  const drafts = useRef(
-    new Map<string, { amount?: string; payKey?: string }>(),
-  );
+  const initialSelection = useRef(selector.captured.selectionKey);
+  const drafts = useRef(new Map<string, IEarnOfferDraft>());
   const seeded = useRef(false);
-  const ready = Boolean(
-    isExternal && owner.isReady && owner.ownerToken && owner.isCurrent(),
-  );
-  const ownerKey = ready ? JSON.stringify([accountId, owner.ownerToken]) : '';
-  const canUseInitial = Boolean(
-    props.draftOwner
-      ? props.draftOwner.accountId === accountId &&
-          props.draftOwner.ownerToken === owner.ownerToken
-      : initialIdentity.current && initialIdentity.current === currentIdentity,
-  );
-  const initialDraft = useMemo(
+  const ready = isExternal
+    ? Boolean(owner.isReady && owner.ownerToken && owner.isCurrent())
+    : !selectedAccount.indexedAccountId ||
+      selectedAccount.indexedAccountId === activeAccount.indexedAccount?.id;
+  const ownerKey = isExternal
+    ? JSON.stringify([accountId, owner.ownerToken])
+    : selector.captured.selectionKey;
+  const canUseInitial = isExternal
+    ? Boolean(
+        props.draftOwner
+          ? props.draftOwner.accountId === accountId &&
+              props.draftOwner.ownerToken === owner.ownerToken
+          : initialIdentity.current &&
+              initialIdentity.current === currentIdentity,
+      )
+    : !props.draftOwner && initialSelection.current === ownerKey;
+  const initialDraft = useMemo<IEarnOfferDraft | undefined>(
     () =>
       canUseInitial
-        ? { amount: props.amount, payKey: props.startPayKey }
+        ? {
+            amount: props.amount,
+            amountPayCurrency: props.startAmountPayCurrency,
+            amountPayKey: props.startAmountPayKey ?? props.startPayKey,
+            payKey: props.startPayKey,
+            strategyPickedPayKey: props.startStrategyPickedPayKey,
+          }
         : undefined,
-    [canUseInitial, props.amount, props.startPayKey],
+    [
+      canUseInitial,
+      props.amount,
+      props.startAmountPayCurrency,
+      props.startAmountPayKey,
+      props.startPayKey,
+      props.startStrategyPickedPayKey,
+    ],
   );
   const draft =
     drafts.current.get(ownerKey) ??
@@ -2409,27 +4053,43 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
   }, [ready, ownerKey, initialDraft]);
 
   const columns = useIsEarnWindowColumns();
-  if (!isExternal) return <EarnOffersDepositContent {...props} />;
-  const isScopedDraftCurrent = () =>
-    ready && owner.isCurrent() && selector.isCurrent();
-  const updateDraft = (
-    change: { amount?: string; payKey?: string },
-    kind: 'amount' | 'payKey',
-  ) => {
+  const isScopedDraftCurrent = isExternal
+    ? () => ready && owner.isCurrent() && selector.isCurrent()
+    : selector.isSelectionCurrent;
+  const updateDraft = (change: IEarnOfferDraft) => {
     if (!isScopedDraftCurrent()) return;
     const previous = drafts.current.get(ownerKey) ?? draft ?? {};
-    drafts.current.set(ownerKey, { ...previous, ...change });
-    if (kind === 'amount') props.onAmountChange?.(change.amount ?? '');
+    const next = { ...previous, ...change };
+    if (!next.amount || next.amountPayKey || next.payKey) {
+      next.amountPayAsset = undefined;
+    }
+    drafts.current.set(ownerKey, next);
   };
   const form = (
     <EarnOffersDepositContent
       {...props}
       key={ownerKey}
       amount={draft?.amount}
+      hasInitialAmountProp={
+        Boolean(props.amount) &&
+        (!draft?.amountPayCurrency ||
+          draft.amountPayCurrency.toUpperCase() === props.symbol.toUpperCase())
+      }
       startPayKey={draft?.payKey}
+      startStrategyPickedPayKey={draft?.strategyPickedPayKey}
+      startAmountPayCurrency={draft?.amountPayCurrency}
+      startAmountPayKey={draft?.amountPayKey}
       isScopedDraftCurrent={isScopedDraftCurrent}
-      onAmountChange={(value) => updateDraft({ amount: value }, 'amount')}
-      onScopedPayKeyChange={(value) => updateDraft({ payKey: value }, 'payKey')}
+      getScopedAmountPayAsset={() =>
+        drafts.current.get(ownerKey)?.amountPayAsset
+      }
+      onScopedAmountChange={updateDraft}
+      onScopedPayKeyChange={(value, strategyPickedValue) =>
+        updateDraft({
+          payKey: value,
+          strategyPickedPayKey: strategyPickedValue,
+        })
+      }
     />
   );
   if (ready) return form;

@@ -22,6 +22,7 @@ import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
 import { ProtocolImage } from '../../../Staking/components/ProtocolDisplayShared';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
 import { LIST_FOLD_MS } from '../../utils/earnListMotion';
+import { getUSDaiStrategyCopy } from '../../utils/usdAiOtherStrategy';
 
 import { EARN_COLUMN_OFFER_HEIGHT } from './earnRouterModalSize';
 import {
@@ -242,9 +243,14 @@ export function EarnOfferOptionCard({
   let role: 'radio' | 'button' | undefined;
   if (isChoice) role = 'radio';
   else if (isOpener) role = 'button';
+  const strategyBadge =
+    offer.strategyKind === 'usdai-usdc'
+      ? getUSDaiStrategyCopy(intl.locale).cardBadge
+      : undefined;
   return (
     <YStack
       testID={testID}
+      position="relative"
       role={role}
       aria-checked={isChoice ? isSelected : undefined}
       aria-disabled={(isChoice || isOpener) && disabled ? true : undefined}
@@ -275,6 +281,26 @@ export function EarnOfferOptionCard({
         ? buildKeyboardPressProps(handleCardPress, 2)
         : undefined)}
     >
+      {strategyBadge ? (
+        <Stack
+          testID={
+            testID ? `${testID}-strategy-badge` : 'earn-offer-strategy-badge'
+          }
+          position="absolute"
+          top={0}
+          left={0}
+          px="$2"
+          py={1}
+          borderTopLeftRadius="$3"
+          borderBottomRightRadius="$2"
+          bg="$bgInfo"
+          pointerEvents="none"
+        >
+          <SizableText size="$bodyXsMedium" color="$textInfo" numberOfLines={1}>
+            {strategyBadge}
+          </SizableText>
+        </Stack>
+      ) : null}
       <XStack
         ai="center"
         gap="$3"

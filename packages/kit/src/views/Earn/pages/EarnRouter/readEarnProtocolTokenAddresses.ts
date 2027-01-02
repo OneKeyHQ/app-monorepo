@@ -1,4 +1,5 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { ArbitrumUSDC } from '@onekeyhq/shared/src/consts/addresses';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type { IEarnAssetContractMatch } from '@onekeyhq/shared/types/earn/earnAssetSelect';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
@@ -89,7 +90,10 @@ export function matchEarnProtocolContracts({
       if (offer.kind !== 'protocol') return;
       const networkId = offer.item.network.networkId;
       if (selectedNetworkId && selectedNetworkId !== networkId) return;
-      const tokenAddress = tokenAddresses.get(getProtocolTokenKey(offer.item));
+      const tokenAddress =
+        offer.strategyKind === 'usdai-usdc'
+          ? ArbitrumUSDC
+          : tokenAddresses.get(getProtocolTokenKey(offer.item));
       const pasted = normalizeTokenContractAddress({
         networkId,
         contractAddress: address,

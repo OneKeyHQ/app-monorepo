@@ -16,6 +16,7 @@ import type { IWrappedInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { EthereumWETH } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPermitCache } from '@onekeyhq/shared/types/earn';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
@@ -588,8 +589,19 @@ jest.mock('../EstimateNetworkFee', () => ({
 jest.mock('../BtcFeeRateInput', () => ({ BtcFeeRateInput: () => null }));
 jest.mock('../CalculationList', () => ({ CalculationListItem: () => null }));
 jest.mock('../ManagePageV2ReceiveInput', () => ({
-  ManagePageV2ReceiveInput: ({ loading }: { loading?: boolean }) => (
-    <span data-testid="quote-loading">{loading ? 'true' : 'false'}</span>
+  ManagePageV2ReceiveInput: ({
+    loading,
+    receive,
+  }: {
+    loading?: boolean;
+    receive?: { description?: { text?: string } };
+  }) => (
+    <span
+      data-testid="quote-loading"
+      data-receive={receive?.description?.text ?? ''}
+    >
+      {loading ? 'true' : 'false'}
+    </span>
   ),
 }));
 jest.mock('../ProtocolDetails/EarnActionIcon', () => ({
@@ -2015,6 +2027,53 @@ describe('EtherFi USDT approval reset', () => {
   });
 
   it.each(['web', 'native'] as const)(
+    'shows deposit estimates only while a positive amount is entered on %s',
+    async (platform) => {
+      platformEnv.isNative = platform === 'native';
+      mockAllowanceState.value = '5';
+      mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+      mockEstimate.mockResolvedValue({ feeFiatValue: '0.25' });
+      mockConfirmation.mockResolvedValue({
+        rewards: [
+          { title: { text: '0.12 USDT' }, description: { text: '($0.12)' } },
+        ],
+      });
+      const screen = render(
+        <StakeTaskHarness
+          {...props}
+          currentAllowance="5"
+          preparationPolicy={undefined}
+          isInModalContext={platform === 'native'}
+        />,
+      );
+      const input = screen.getByLabelText('amount');
+      const expectNoEstimates = () => {
+        expect(
+          screen.queryByText(ETranslations.earn_est_annual_rewards__title),
+        ).toBeNull();
+        expect(
+          screen.queryByText(ETranslations.global_est_network_fee),
+        ).toBeNull();
+        expect(screen.queryByText('0.12')).toBeNull();
+        expect(screen.queryByText('0.25')).toBeNull();
+      };
+      expectNoEstimates();
+      fireEvent.change(input, { target: { value: '2' } });
+      await screen.findByText('0.12');
+      await screen.findByText('0.25');
+      expect(
+        screen.getByText(ETranslations.global_est_network_fee),
+      ).toBeTruthy();
+      fireEvent.change(input, { target: { value: '' } });
+      expectNoEstimates();
+      fireEvent.change(input, { target: { value: '1' } });
+      await screen.findByText('0.12');
+      fireEvent.change(input, { target: { value: '0' } });
+      expectNoEstimates();
+    },
+  );
+
+  it.each(['web', 'native'] as const)(
     'settles the summary and fee once late decimals invalidate the amount on %s',
     async (platform) => {
       platformEnv.isNative = platform === 'native';
@@ -2156,6 +2215,170 @@ describe('EtherFi USDT approval reset', () => {
       expect(onQuoteReset).not.toHaveBeenCalled();
     } finally {
       mockRealQuoteRefresh.enabled = false;
+      mockShowEstimate.value = false;
+    }
+  });
+
+  it('discards a late pre-approval Pendle quote after allowance updates so stale approval state cannot overwrite a newer quote or error', async () => {
+    mockAllowanceState.value = '0';
+    const quotePreApproval = deferred<unknown>();
+    const quotePostApproval = deferred<unknown>();
+    const onQuoteReset = jest.fn();
+    mockConfirmation
+      .mockReturnValueOnce(quotePreApproval.promise)
+      .mockReturnValueOnce(quotePostApproval.promise);
+
+    const screen = render(
+      <StakeTaskHarness
+        {...props}
+        providerName="pendle"
+        preparationPolicy={undefined}
+        currentAllowance="0"
+        onQuoteReset={onQuoteReset}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('amount'), {
+      target: { value: '2' },
+    });
+    await waitFor(() => expect(mockConfirmation).toHaveBeenCalledTimes(1));
+
+    // Allowance advances so shouldApprove flips from true -> false
+    mockAllowanceState.value = '10';
+    screen.rerender(
+      <StakeTaskHarness
+        {...props}
+        providerName="pendle"
+        preparationPolicy={undefined}
+        currentAllowance="10"
+        onQuoteReset={onQuoteReset}
+      />,
+    );
+    await waitFor(() => expect(mockConfirmation).toHaveBeenCalledTimes(2));
+
+    // Post-approval quote rejects; late pre-approval quote resolving afterwards must NOT overwrite the failed state
+    await act(async () => {
+      quotePostApproval.reject(new Error('post-approval quote failed'));
+    });
+    await act(async () => {
+      quotePreApproval.resolve({
+        rewards: [
+          { title: { text: '1 STALE_PT' }, description: { text: '($1.00)' } },
+        ],
+      });
+    });
+    expect(onQuoteReset).not.toHaveBeenCalled();
+    expect(screen.queryByText('1 STALE_PT')).toBeNull();
+  });
+
+  it('clears stale confirmation on header refresh failure, recovers summary on subsequent refresh success, and settles loading on superseded debounced quotes', async () => {
+    mockAllowanceState.value = '10';
+    mockRealQuoteRefresh.enabled = true;
+    mockShowEstimate.value = true;
+    try {
+      const pendleQuote = (label: string) => ({
+        receive: {
+          title: { text: 'Receive' },
+          description: { text: label },
+        },
+      });
+      mockConfirmation.mockResolvedValueOnce(pendleQuote('10 INIT_PT'));
+      const common = {
+        ...props,
+        providerName: 'pendle',
+        preparationPolicy: undefined,
+        currentAllowance: '10',
+        receiveInputConfig: {
+          enabled: true,
+          price: '1',
+          tokenSymbol: 'PT',
+          tokenAddress: '0xpt',
+          decimals: 18,
+        },
+      };
+      const screen = render(<StakeTaskHarness {...common} refreshKey={1} />);
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '2' },
+      });
+      await waitFor(() =>
+        expect(screen.getByTestId('quote-loading').dataset.receive).toBe(
+          '10 INIT_PT',
+        ),
+      );
+
+      // Header refresh fails -> stale '10 INIT_PT' must be cleared
+      mockConfirmation.mockRejectedValueOnce(
+        new OneKeyLocalError('refresh failed'),
+      );
+      screen.rerender(<StakeTaskHarness {...common} refreshKey={2} />);
+      await waitFor(() =>
+        expect(screen.getByTestId('quote-loading').dataset.receive).toBe(''),
+      );
+
+      // Next header refresh succeeds -> failedQuote cleared so new '15 FRESH_PT' displays
+      mockConfirmation.mockResolvedValueOnce(pendleQuote('15 FRESH_PT'));
+      screen.rerender(<StakeTaskHarness {...common} refreshKey={3} />);
+      await waitFor(() =>
+        expect(screen.getByTestId('quote-loading').dataset.receive).toBe(
+          '15 FRESH_PT',
+        ),
+      );
+
+      // Debounced request R1 superseded by header refresh R2 must never leave quote-loading stuck true
+      const debouncedR1 = deferred<unknown>();
+      const refreshR2 = deferred<unknown>();
+      mockConfirmation
+        .mockReturnValueOnce(debouncedR1.promise)
+        .mockReturnValueOnce(refreshR2.promise);
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '3' },
+      });
+      await waitFor(() => expect(mockConfirmation).toHaveBeenCalledTimes(4));
+      expect(screen.getByTestId('quote-loading').textContent).toBe('true');
+      screen.rerender(<StakeTaskHarness {...common} refreshKey={4} />);
+      await waitFor(() => expect(mockConfirmation).toHaveBeenCalledTimes(5));
+      await act(async () => {
+        debouncedR1.resolve(pendleQuote('STALE_R1'));
+        refreshR2.resolve(pendleQuote('22 SETTLED_PT'));
+      });
+      await waitFor(() =>
+        expect(screen.getByTestId('quote-loading').textContent).toBe('false'),
+      );
+      expect(screen.getByTestId('quote-loading').dataset.receive).toBe(
+        '22 SETTLED_PT',
+      );
+
+      // Pre-approval Pendle header refresh works when !isPreparationQuoteDeferred (with currentAllowance="0" unchanged)
+      screen.unmount();
+      mockAllowanceState.value = '0';
+      mockConfirmation.mockResolvedValueOnce(
+        pendleQuote('25 PRE_APPROVE_INIT_PT'),
+      );
+      const preApproveCommon = { ...common, currentAllowance: '0' };
+      const preApproveScreen = render(
+        <StakeTaskHarness {...preApproveCommon} refreshKey={1} />,
+      );
+      fireEvent.change(preApproveScreen.getByLabelText('amount'), {
+        target: { value: '2' },
+      });
+      await waitFor(() =>
+        expect(
+          preApproveScreen.getByTestId('quote-loading').dataset.receive,
+        ).toBe('25 PRE_APPROVE_INIT_PT'),
+      );
+      mockConfirmation.mockResolvedValueOnce(
+        pendleQuote('30 PRE_APPROVE_REFRESH_PT'),
+      );
+      preApproveScreen.rerender(
+        <StakeTaskHarness {...preApproveCommon} refreshKey={2} />,
+      );
+      await waitFor(() =>
+        expect(
+          preApproveScreen.getByTestId('quote-loading').dataset.receive,
+        ).toBe('30 PRE_APPROVE_REFRESH_PT'),
+      );
+    } finally {
+      mockRealQuoteRefresh.enabled = false;
+      mockShowEstimate.value = false;
     }
   });
 
@@ -5033,7 +5256,7 @@ describe('EtherFi USDT approval reset', () => {
   });
 
   it.each([EApproveType.Legacy, EApproveType.Permit])(
-    'waits for %s approval before requesting or showing a desktop preview',
+    'requests and displays the desktop yield preview immediately even before %s approval (OK-69676)',
     async (approveType) => {
       jest.useFakeTimers();
       try {
@@ -5049,17 +5272,17 @@ describe('EtherFi USDT approval reset', () => {
           target: { value: '2' },
         });
         await act(async () => jest.advanceTimersByTimeAsync(351));
-        expect(mockConfirmation).not.toHaveBeenCalled();
-        expect(mockPendleLayout).toHaveBeenLastCalledWith(
-          expect.objectContaining({ hideYieldPreview: true }),
-        );
-        mockAllowanceState.value = '3';
-        view.rerender(<UniversalStake {...deposit} />);
-        await act(async () => jest.advanceTimersByTimeAsync(351));
         expect(mockConfirmation).toHaveBeenCalledTimes(1);
         expect(mockConfirmation).toHaveBeenCalledWith(
           expect.objectContaining({ action: 'stake', amount: '2' }),
         );
+        expect(mockPendleLayout).toHaveBeenLastCalledWith(
+          expect.objectContaining({ hideYieldPreview: false }),
+        );
+        mockAllowanceState.value = '3';
+        view.rerender(<UniversalStake {...deposit} />);
+        await act(async () => jest.advanceTimersByTimeAsync(351));
+        expect(mockConfirmation).toHaveBeenCalledTimes(2);
         expect(mockPendleLayout).toHaveBeenLastCalledWith(
           expect.objectContaining({ hideYieldPreview: false }),
         );
@@ -5069,7 +5292,7 @@ describe('EtherFi USDT approval reset', () => {
     },
   );
 
-  it('drops a late stake quote and skips periodic refresh after entering approval', async () => {
+  it('drops a late stake quote and hides preview when preparationPolicy enters a setup step', async () => {
     mockAllowanceState.value = '5';
     mockRealQuoteRefresh.enabled = true;
     try {
@@ -5078,8 +5301,8 @@ describe('EtherFi USDT approval reset', () => {
       mockConfirmation.mockReturnValueOnce(quote.promise);
       const common = {
         ...props,
-        providerName: 'pendle',
-        preparationPolicy: undefined,
+        providerName: 'etherfi',
+        preparationPolicy: 'confirm-setup-before-deposit' as const,
         onQuoteReset,
       };
       const view = render(<StakeTaskHarness {...common} refreshKey={1} />);
@@ -5097,6 +5320,7 @@ describe('EtherFi USDT approval reset', () => {
       );
     } finally {
       mockRealQuoteRefresh.enabled = false;
+      mockShowEstimate.value = false;
     }
   });
 
@@ -5124,11 +5348,11 @@ describe('EtherFi USDT approval reset', () => {
           target: { value: '2' },
         });
         await act(async () => jest.advanceTimersByTimeAsync(351));
-        expect(mockConfirmation).toHaveBeenCalledTimes(!native && wide ? 0 : 1);
+        expect(mockConfirmation).toHaveBeenCalledTimes(1);
         mockAllowanceState.value = '3';
         screen.rerender(<UniversalStake {...pendleProps} />);
         await act(async () => jest.advanceTimersByTimeAsync(351));
-        expect(mockConfirmation).toHaveBeenCalledTimes(!native && wide ? 1 : 2);
+        expect(mockConfirmation).toHaveBeenCalledTimes(2);
       } finally {
         jest.useRealTimers();
       }

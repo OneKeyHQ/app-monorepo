@@ -1,6 +1,14 @@
 import type { ReactNode } from 'react';
-import { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
+import BigNumber from 'bignumber.js';
 import { isEmpty } from 'lodash';
 import { useIntl } from 'react-intl';
 
@@ -25,6 +33,7 @@ import { isEarnWideDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useE
 import { useVerifiedExternalWalletOwner } from '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner';
 import { getBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone';
 import type { IBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone';
+import type { IEarnDefaultPaySymbolResolver } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnRouter.utils';
 import {
   EarnActionSkeleton,
   EarnSummarySkeleton,
@@ -87,12 +96,35 @@ export type IManagePositionPayWith = {
   preferDepositToken?: boolean;
   selectedKey?: string;
   preferSymbol?: string;
+  initialAmountPayAsset?: string;
+  initialAmountPaySymbol?: string;
   onSelectedKeyChange?: (key: string) => void;
-  onTokenChange?: (token?: {
+  onHandoffAmount?: (handoff: {
+    amount: string;
     symbol: string;
-    networkId?: string;
-    isPicked: boolean;
+    payKey?: string;
   }) => void;
+  onDefaultPayResolverChange?: (
+    resolver?: IEarnDefaultPaySymbolResolver,
+    depositToken?: {
+      address?: string;
+      isNative?: boolean;
+      decimals?: number;
+    },
+  ) => void;
+  onTokenChange?: (
+    token?: {
+      symbol: string;
+      networkId?: string;
+      address?: string;
+      isNative?: boolean;
+      isPicked: boolean;
+      isHeld?: boolean;
+      directPayInputs?: Array<{ address?: string; isNative?: boolean }>;
+      resolveDefaultPaySymbol?: IEarnDefaultPaySymbolResolver;
+    },
+    directPaymentAsset?: string,
+  ) => void;
   acrossNetworks?: boolean;
 };
 
@@ -259,8 +291,7 @@ export const ManageSectionShell = ({
   if (isPendleProvider) {
     activeLabel = intl.formatMessage({ id: ETranslations.content__amount });
   }
-  // The Earn deposit form (with Pay with) as it lands before an amount: its
-  // box's title, then the result and its rows, each with a dash
+  // The Earn deposit form (with Pay with) uses the deposit token's label.
   const isEarnDepositForm =
     hasPayWith && activeIndex === 0 && !isPendleProvider;
   // Pendle's buy with Pay with, as it lands: the line under the box, what
@@ -288,6 +319,11 @@ export const ManageSectionShell = ({
   const boxCarry = useContext(EarnAmountBoxCarryContext);
   const carriedBox = isEarnDepositForm ? boxCarry?.box.current : undefined;
   const keepsToken = Boolean(carriedBox && boxCarry?.keepsToken);
+  if (keepsToken && boxCarry?.payRoute === 'bridge' && copy.bridgeAnd) {
+    confirmLabel = copy.bridgeAnd(confirmLabel);
+  } else if (keepsToken && boxCarry?.payRoute === 'swap' && copy.swapAnd) {
+    confirmLabel = copy.swapAnd(confirmLabel);
+  }
   const borrowAction = useMemo(() => {
     if (
       [EManagePositionType.Supply, EManagePositionType.Withdraw].includes(type)
@@ -305,9 +341,23 @@ export const ManageSectionShell = ({
   const showsTabLine =
     !hidesTabLine &&
     !(isInModalContext && liftsHeaderControls && tabLabels.length === 1);
-  const columnPending =
+  const isWideColumnDeposit =
     typeof useContext(EarnFormActionPlacementContext) === 'number' &&
     depositOnly;
+  const hasPositiveInitialAmount = Boolean(
+    initialAmount && new BigNumber(initialAmount).gt(0),
+  );
+  // OK-70844: switching protocols with no positive amount entered keeps the
+  // quote area quiet and renders a disabled CTA instead of loading skeletons.
+  const isZeroAmountOfferSwitch = Boolean(
+    isWideColumnDeposit &&
+    (isEarnDepositForm || isPendleDepositForm) &&
+    (boxCarry?.box.current || boxCarry?.hasSwitchedOffer) &&
+    !hasPositiveInitialAmount,
+  );
+  const columnPending = isWideColumnDeposit && !isZeroAmountOfferSwitch;
+  const showsDepositSummary =
+    isEarnDepositForm && (hasPositiveInitialAmount || Boolean(borrowAction));
   const shellAction = columnPending ? (
     <EarnColumnActions>
       <EarnActionSkeleton />
@@ -490,7 +540,7 @@ export const ManageSectionShell = ({
         ) : null}
 
         {columnPending ? <EarnSummarySkeleton /> : null}
-        {!columnPending && isEarnDepositForm ? (
+        {!columnPending && !isZeroAmountOfferSwitch && showsDepositSummary ? (
           <EarnFormSummary
             outcome={{
               label: copy.estAnnualRewards,
@@ -525,7 +575,7 @@ export const ManageSectionShell = ({
             }
           />
         ) : null}
-        {!columnPending && isPendleDepositForm ? (
+        {!columnPending && !isZeroAmountOfferSwitch && isPendleDepositForm ? (
           <EarnFormSummary
             outcome={{
               label: copy.atMaturityYouGet,
@@ -702,6 +752,7 @@ export function ManagePositionContent({
     loadFailed,
     retryOwner,
   } = useManagePage({
+    depositOnly,
     catalogProtocol: depositOnly ? catalogProtocol : undefined,
     accountId,
     networkId,
@@ -855,6 +906,24 @@ export function ManagePositionContent({
     isLoading,
     hasProtocolSwitch: !!stakeProtocolSwitchConfig,
   });
+  const [hasPositiveTypedAmount, setHasPositiveTypedAmount] = useState(() =>
+    Boolean(initialAmount && new BigNumber(initialAmount).gt(0)),
+  );
+  useEffect(() => {
+    setHasPositiveTypedAmount(
+      Boolean(initialAmount && new BigNumber(initialAmount).gt(0)),
+    );
+  }, [initialAmount]);
+  const handleTrackedAmountChange = useCallback(
+    (value: string) => {
+      setHasPositiveTypedAmount(new BigNumber(value).gt(0));
+      onAmountChange?.(value);
+    },
+    [onAmountChange],
+  );
+  const hasPositiveAmount =
+    hasPositiveTypedAmount ||
+    Boolean(initialAmount && new BigNumber(initialAmount).gt(0));
   const switchingFooterAction = useMemo<
     IManagePositionFooterAction | undefined
   >(
@@ -863,11 +932,16 @@ export function ManagePositionContent({
         ? {
             text: switchLoadingActionLabel,
             onPress: () => {},
-            loading: true,
+            loading: !depositOnly || hasPositiveAmount,
             disabled: true,
           }
         : undefined,
-    [isSwitchingProtocol, switchLoadingActionLabel],
+    [
+      depositOnly,
+      hasPositiveAmount,
+      isSwitchingProtocol,
+      switchLoadingActionLabel,
+    ],
   );
 
   // No-wallet CTA takes priority; otherwise the switch-loading state (if any).
@@ -982,9 +1056,14 @@ export function ManagePositionContent({
       ].includes(type),
     [type],
   );
+  const isMarketLayout =
+    getEarnProtocol(provider).getStakePresentation().transactionLayout ===
+    'market';
   const normalizedSymbol = symbol.toLowerCase();
   const isSpecialManage =
-    !isBorrowType && ['usde', 'ada'].includes(normalizedSymbol);
+    !isBorrowType &&
+    !isMarketLayout &&
+    ['usde', 'ada'].includes(normalizedSymbol);
   const isUSDEManage = !isBorrowType && normalizedSymbol === 'usde';
   const isADAManage = !isBorrowType && normalizedSymbol === 'ada';
 
@@ -1173,10 +1252,7 @@ export function ManagePositionContent({
       <ManageSectionShell
         type={type}
         defaultTab={defaultTab}
-        isPendleProvider={
-          getEarnProtocol(provider).getStakePresentation().transactionLayout ===
-          'market'
-        }
+        isPendleProvider={isMarketLayout}
         fallbackTokenImageUri={fallbackTokenImageUri}
         depositOnly={depositOnly}
         withdrawOnly={withdrawOnly}
@@ -1195,10 +1271,7 @@ export function ManagePositionContent({
     );
   }
 
-  if (
-    getEarnProtocol(provider).getStakePresentation().transactionLayout ===
-    'market'
-  ) {
+  if (isMarketLayout) {
     if (shouldShowWarning && warningElement) {
       return <YStack px="$5">{warningElement}</YStack>;
     }
@@ -1347,7 +1420,7 @@ export function ManagePositionContent({
       payWith={payWith}
       initialAmount={initialAmount}
       offerSwitch={offerSwitch}
-      onAmountChange={onAmountChange}
+      onAmountChange={handleTrackedAmountChange}
       onHeaderRightChange={onHeaderRightChange}
       hidesTabLine={hidesTabLine}
       utm={utm}

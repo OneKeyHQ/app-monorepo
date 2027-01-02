@@ -2,7 +2,9 @@ import { ArbitrumUSDC } from '@onekeyhq/shared/src/consts/addresses';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
 import {
+  buildUSDaiStrategyOfferKey,
   filterUSDaiOtherStrategyProtocols,
+  getUSDaiStrategyCopy,
   getUSDaiUsdcToken,
 } from './usdAiOtherStrategy';
 
@@ -48,5 +50,26 @@ describe('usdAiOtherStrategy', () => {
       isNative: false,
     });
     expect(token.payWithAccountId).toBeUndefined();
+  });
+
+  it('localizes USD.AI strategy copy across Simplified Chinese, Traditional Chinese and English (OK-70861, OK-70862)', () => {
+    expect(buildUSDaiStrategyOfferKey('usdai-arb')).toBe(
+      'strategy:usdai-usdc:usdai-arb',
+    );
+    expect(getUSDaiStrategyCopy('zh-CN')).toEqual({
+      strategyBadge: '策略',
+      cardBadge: 'USDai 策略',
+      subtitle: 'USDC 兑换为 sUSDai',
+    });
+    expect(getUSDaiStrategyCopy('zh-HK')).toEqual({
+      strategyBadge: '策略',
+      cardBadge: 'USDai 策略',
+      subtitle: 'USDC 兌換為 sUSDai',
+    });
+    expect(getUSDaiStrategyCopy('en-US')).toEqual({
+      strategyBadge: 'Strategy',
+      cardBadge: 'USDai Strategy',
+      subtitle: 'USDC to sUSDai',
+    });
   });
 });

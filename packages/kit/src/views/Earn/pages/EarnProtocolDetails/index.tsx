@@ -121,12 +121,14 @@ import {
   useEarnWindowReturn,
   useEarnWindowScope,
 } from '../../earnWindowReturn';
+import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
 import {
   isEarnDesktopDesignPlatform,
   useIsEarnDesktopDesign,
 } from '../../hooks/useEarnLayout';
 import { useEarnServerOrderRefresh } from '../../hooks/useEarnServerOrderRefresh';
 import { useStakingPendingTxs } from '../../hooks/useStakingPendingTxs';
+import { useVerifiedExternalWalletOwner } from '../../hooks/useVerifiedExternalWalletOwner';
 import { shouldHandEarnWindowsToExpandTab } from '../../openExtensionEarnHomeInExpandTab';
 import { getEarnProtocol } from '../../protocols';
 import { isEarnDepositOffer } from '../../utils/availableAssetsUtils';
@@ -1440,6 +1442,8 @@ const ManagePositionPart = ({
   utm,
   depositOnly,
   initialAmount,
+  initialAmountPaySymbol,
+  initialAmountPayAsset,
   initialPayKey,
 }: {
   networkId: string;
@@ -1456,6 +1460,8 @@ const ManagePositionPart = ({
   utm?: IEarnUtmParams;
   // From the Earn window's Details: the amount and Pay with token it had
   initialAmount?: string;
+  initialAmountPayAsset?: string;
+  initialAmountPaySymbol?: string;
   initialPayKey?: string;
   // The vault's way in alone, where it has one (12-11)
   depositOnly?: boolean;
@@ -1463,8 +1469,13 @@ const ManagePositionPart = ({
   // The deposit side can be paid with another token the wallet holds
   const [payKey, setPayKey] = useState(initialPayKey);
   const payWith = useMemo<IManagePositionPayWith>(
-    () => ({ selectedKey: payKey, onSelectedKeyChange: setPayKey }),
-    [payKey],
+    () => ({
+      selectedKey: payKey,
+      onSelectedKeyChange: setPayKey,
+      initialAmountPaySymbol,
+      initialAmountPayAsset,
+    }),
+    [payKey, initialAmountPaySymbol, initialAmountPayAsset],
   );
   return (
     <YStack flex={4}>
@@ -1517,7 +1528,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     amount?: string;
     payKey?: string;
   }>(() => {
-    const routeParams = route.params as any;
+    const routeParams = route.params;
 
     // Check if it is the new share link format
     if ('network' in routeParams) {
@@ -1586,6 +1597,31 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
   const accountId = selectedAccount.othersWalletAccountId || '';
   const indexedAccountId =
     selectedAccount.indexedAccountId || indexedAccount?.id;
+  const draft = 'network' in route.params ? undefined : route.params;
+  const external = isEarnOwnerGuardedAccount(accountId);
+  const owner = useVerifiedExternalWalletOwner(
+    external && draft?.draftOwner ? accountId : undefined,
+  );
+  const matchesDraft = Boolean(
+    draft?.draftAccountId &&
+    draft.draftAccountId === (accountId || indexedAccountId) &&
+    (external || draft.draftOwner
+      ? draft.draftOwner?.accountId === accountId &&
+        draft.draftOwner?.ownerToken === owner.ownerToken &&
+        owner.isReady &&
+        owner.isCurrent()
+      : true),
+  );
+  const initialPayKey =
+    matchesDraft || (!draft?.draftAccountId && !draft?.draftOwner)
+      ? resolvedParams.payKey
+      : undefined;
+  const initialAmountPayAsset = matchesDraft
+    ? draft?.initialAmountPayAsset
+    : undefined;
+  const initialAmountPaySymbol = initialAmountPayAsset
+    ? draft?.initialAmountPaySymbol
+    : undefined;
   const { networkId, symbol, provider, vault, logoURI, utm } = resolvedParams;
   const earnProtocol = useMemo(() => getEarnProtocol(provider), [provider]);
   const detailRedeemPolicy = earnProtocol.getDetailRedeemPolicy();
@@ -2010,7 +2046,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
           provider,
           vault: protocolVault,
           tab,
-          payKey: tab === 'deposit' ? resolvedParams.payKey : undefined,
+          payKey: tab === 'deposit' ? initialPayKey : undefined,
           utm,
           tokenImageUri: tokenInfo?.token?.logoURI,
           // Redeem leaves this page for the modal; without this the balances
@@ -2028,7 +2064,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
       symbol,
       provider,
       vault,
-      resolvedParams.payKey,
+      initialPayKey,
       utm,
       tokenInfo?.token?.logoURI,
     ],
@@ -2072,7 +2108,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
               vault: protocolListItem.provider.vault,
             })
           : undefined,
-        payKey: resolvedParams.payKey,
+        payKey: initialPayKey,
         onSuccess: handleActionSuccess,
         fromVaultPage: true,
         utm,
@@ -2089,7 +2125,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     networkId,
     panelOfferKey,
     protocolListItem,
-    resolvedParams.payKey,
+    initialPayKey,
     symbol,
     utm,
   ]);
@@ -2507,6 +2543,12 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
         <StickyFormColumn>
           <EarnRewardTokensContext.Provider value={rewardTokensSnapshot}>
             <ManagePositionPart
+              key={JSON.stringify([
+                route.key,
+                accountId,
+                indexedAccountId,
+                owner.ownerToken,
+              ])}
               networkId={networkId}
               symbol={symbol}
               provider={provider}
@@ -2520,8 +2562,12 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
               onStakeWithdrawSuccess={handleActionSuccess}
               utm={utm}
               depositOnly={formDepositOnly}
-              initialAmount={resolvedParams.amount}
-              initialPayKey={resolvedParams.payKey}
+              initialAmount={
+                initialAmountPaySymbol ? resolvedParams.amount : undefined
+              }
+              initialAmountPayAsset={initialAmountPayAsset}
+              initialAmountPaySymbol={initialAmountPaySymbol}
+              initialPayKey={initialPayKey}
             />
           </EarnRewardTokensContext.Provider>
         </StickyFormColumn>

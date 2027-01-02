@@ -2308,18 +2308,27 @@ class ServiceStaking extends ServiceBase {
     outputTokenAddress?: string;
     slippage?: number;
     withdrawType?: IEarnWithdrawType;
+    disableAutoToast?: boolean;
   }) {
+    const { disableAutoToast, ...requestParams } = params;
     const client = await this.getClient(EServiceEndpointEnum.Earn);
-    const amountNumber = BigNumber(params.amount);
-    const resp = await client.get<{
-      data: IStakeTransactionConfirmation;
-    }>(`/earn/v1/transaction-confirmation`, {
-      params: {
-        ...params,
-        amount: amountNumber.isNaN() ? '0' : amountNumber.toFixed(),
-      },
-    });
-    return resp.data.data;
+    const amountNumber = BigNumber(requestParams.amount);
+    try {
+      const resp = await client.get<{
+        data: IStakeTransactionConfirmation;
+      }>(`/earn/v1/transaction-confirmation`, {
+        params: {
+          ...requestParams,
+          amount: amountNumber.isNaN() ? '0' : amountNumber.toFixed(),
+        },
+      });
+      return resp.data.data;
+    } catch (error) {
+      if (disableAutoToast && error && typeof error === 'object') {
+        (error as { autoToast?: boolean }).autoToast = false;
+      }
+      throw error;
+    }
   }
 
   private async _fetchProtocolList(params: {
@@ -5875,6 +5884,7 @@ class ServiceStaking extends ServiceBase {
     eModeId?: number;
     collateralReserveAddress?: string;
     slippageBps?: number;
+    disableAutoToast?: boolean;
   }) {
     return loadBorrowActionServiceUtils().then((utils) =>
       utils.getBorrowTransactionConfirmation(this, params),

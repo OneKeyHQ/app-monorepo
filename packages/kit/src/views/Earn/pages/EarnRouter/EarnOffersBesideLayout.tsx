@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { ScrollView, Skeleton, XStack, YStack } from '@onekeyhq/components';
@@ -18,6 +18,7 @@ import {
   EarnAmountSkeleton,
   EarnSummarySkeleton,
 } from './EarnWindowSkeleton';
+import { EarnSheetPhoneLayout } from './phone/EarnSheetPhoneLayout';
 
 export const EARN_COLUMN_FADE = 24;
 const bottomMask = `linear-gradient(to bottom, #000 calc(100% - ${EARN_COLUMN_FADE}px), transparent)`;
@@ -66,7 +67,7 @@ function RoutesColumn({
           update();
         }}
       >
-        <YStack pt={top} pb="$3" pr="$5">
+        <YStack pt={top} pb={loan ? '$3' : undefined} pr="$5">
           {children}
         </YStack>
       </ScrollView>
@@ -82,6 +83,8 @@ export function EarnOffersBesideLayout({
   facts,
   column,
   loan = false,
+  beside = true,
+  phone = false,
   top = '$2.5',
 }: {
   header?: ReactNode;
@@ -89,33 +92,56 @@ export function EarnOffersBesideLayout({
   facts?: ReactNode;
   column: ReactNode;
   loan?: boolean;
+  beside?: boolean;
+  phone?: boolean;
   top?: '$2' | '$2.5';
 }) {
+  // Keep a single React parent chain as the window crosses breakpoints.
+  const placement = useContext(EarnFormActionPlacementContext);
+  const flex = beside ? 1 : undefined;
   return (
-    <YStack testID="earn-window-columns" flex={1} minHeight={0}>
+    <YStack
+      testID={beside ? 'earn-window-columns' : undefined}
+      flex={flex}
+      minHeight={0}
+    >
       {header}
       <XStack
         testID={loan ? 'earn-loan-router' : undefined}
-        flex={1}
+        flex={flex}
+        pb={beside && !loan ? '$3' : undefined}
         minHeight={0}
         ai="stretch"
       >
-        <YStack flex={1} minWidth={0} minHeight={0} zIndex={1}>
+        <YStack
+          w={beside ? undefined : '100%'}
+          flex={flex}
+          minWidth={0}
+          minHeight={0}
+          zIndex={1}
+        >
           <EarnColumnActionHost>
             <ScrollView
               testID="earn-form-scroll"
-              flex={1}
+              flex={flex}
+              scrollEnabled={beside}
               minHeight={0}
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
             >
               <EarnFormActionPlacementContext.Provider
-                value={EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH}
+                value={
+                  beside ? EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH : placement
+                }
               >
-                {form}
+                <EarnSheetPhoneLayout
+                  active={phone}
+                  form={form}
+                  strip={phone ? facts : undefined}
+                />
               </EarnFormActionPlacementContext.Provider>
             </ScrollView>
-            {facts ? (
+            {beside && facts ? (
               <YStack
                 testID="earn-column-position"
                 px="$5"
@@ -127,9 +153,11 @@ export function EarnOffersBesideLayout({
             ) : null}
           </EarnColumnActionHost>
         </YStack>
-        <RoutesColumn loan={loan} top={top}>
-          {column}
-        </RoutesColumn>
+        {beside ? (
+          <RoutesColumn loan={loan} top={top}>
+            {column}
+          </RoutesColumn>
+        ) : null}
       </XStack>
     </YStack>
   );

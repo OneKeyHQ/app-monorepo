@@ -9,6 +9,8 @@ import {
 } from '@onekeyhq/shared/src/consts/addresses';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { EarnFormCompactContext } from '../components/UniversalStake/EarnFormSummary';
+
 import { createUSDaiFundingPlan } from './planner';
 import {
   getUSDaiProgress,
@@ -47,11 +49,19 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Button: Box,
     Divider: () => null,
+    HeightTransition: ({
+      children,
+      hide,
+    }: {
+      children?: ReactNode;
+      hide?: boolean;
+    }) => (hide ? null : <div>{children}</div>),
     Icon: () => null,
     Notice: ({ testID, title }: { testID?: string; title?: string }) => (
       <div data-testid={testID ?? 'notice'}>{title}</div>
     ),
     SizableText: Box,
+    Skeleton: () => <div data-testid="skeleton" />,
     Stack: Box,
     XStack: Box,
     YStack: Box,
@@ -60,6 +70,22 @@ jest.mock('@onekeyhq/components', () => {
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {},
+}));
+jest.mock('@onekeyhq/kit/src/components/EarnAlertContent', () => ({
+  getEarnAmountPlainText: (text: string) => text,
+}));
+jest.mock('../components/ProtocolDetails/EarnAmountText', () => ({
+  EarnAmountText: ({
+    value,
+    children,
+  }: {
+    value?: string;
+    children?: ReactNode;
+  }) => <span>{value ?? children}</span>,
+}));
+jest.mock('../hooks/useFitModalHeight', () => ({
+  easeModalHeightChanges: jest.fn(),
+  getModalRoomToGrow: () => 0,
 }));
 // The in-app keypad's own suites cover its keys: here, what it types into
 jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
@@ -119,15 +145,21 @@ jest.mock('../components/EarnFormFooter', () => ({
     keypadRaised,
     progress,
     confirmText,
+    confirmButtonProps,
   }: {
     keypad?: ReactNode;
     keypadRaised?: boolean;
     progress?: ReactNode;
     confirmText?: string;
+    confirmButtonProps: { disabled: boolean };
   }) => (
     <div>
       {progress}
-      <button type="button" data-testid="submit">
+      <button
+        type="button"
+        disabled={confirmButtonProps.disabled}
+        data-testid="submit"
+      >
         {confirmText}
       </button>
       {keypadRaised ? keypad : null}
@@ -152,7 +184,11 @@ jest.mock('../components/StakeProgress', () => ({
     />
   ),
 }));
+const mockAmountBoxCarry = jest.fn<void, unknown[]>();
 jest.mock('../components/StakingAmountInput', () => ({
+  useEarnAmountBoxCarry: (...args: unknown[]) => {
+    mockAmountBoxCarry(...args);
+  },
   useOnBlurAmountValue: () => () => undefined,
   StakingAmountInput: ({
     value,
@@ -279,6 +315,22 @@ describe('the keypad under the amount', () => {
     mockQuoteOverrides = {};
     mockResumeApprovals = undefined;
     mockCapturedExecutionSuccess = undefined;
+    mockAmountBoxCarry.mockClear();
+  });
+
+  it('keeps Deposit disabled during the first funding read and only offers Retry on failure', () => {
+    mockExecutionOverrides = { progress: undefined };
+    const view = render(<USDaiUsdcDepositForm {...props} />);
+    const submit = () => screen.getByTestId<HTMLButtonElement>('submit');
+    expect(submit().textContent).toBe('earn.deposit');
+    expect(submit().disabled).toBe(true);
+    mockExecutionOverrides = { progress: undefined, fundingReadFailed: true };
+    view.rerender(<USDaiUsdcDepositForm {...props} />);
+    expect(submit().textContent).toBe('global.retry');
+    mockExecutionOverrides = {};
+    view.rerender(<USDaiUsdcDepositForm {...props} />);
+    expect(submit().textContent).toBe('earn.deposit');
+    expect(submit().disabled).toBe(true);
   });
 
   it('hides swap details for a carried amount beyond USDC precision', () => {
@@ -363,10 +415,8 @@ describe('the keypad under the amount', () => {
         onSuccess={onSuccess}
       />,
     );
-    expect(screen.getByText('7.52 USDai')).toBeTruthy();
-    expect(screen.getByText('$7.51')).toBeTruthy();
-    expect(screen.getByText('997.965 CHIP')).toBeTruthy();
-    expect(screen.getByText('$19.98')).toBeTruthy();
+    expect(screen.getByText('$27.49')).toBeTruthy();
+    expect(screen.getByText('7.52 USDai + 997.965 CHIP')).toBeTruthy();
     expect(screen.getByTestId('submit').textContent).toBe(
       'swap_page.approve_and_swap',
     );
@@ -385,6 +435,33 @@ describe('the keypad under the amount', () => {
     });
     expect(onSuccess).toHaveBeenCalledTimes(1);
     expect(amount().value).toBe('');
+  });
+
+  it('folds multi-token annual rewards when empty in compact modal mode and renders summed USD hero once an amount is entered (OK-70845)', () => {
+    mockQuoteOverrides = {
+      activeRoute: 'route_a_direct_susdai',
+      activeSwapQuote: { toAmount: '1' },
+      confirmation: {
+        rewards: [
+          { title: { text: '7.52 USDai' }, description: { text: '($7.51)' } },
+          {
+            title: { text: '997.965 CHIP' },
+            description: { text: '($19.98)' },
+          },
+        ],
+      },
+    };
+    render(
+      <EarnFormCompactContext.Provider value>
+        <USDaiUsdcDepositForm {...props} />
+      </EarnFormCompactContext.Provider>,
+    );
+    expect(screen.queryByTestId('usdai-annual-rewards')).toBeNull();
+
+    fireEvent.change(amount(), { target: { value: '1' } });
+    expect(screen.getByTestId('usdai-annual-rewards')).toBeTruthy();
+    expect(screen.getByText('$27.49')).toBeTruthy();
+    expect(screen.getByText('7.52 USDai + 997.965 CHIP')).toBeTruthy();
   });
 
   it('projects 3-step Route C resume progress without fake approvals when allowances are already satisfied (OK-69512)', () => {
@@ -833,5 +910,58 @@ describe('the keypad under the amount', () => {
     expect(amount().dataset.inAppKeypad).toBeUndefined();
     fireEvent.focus(amount());
     expect(keypad()).toBeNull();
+  });
+
+  it('publishes amount box carry, keeps Route A fold open while rewards load, and shows dash when non-compact projection is unavailable', () => {
+    mockQuoteOverrides = {
+      activeRoute: 'route_a_direct_susdai',
+      activeSwapQuote: { toAmount: '10' },
+      isQuoting: false,
+      isRewardsQuoting: true,
+      confirmation: undefined,
+    };
+    const view = render(
+      <EarnFormCompactContext.Provider value={false}>
+        <USDaiUsdcDepositForm {...props} initialAmount="10" />
+      </EarnFormCompactContext.Provider>,
+    );
+    expect(mockAmountBoxCarry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tokenSymbol: 'USDC',
+        balance: '10',
+      }),
+    );
+    expect(screen.queryAllByTestId('skeleton').length).toBeGreaterThan(0);
+
+    mockQuoteOverrides = {
+      activeRoute: 'route_a_direct_susdai',
+      activeSwapQuote: undefined,
+      isQuoting: false,
+      isRewardsQuoting: false,
+      hasNoRoute: true,
+      confirmation: undefined,
+    };
+    view.rerender(
+      <EarnFormCompactContext.Provider value={false}>
+        <USDaiUsdcDepositForm {...props} initialAmount="10" />
+      </EarnFormCompactContext.Provider>,
+    );
+    expect(screen.queryByText('$0.00')).toBeNull();
+    expect(screen.getAllByText('–').length).toBeGreaterThan(0);
+  });
+
+  it('drops an incompatible >6-decimal initialAmount at mount so editing remains normal (P2-R5-02)', () => {
+    const onAmountChange = jest.fn();
+    render(
+      <USDaiUsdcDepositForm
+        {...props}
+        initialAmount="0.12345678"
+        onAmountChange={onAmountChange}
+      />,
+    );
+    expect(amount().value).toBe('');
+    expect(onAmountChange).toHaveBeenCalledWith('');
+    fireEvent.change(amount(), { target: { value: '1.25' } });
+    expect(amount().value).toBe('1.25');
   });
 });

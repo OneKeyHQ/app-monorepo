@@ -1,15 +1,29 @@
 /** @jest-environment jsdom */
 import { renderHook } from '@testing-library/react';
+import BigNumber from 'bignumber.js';
 
+import {
+  ArbitrumSUSDai,
+  ArbitrumUSDC,
+  ArbitrumUSDai,
+  EthereumUSDC,
+} from '@onekeyhq/shared/src/consts/addresses';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnCatalogItem } from '@onekeyhq/shared/types/earn/desktopCatalog';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
-import { projectCatalog } from '../../components/desktopHome/desktopCatalog';
+import {
+  appendCatalogStrategies,
+  projectCatalog,
+} from '../../components/desktopHome/desktopCatalog';
+import { USD_AI_STRATEGY_KIND } from '../../utils/usdAiOtherStrategy';
 
 import { getCatalogClassHint, holdingMenuTokens } from './earnCatalogAssets';
-import { getProtocolTokenKey } from './readEarnProtocolTokenAddresses';
+import {
+  getProtocolTokenKey,
+  matchEarnProtocolContracts,
+} from './readEarnProtocolTokenAddresses';
 import { resolveEarnAssetContracts } from './resolveEarnAssetContracts';
 import {
   matchesOfferAssetPick,
@@ -21,6 +35,8 @@ import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDes
 let mockProtocolError = false;
 let mockWide = false;
 let mockAccountNetworks: string[] = [];
+let mockWalletNetworkGroups: { networkId: string }[] = [];
+const mockListPayTokens = jest.fn<unknown[], [unknown]>(() => []);
 let mockCatalogRows: ReturnType<typeof projectCatalog>[] = [];
 const mockMarkets = jest.fn();
 const mockDesktop = jest.fn();
@@ -97,7 +113,7 @@ jest.mock('../../components/desktopHome/useEarnDesktopHomeData', () => ({
   useEarnDesktopWalletHoldings: () => ({
     hasError: false,
     refresh: jest.fn(),
-    networkGroups: [],
+    networkGroups: mockWalletNetworkGroups,
     accountNetworkIds: mockAccountNetworks,
     isLoaded: true,
   }),
@@ -112,7 +128,7 @@ jest.mock('../EarnAssetSelect/earnAssetSelect.utils', () => ({
 jest.mock('./earnRouter.utils', () => ({
   getEarnContractBalance: jest.fn(),
   listEarnNetworkIds: () => [],
-  listPayTokens: () => [],
+  listPayTokens: (args: unknown) => mockListPayTokens(args),
 }));
 jest.mock('./readEarnAssetProtocols', () => ({
   readEarnAssetProtocols: jest.fn(),
@@ -130,6 +146,9 @@ beforeEach(() => {
   platformEnv.isNative = false;
   mockWide = false;
   mockAccountNetworks = [];
+  mockWalletNetworkGroups = [];
+  mockListPayTokens.mockReset();
+  mockListPayTokens.mockReturnValue([]);
   mockCatalogRows = [];
   mockMarkets.mockClear();
   mockDesktop.mockClear();
@@ -460,4 +479,258 @@ it('includes paused holding networks only for this asset and supported account',
   expect(holdingMenuTokens([withSolana], [offer], supported)[0]).toBe(
     withSolana,
   );
+});
+
+it('matches pasted Arbitrum USDC contract onto non-catalog USD.AI USDC-to-sUSDai strategy rows (OK-70861)', () => {
+  const usdAiItem: IStakeProtocolListItem = {
+    symbol: 'USDai',
+    isEarning: false,
+    provider: {
+      name: 'USD.AI',
+      vault: ArbitrumSUSDai,
+      group: EStakeProtocolGroupEnum.Available,
+      logoURI: '',
+      website: '',
+      rewardUnit: 'APY',
+      poolFee: '0',
+      totalStaked: '0',
+      totalStakedFiatValue: '0',
+      totalFiatValue: '0',
+      minStakeAmount: '0',
+      maxStakeAmount: '0',
+      buttonStake: true,
+      buttonUnstake: true,
+      alerts: [],
+    },
+    network: { networkId: 'evm--42161', name: 'Arbitrum', logoURI: '' },
+  };
+  const offersBySymbol = new Map<string, IEarnDesktopHoldOffer[]>([
+    [
+      'usdc',
+      [
+        {
+          kind: 'protocol',
+          key: `evm--42161-usd.ai-${ArbitrumSUSDai.toLowerCase()}:${USD_AI_STRATEGY_KIND}`,
+          apr: 11.4,
+          isFixedRate: false,
+          strategyKind: USD_AI_STRATEGY_KIND,
+          item: usdAiItem,
+        },
+      ],
+    ],
+    [
+      'USDai'.toLowerCase(),
+      [
+        {
+          kind: 'protocol',
+          key: `evm--42161-usd.ai-${ArbitrumSUSDai.toLowerCase()}`,
+          apr: 11.4,
+          isFixedRate: false,
+          item: usdAiItem,
+        },
+      ],
+    ],
+  ]);
+  const tokenAddresses = new Map<string, string>([
+    [getProtocolTokenKey(usdAiItem), ArbitrumUSDai],
+  ]);
+
+  expect(
+    matchEarnProtocolContracts({
+      address: ArbitrumUSDC.toLowerCase(),
+      offersBySymbol,
+      tokenAddresses,
+    }),
+  ).toEqual([
+    {
+      symbol: 'usdc',
+      networkId: 'evm--42161',
+      address: ArbitrumUSDC.toLowerCase(),
+      protocolOfferKeys: [
+        `evm--42161-usd.ai-${ArbitrumSUSDai.toLowerCase()}:${USD_AI_STRATEGY_KIND}`,
+      ],
+      rate: 11.4,
+    },
+  ]);
+});
+
+it('binds Arbitrum USDC wallet holdings to the USDC catalog token when Arbitrum only offers the projected USD.AI strategy (P2-R4-02)', () => {
+  mockWide = true;
+  platformEnv.isDesktop = true;
+  const usdcEthOnly = makeCatalogRow('USDC', '4.2');
+  const usdAiArbitrum = projectCatalog(
+    {
+      assetId: 'usdai-arb',
+      category: 'stable',
+      symbol: 'USDai',
+      logoURI: 'USDai',
+      productType: 'flexible',
+      rateRange: null,
+      tvlFiatValue: null,
+      offers: [
+        {
+          kind: 'protocol',
+          offerId: 'usdai-arb-1',
+          networkId: 'evm--42161',
+          symbol: 'USDai',
+          provider: 'USDai',
+          token: { address: ArbitrumUSDai, decimals: 18 },
+          vault: ArbitrumSUSDai,
+          logoURI: 'USDai',
+          withdrawal: [],
+          rate: { kind: 'apy', value: '11.4' },
+          tvlFiatValue: null,
+          actionType: 'deposit',
+          actions: ['deposit'],
+        },
+      ],
+    },
+    new Map([
+      ['evm--42161', { id: 'evm--42161', name: 'Arbitrum', logoURI: '' }],
+    ]),
+    'usd',
+  );
+  mockCatalogRows = appendCatalogStrategies([usdcEthOnly, usdAiArbitrum]);
+  mockWalletNetworkGroups = [{ networkId: 'evm--42161' }];
+  mockListPayTokens.mockImplementation((args: unknown) => {
+    const { group } = args as { group: { networkId: string } };
+    if (group.networkId !== 'evm--42161') return [];
+    return [
+      {
+        amount: new BigNumber('15'),
+        fiatValueUsd: new BigNumber('15'),
+        token: {
+          symbol: 'USDC',
+          name: 'USD Coin',
+          logoURI: 'usdc.png',
+          address: ArbitrumUSDC,
+          isNative: false,
+        },
+      },
+    ];
+  });
+
+  const { result } = renderHook(() => useEarnNetworkAssets({}));
+  const usdcToken = result.current.tokens.find(
+    (token) => token.symbol === 'USDC',
+  );
+  expect(
+    usdcToken?.networks.find((network) => network.id === 'evm--42161'),
+  ).toMatchObject({
+    id: 'evm--42161',
+    rate: 11.4,
+    balance: '15',
+    fiatValue: 15,
+  });
+
+  // P2-R5-04: When Arbitrum also offers a lower-rate plain USDC vault (4.2%), all-network, single-network, and contract address rates stay unified at 11.4%
+  const usdcArbitrumAndEth = makeCatalogRow('USDC', '4.2', {
+    offers: [
+      {
+        kind: 'protocol',
+        offerId: 'usdc-arb-plain',
+        networkId: 'evm--42161',
+        symbol: 'USDC',
+        provider: 'Morpho',
+        token: { address: ArbitrumUSDC, decimals: 6 },
+        vault: '0x1111111111111111111111111111111111111111',
+        logoURI: 'USDC',
+        withdrawal: [],
+        rate: { kind: 'apy', value: '4.2' },
+        tvlFiatValue: null,
+        actionType: 'deposit',
+        actions: ['deposit'],
+      },
+    ],
+  });
+  mockCatalogRows = appendCatalogStrategies([
+    usdcArbitrumAndEth,
+    usdAiArbitrum,
+  ]);
+  const { result: coexistingResult } = renderHook(() =>
+    useEarnNetworkAssets({}),
+  );
+  const coexistingUsdc = coexistingResult.current.tokens.find(
+    (token) => token.symbol === 'USDC',
+  );
+  expect(coexistingUsdc?.rate).toBe(11.4);
+  expect(
+    coexistingUsdc?.networks.find((network) => network.id === 'evm--42161')
+      ?.rate,
+  ).toBe(11.4);
+  expect(
+    coexistingUsdc?.addresses.find((entry) => entry.networkId === 'evm--42161')
+      ?.rate,
+  ).toBe(11.4);
+
+  // P2-R6-05: Canonical USDC uniquely receives the USD.AI strategy and Arbitrum USDC balance regardless of namesake directory order
+  const canonicalUsdc = makeCatalogRow('USDC', '4.2', {
+    assetId: 'usdc',
+    offers: [
+      {
+        kind: 'protocol',
+        offerId: 'usdc-eth-canonical',
+        networkId: 'evm--1',
+        symbol: 'USDC',
+        provider: 'Morpho',
+        token: { address: EthereumUSDC, decimals: 6 },
+        vault: '0x3333333333333333333333333333333333333333',
+        logoURI: 'USDC',
+        withdrawal: [],
+        rate: { kind: 'apy', value: '4.2' },
+        tvlFiatValue: null,
+        actionType: 'deposit',
+        actions: ['deposit'],
+      },
+    ],
+  });
+  const namesakeUsdc = makeCatalogRow('USDC', '9.9', {
+    assetId: 'token:evm--56:0x9999999999999999999999999999999999999999',
+    offers: [
+      {
+        kind: 'protocol',
+        offerId: 'usdc-bsc-namesake',
+        networkId: 'evm--56',
+        symbol: 'USDC',
+        provider: 'Morpho',
+        token: {
+          address: '0x9999999999999999999999999999999999999999',
+          decimals: 18,
+        },
+        vault: '0x4444444444444444444444444444444444444444',
+        logoURI: 'USDC',
+        withdrawal: [],
+        rate: { kind: 'apy', value: '9.9' },
+        tvlFiatValue: null,
+        actionType: 'deposit',
+        actions: ['deposit'],
+      },
+    ],
+  });
+
+  for (const ordered of [
+    [canonicalUsdc, namesakeUsdc, usdAiArbitrum],
+    [namesakeUsdc, canonicalUsdc, usdAiArbitrum],
+  ]) {
+    mockCatalogRows = appendCatalogStrategies(ordered);
+    const { result: orderResult } = renderHook(() => useEarnNetworkAssets({}));
+    const canonicalToken = orderResult.current.tokens.find(
+      (token) => token.assetId === 'usdc',
+    );
+    const namesakeToken = orderResult.current.tokens.find(
+      (token) =>
+        token.assetId ===
+        'token:evm--56:0x9999999999999999999999999999999999999999',
+    );
+    expect(canonicalToken?.balance).toBe('15');
+    expect(namesakeToken?.balance).toBeUndefined();
+    const arbContractMatches = orderResult.current.tokens.filter((token) =>
+      token.addresses.some(
+        (addr) =>
+          addr.networkId === 'evm--42161' &&
+          addr.address.toLowerCase() === ArbitrumUSDC.toLowerCase(),
+      ),
+    );
+    expect(arbContractMatches.map((token) => token.assetId)).toEqual(['usdc']);
+  }
 });

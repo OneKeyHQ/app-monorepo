@@ -365,6 +365,7 @@ export function useUSDaiUsdcQuote({
   const [quoteState, setQuoteState] = useState<{
     key: string;
     isQuoting: boolean;
+    isRewardsQuoting?: boolean;
     routeAQuote?: IFetchQuoteResult;
     routeCQuote?: IFetchQuoteResult;
     confirmation?: IStakeTransactionConfirmation;
@@ -624,6 +625,7 @@ export function useUSDaiUsdcQuote({
           setQuoteState({
             key,
             isQuoting: false,
+            isRewardsQuoting: Boolean(direct && activeQuote),
             routeAQuote,
             routeCQuote,
             confirmation,
@@ -640,9 +642,15 @@ export function useUSDaiUsdcQuote({
           });
           if (direct) {
             const rewards = await projection;
-            if (rewards && !cancelled && !abortController.signal.aborted) {
+            if (!cancelled && !abortController.signal.aborted) {
               setQuoteState((prev) =>
-                prev.key === key ? { ...prev, confirmation: rewards } : prev,
+                prev.key === key
+                  ? {
+                      ...prev,
+                      isRewardsQuoting: false,
+                      confirmation: rewards,
+                    }
+                  : prev,
               );
             }
           }
@@ -728,6 +736,11 @@ export function useUSDaiUsdcQuote({
     approvals: matches ? quoteState.approvals : {},
     isQuoting:
       enabled && Boolean(parsedAmount) && (quoteState.isQuoting || !matches),
+    isRewardsQuoting:
+      enabled &&
+      Boolean(parsedAmount) &&
+      !hasNoRoute &&
+      Boolean(quoteState.isRewardsQuoting && matches),
     hasNoRoute,
   };
 }
@@ -1405,6 +1418,7 @@ export function useUSDaiFundingExecution({
   return {
     persistedRecord,
     progress,
+    fundingReadFailed: rows === null,
     resumeAmount,
     isRunning,
     errorCode: isCurrentGroupError ? errorCode : undefined,

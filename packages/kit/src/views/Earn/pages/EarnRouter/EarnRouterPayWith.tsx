@@ -17,6 +17,7 @@ import { isEarnDesktopDesignPlatform } from '../../hooks/useEarnLayout';
 
 import {
   canPayEarnDepositWithOtherTokens,
+  createEarnDefaultPaySymbolResolver,
   filterPayTokensBySwapNetworks,
   listEarnNetworkIds,
   listPayTokens,
@@ -53,9 +54,13 @@ export function getCachedPayWithSwapNetworks() {
   return payWithSwapNetworks;
 }
 
-function readPayWithSwapNetworks() {
+export function readPayWithSwapNetworks() {
+  const serviceSwap = backgroundApiProxy.serviceSwap;
+  if (typeof serviceSwap?.fetchSwapNetworks !== 'function') {
+    return Promise.resolve(payWithSwapNetworks);
+  }
   if (!payWithSwapNetworksRead) {
-    payWithSwapNetworksRead = backgroundApiProxy.serviceSwap
+    payWithSwapNetworksRead = serviceSwap
       .fetchSwapNetworks({ autoHandleError: false })
       .then((networks) => {
         payWithSwapNetworks = networks;
@@ -261,6 +266,7 @@ export function usePayTokens({
   networkId,
   depositSymbol,
   depositToken,
+  swapOutputToken,
   zapInputs,
   supportsSwapFunding,
   supportsStandaloneSwap = isEarnDesktopDesignPlatform(),
@@ -272,6 +278,7 @@ export function usePayTokens({
   networkId: string;
   depositSymbol: string;
   depositToken?: IEarnDepositFunding['depositToken'];
+  swapOutputToken?: IEarnDepositFunding['swapOutputToken'];
   // The tokens the provider takes in itself (Pendle, native staking)
   zapInputs?: IEarnDepositFunding['zapInputs'];
   // False where the protocol runs the stake itself: no combined order of a
@@ -307,11 +314,25 @@ export function usePayTokens({
       ),
     [availableAssetsByType],
   );
+  const [swapNetworks, setSwapNetworks] = useState(() => payWithSwapNetworks);
   const wallet = useEarnDesktopWalletHoldings({
     isActive: enabled,
     refreshNetworkIds,
+    isPaySource: acrossNetworks
+      ? (group) =>
+          filterPayTokensBySwapNetworks({
+            tokens: listPayTokens({
+              group,
+              depositSymbol,
+              depositNetworkId: networkId,
+              depositToken,
+              payableSymbols: payableSymbols.size ? payableSymbols : undefined,
+            }),
+            depositNetworkId: networkId,
+            swapNetworks,
+          }).length > 0
+      : undefined,
   });
-  const [swapNetworks, setSwapNetworks] = useState(() => payWithSwapNetworks);
   useEffect(() => {
     if (!acrossNetworks || !enabled) return undefined;
     let active = true;
@@ -397,6 +418,7 @@ export function usePayTokens({
     () => ({
       depositNetworkId: networkId,
       depositToken,
+      swapOutputToken,
       zapInputs,
       supportsSwapFunding,
       supportsStandaloneSwap,
@@ -406,6 +428,7 @@ export function usePayTokens({
       networkId,
       supportsStandaloneSwap,
       supportsSwapFunding,
+      swapOutputToken,
       zapInputs,
     ],
   );
@@ -414,6 +437,7 @@ export function usePayTokens({
     () => canPayEarnDepositWithOtherTokens(funding, acrossNetworks),
     [acrossNetworks, funding],
   );
+  const { accounts, refresh: refreshWallet } = wallet;
   const picked = usePickedPayTokens(
     picksKey,
     acrossNetworks ? undefined : networkId,
@@ -422,19 +446,38 @@ export function usePayTokens({
     () =>
       mergePickedPayTokens(
         heldTokens,
-        picked.map((item) => {
-          const isDepositToken = matchesEarnDepositToken(
-            item.token,
-            item.networkId,
-            depositToken,
-            networkId,
-          );
-          return item.isDepositToken === isDepositToken
-            ? item
-            : { ...item, isDepositToken };
-        }),
+        picked
+          .filter(
+            (item) =>
+              !indexedAccountId ||
+              !acrossNetworks ||
+              accounts.some(
+                (account) =>
+                  account.networkId === item.networkId &&
+                  account.accountId === item.accountId,
+              ),
+          )
+          .map((item) => {
+            const isDepositToken = matchesEarnDepositToken(
+              item.token,
+              item.networkId,
+              depositToken,
+              networkId,
+            );
+            return item.isDepositToken === isDepositToken
+              ? item
+              : { ...item, isDepositToken };
+          }),
       ),
-    [heldTokens, picked, depositToken, networkId],
+    [
+      heldTokens,
+      picked,
+      depositToken,
+      networkId,
+      indexedAccountId,
+      acrossNetworks,
+      accounts,
+    ],
   );
   const defaultToken = useMemo(
     () =>
@@ -443,9 +486,27 @@ export function usePayTokens({
         : pickDefaultPayToken(heldTokens, funding),
     [acrossNetworks, depositSymbol, funding, heldTokens],
   );
+  const isFreshWalletLoaded = wallet.isFreshLoaded ?? wallet.isLoaded;
+  const resolveDefaultPaySymbol = useMemo(
+    () =>
+      ownerMatchesForm
+        ? createEarnDefaultPaySymbolResolver({
+            groups: wallet.networkGroups,
+            payableSymbols,
+            swapNetworks,
+            isWalletLoaded: isFreshWalletLoaded,
+          })
+        : undefined,
+    [
+      isFreshWalletLoaded,
+      ownerMatchesForm,
+      payableSymbols,
+      swapNetworks,
+      wallet.networkGroups,
+    ],
+  );
   // After a transaction: the wallet's balances, and the picks' own, which
   // the wallet's list doesn't carry
-  const { accounts, refresh: refreshWallet } = wallet;
   const refresh = useCallback(
     async (
       alsoNetworkIds?: string[],
@@ -518,10 +579,12 @@ export function usePayTokens({
     // False where the deposit's own token is the only one that pays
     canPickOtherTokens,
     defaultToken,
+    resolveDefaultPaySymbol,
     // What pays on the deposit's network: a preferred token's own start
     // ranks by it too (pickDefaultPayTokenAcrossNetworks)
     funding,
     isLoaded: ownerMatchesForm && wallet.isLoaded,
+    isFreshLoaded: ownerMatchesForm && isFreshWalletLoaded,
     hasError: ownerMatchesForm && wallet.hasError,
     isExternalOwner,
     owner,

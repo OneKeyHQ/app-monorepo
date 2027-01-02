@@ -1,5 +1,12 @@
 import BigNumber from 'bignumber.js';
 
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import {
+  ArbitrumUSDC,
+  BaseUSDC,
+  EthereumUSDC,
+  SuiUSDC,
+} from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
@@ -10,7 +17,10 @@ import type {
   IEarnCatalogOffer,
   IEarnHolding,
 } from '@onekeyhq/shared/types/earn/desktopCatalog';
-import { getEarnProviderDisplayName } from '@onekeyhq/shared/types/earn/earnProvider.constants';
+import {
+  getEarnProviderDisplayName,
+  normalizeToEarnProvider,
+} from '@onekeyhq/shared/types/earn/earnProvider.constants';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
@@ -20,6 +30,7 @@ import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalan
 import { canEarnHoldingPayFor } from '../../protocols';
 import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
 import { getEarnYearlyEstimate } from '../../utils/availableAssetsUtils';
+import { buildUSDaiStrategyOfferKey } from '../../utils/usdAiOtherStrategy';
 
 import type {
   IEarnDesktopHoldOffer,
@@ -333,6 +344,263 @@ export function projectCatalog(
       ),
     ),
   };
+}
+
+const isArbitrumUSDaiOffer = (offer: IEarnDesktopHoldOffer) =>
+  offer.kind === 'protocol' &&
+  normalizeToEarnProvider(offer.item.provider.name) ===
+    EEarnProviderEnum.USDai &&
+  offer.item.network.networkId === getNetworkIdsMap().arbitrum;
+
+const CANONICAL_USDC_BY_NETWORK: ReadonlyArray<readonly [string, string]> = [
+  ['evm--1', EthereumUSDC],
+  ['evm--56', '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d'],
+  ['evm--137', '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359'],
+  ['evm--42161', ArbitrumUSDC],
+  ['evm--8453', BaseUSDC],
+  ['evm--999', '0xb88339cb7199b77e23db6e890353e22632ba630f'],
+  ['sol--101', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'],
+  ['sui--mainnet', SuiUSDC],
+];
+
+function hasCanonicalUsdcContract(row: IDesktopCatalogRow): boolean {
+  return row.item.offers.some((offer) => {
+    const normalized = normalizeTokenContractAddress({
+      networkId: offer.networkId,
+      contractAddress: offer.token.address,
+    });
+    if (!normalized) return false;
+    return CANONICAL_USDC_BY_NETWORK.some(
+      ([netId, contract]) =>
+        netId === offer.networkId &&
+        normalizeTokenContractAddress({
+          networkId: netId,
+          contractAddress: contract,
+        }) === normalized,
+    );
+  });
+}
+
+function pickCanonicalFlexibleUsdcRow(
+  rows: readonly IDesktopCatalogRow[],
+): IDesktopCatalogRow | undefined {
+  const flexibleUsdcRows = rows.filter(
+    (row) =>
+      row.item.productType === 'flexible' &&
+      row.item.symbol.toUpperCase() === 'USDC',
+  );
+  return (
+    flexibleUsdcRows.find(hasCanonicalUsdcContract) ??
+    flexibleUsdcRows.find((row) => row.item.assetId === 'usdc')
+  );
+}
+
+function catalogOfferPositionKey(offer: IEarnCatalogOffer): string {
+  const ref = offer.positionRef ?? offer;
+  if ('reserveAddress' in ref) {
+    return JSON.stringify([
+      buildBorrowMarketKey(ref),
+      normalizeTaskAccountAddress(ref.networkId, ref.reserveAddress),
+    ]);
+  }
+  return JSON.stringify([
+    ref.provider.toLowerCase(),
+    ref.networkId,
+    ref.symbol.toLowerCase(),
+    normalizeTaskAccountAddress(ref.networkId, ref.vault) ?? '',
+  ]);
+}
+
+function formatCatalogPercentage(value: string): string {
+  const num = new BigNumber(value);
+  if (num.gt(0) && num.lt(0.01)) {
+    return '<0.01%';
+  }
+  return `${num.toFixed(2)}%`;
+}
+
+function summarizeProjectedCatalogItem(
+  baseItem: IEarnCatalogItem,
+  offers: readonly IEarnDesktopHoldOffer[],
+): IEarnCatalogItem {
+  const catalogOffers = offers.flatMap((entry) =>
+    entry.catalogOffer ? [entry.catalogOffer] : [],
+  );
+  const availableOffers = catalogOffers.filter(isCatalogEntryAvailable);
+  const rateSourceOffers = availableOffers.length
+    ? availableOffers
+    : catalogOffers;
+  const numericalRates = rateSourceOffers.flatMap(({ rate }) =>
+    !rate || rate.kind === 'points' ? [] : [rate],
+  );
+  let rateRange: IEarnCatalogItem['rateRange'] = null;
+  let aprInfo: IEarnCatalogItem['aprInfo'];
+  if (numericalRates.length) {
+    const firstKind = numericalRates[0].kind;
+    const values = numericalRates.map((rate) => new BigNumber(rate.value));
+    const min = BigNumber.min(...values).toFixed();
+    const max = BigNumber.max(...values).toFixed();
+    const kind = numericalRates.some((rate) => rate.kind !== firstKind)
+      ? 'mixed'
+      : firstKind;
+    rateRange = { kind, min, max };
+    const isHighlighted = rateSourceOffers.some(({ aprInfo: info }) =>
+      Boolean(info?.highlight),
+    );
+    const minText = formatCatalogPercentage(min);
+    const maxText = formatCatalogPercentage(max);
+    const text = minText === maxText ? maxText : `${minText} - ${maxText}`;
+    const normal = isHighlighted
+      ? { text, color: '$textSuccess' as const }
+      : { text };
+    aprInfo = { normal, ...(isHighlighted ? { highlight: normal } : {}) };
+  } else {
+    const points = rateSourceOffers.find(({ rate }) => rate?.kind === 'points');
+    if (points) {
+      rateRange = { kind: 'points', min: '0', max: '0' };
+      aprInfo = points.aprInfo;
+    }
+  }
+
+  const orderedForTvl = [...catalogOffers].toSorted(
+    (a, b) => Number(Boolean(a.positionRef)) - Number(Boolean(b.positionRef)),
+  );
+  const positions = new Map<string, string | null>();
+  for (const offer of orderedForTvl) {
+    const key = catalogOfferPositionKey(offer);
+    if (!positions.has(key) || positions.get(key) === null) {
+      positions.set(key, offer.tvlFiatValue);
+    }
+  }
+  let tvlFiatValue: string | null = null;
+  if (positions.size > 0) {
+    let total = new BigNumber(0);
+    let hasMissing = false;
+    for (const value of positions.values()) {
+      if (value === null) {
+        hasMissing = true;
+        break;
+      }
+      total = total.plus(value);
+    }
+    tvlFiatValue = hasMissing ? null : total.toFixed();
+  }
+
+  return {
+    ...baseItem,
+    rateRange,
+    aprInfo,
+    tvlFiatValue,
+  };
+}
+
+export function appendCatalogStrategies(
+  rows: IDesktopCatalogRow[],
+  fallbackRows?: IDesktopCatalogRow[],
+): IDesktopCatalogRow[] {
+  const strategySourceRows = rows.filter(
+    (row) =>
+      row.item.productType === 'flexible' &&
+      row.item.symbol.toUpperCase() === 'USDAI',
+  );
+  const strategyCandidates = strategySourceRows.flatMap((row) =>
+    row.offers.filter(
+      (offer) =>
+        isArbitrumUSDaiOffer(offer) &&
+        offer.catalogOffer &&
+        isCatalogEntryAvailable(offer.catalogOffer),
+    ),
+  );
+  if (!strategyCandidates.length) return rows;
+  const strategyProtocols = strategyCandidates.map((offer) => ({
+    networkId:
+      offer.kind === 'protocol'
+        ? offer.item.network.networkId
+        : offer.offer.market.networkId,
+    provider:
+      offer.kind === 'protocol'
+        ? offer.item.provider.name
+        : offer.offer.market.provider,
+    vault: offer.kind === 'protocol' ? offer.item.provider.vault : undefined,
+  }));
+  const projectOntoUsdc = (row: IDesktopCatalogRow) =>
+    strategyCandidates.map(
+      (offer): IEarnDesktopHoldOffer => ({
+        ...offer,
+        key: buildUSDaiStrategyOfferKey(offer.key),
+        strategyKind: 'usdai-usdc',
+        catalogAsset: {
+          assetId: row.item.assetId,
+          category: row.item.category,
+        },
+      }),
+    );
+  const targetRow = pickCanonicalFlexibleUsdcRow(rows);
+  if (targetRow) {
+    return rows.map((row) => {
+      if (row !== targetRow || row.offers.some(isArbitrumUSDaiOffer)) {
+        return row;
+      }
+      const combinedOffers = [...row.offers, ...projectOntoUsdc(row)].toSorted(
+        (a, b) =>
+          compareCatalogValues(
+            catalogRateValue(a.catalogOffer?.rate),
+            catalogRateValue(b.catalogOffer?.rate),
+            true,
+          ),
+      );
+      const updatedItem = summarizeProjectedCatalogItem(
+        row.item,
+        combinedOffers,
+      );
+      const baseAsset = getCatalogAsset(updatedItem);
+      const hasArbitrumProtocol = baseAsset.protocols.some(
+        (item) => item.networkId === getNetworkIdsMap().arbitrum,
+      );
+      return {
+        ...row,
+        item: updatedItem,
+        asset: hasArbitrumProtocol
+          ? baseAsset
+          : {
+              ...baseAsset,
+              protocols: [...baseAsset.protocols, ...strategyProtocols],
+            },
+        offers: combinedOffers,
+      };
+    });
+  }
+  if (fallbackRows?.length) {
+    const templateUsdcRow = pickCanonicalFlexibleUsdcRow(fallbackRows);
+    const sourceRow = strategySourceRows[0];
+    if (templateUsdcRow && sourceRow) {
+      const projectedOffers = projectOntoUsdc(templateUsdcRow).toSorted(
+        (a, b) =>
+          compareCatalogValues(
+            catalogRateValue(a.catalogOffer?.rate),
+            catalogRateValue(b.catalogOffer?.rate),
+            true,
+          ),
+      );
+      const synthesizedItem = summarizeProjectedCatalogItem(
+        { ...templateUsdcRow.item, offers: [] },
+        projectedOffers,
+      );
+      return [
+        ...rows,
+        {
+          currency: sourceRow.currency,
+          item: synthesizedItem,
+          asset: {
+            ...getCatalogAsset(synthesizedItem),
+            protocols: strategyProtocols,
+          },
+          offers: projectedOffers,
+        },
+      ];
+    }
+  }
+  return rows;
 }
 // A holding's recommendation moved to an offer it can pay for: that offer's
 // rate, and what the balance earns a year at it. Points or a rate not known

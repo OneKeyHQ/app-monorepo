@@ -136,6 +136,9 @@ export type ITabEarnParamList = {
     // token Pay with paid with, for the page's own form (demo 10-30)
     amount?: string;
     payKey?: string;
+    initialAmountPayAsset?: string;
+    initialAmountPaySymbol?: string;
+    draftAccountId?: string;
     draftOwner?: IEarnExternalDraftOwner;
   };
   // utm*: campaign attribution from the link, forwarded to the stake request

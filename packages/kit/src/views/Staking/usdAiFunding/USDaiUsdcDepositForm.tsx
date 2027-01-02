@@ -1,6 +1,7 @@
 import {
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -54,9 +55,16 @@ import {
 import { EarnSwapRoute } from '../components/ProtocolDetails/EarnSwapRoute';
 import {
   StakingAmountInput,
+  useEarnAmountBoxCarry,
   useOnBlurAmountValue,
 } from '../components/StakingAmountInput';
 import StakingFormWrapper from '../components/StakingFormWrapper';
+import {
+  EarnFormCompactContext,
+  EarnFormFold,
+  EarnOutcomeHero,
+  type IEarnOutcome,
+} from '../components/UniversalStake/EarnFormSummary';
 import { useHandleSwap } from '../hooks/useHandleSwap';
 import { getTypedAmountValue } from '../utils/utils';
 
@@ -135,7 +143,22 @@ export function USDaiUsdcDepositForm({
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
   const { handleSwap } = useHandleSwap();
 
-  const [typedAmount, setTypedAmount] = useState(initialAmount ?? '');
+  const sanitizedInitialAmount =
+    initialAmount && validateAmountInputForStaking(initialAmount, 6)
+      ? initialAmount
+      : '';
+  const [typedAmount, setTypedAmount] = useState(sanitizedInitialAmount);
+  const clearedIncompatibleInitialRef = useRef(false);
+  useEffect(() => {
+    if (
+      !clearedIncompatibleInitialRef.current &&
+      initialAmount &&
+      !sanitizedInitialAmount
+    ) {
+      clearedIncompatibleInitialRef.current = true;
+      onAmountChange?.('');
+    }
+  }, [initialAmount, onAmountChange, sanitizedInitialAmount]);
   const [preferredRoute, setPreferredRoute] =
     useState<TUSDaiRoutePreference>('auto');
   const [detailsExpanded, setDetailsExpanded] = useState(true);
@@ -573,11 +596,24 @@ export function USDaiUsdcDepositForm({
     }
   }, [clearExecutionError, initialAmount]);
 
+  const isCompact = useContext(EarnFormCompactContext);
+  const isRewardsPending =
+    hasAmount && (quote.isQuoting || Boolean(quote.isRewardsQuoting));
   const rewardValues = useMemo(
     () =>
       buildUSDaiRewardDisplayValues(quote.confirmation?.rewards, !hasAmount),
     [hasAmount, quote.confirmation?.rewards],
   );
+  useEarnAmountBoxCarry({
+    title: intl.formatMessage({ id: ETranslations.send_amount }),
+    balance: payToken.amount,
+    tokenSymbol: payToken.token.symbol || 'USDC',
+    tokenImageUri: tokenMeta.logos.usdc,
+    networkImageUri: network?.logoURI,
+    hasTokenPicker: Boolean(payWithTrigger && !payWithTrigger.disabled),
+    fiatValue: payFiat,
+    currency: currencyInfo.symbol,
+  });
   const rewardLabel = useMemo(() => {
     const serverLabel = quote.confirmation?.title?.text?.trim();
     if (serverLabel && !/annual rewards/i.test(serverLabel)) {
@@ -587,9 +623,20 @@ export function USDaiUsdcDepositForm({
       id: ETranslations.earn_est_annual_rewards__title,
     });
   }, [intl, quote.confirmation?.title?.text]);
+  const rewardOutcome = useMemo<IEarnOutcome>(
+    () => ({
+      label: rewardLabel,
+      tooltip: quote.confirmation?.tooltip,
+      values: rewardValues,
+      isEarning: true,
+    }),
+    [quote.confirmation?.tooltip, rewardLabel, rewardValues],
+  );
 
+  const awaitingFunding = !progress && !execution.fundingReadFailed;
   const isConfirmDisabled =
     locked ||
+    awaitingFunding ||
     isCheckingRecovery ||
     progress?.kind === 'blocked' ||
     (progress?.kind === 'new' &&
@@ -621,7 +668,7 @@ export function USDaiUsdcDepositForm({
     confirmLabelId = ETranslations.global_resume;
   } else if (requiresCombinedApproveSwap) {
     confirmLabelId = ETranslations.swap_page_approve_and_swap;
-  } else if (progress?.kind === 'new') {
+  } else if (awaitingFunding || progress?.kind === 'new') {
     confirmLabelId = ETranslations.earn_deposit;
   }
   const confirmText = intl.formatMessage({ id: confirmLabelId });
@@ -835,6 +882,38 @@ export function USDaiUsdcDepositForm({
           />
         ) : null}
 
+        {isCompact ? (
+          <YStack mb="$-4">
+            <EarnFormFold
+              shows={hasAmount && (rewardValues.length > 0 || isRewardsPending)}
+            >
+              <YStack px="$3.5" pb="$4">
+                <EarnOutcomeHero
+                  testID="usdai-annual-rewards"
+                  outcome={rewardOutcome}
+                  isPending={isRewardsPending && rewardValues.length === 0}
+                  isDimmed={isRewardsPending && rewardValues.length > 0}
+                  isUnavailable={
+                    hasAmount && !isRewardsPending && rewardValues.length === 0
+                  }
+                />
+              </YStack>
+            </EarnFormFold>
+          </YStack>
+        ) : (
+          <YStack px="$3.5">
+            <EarnOutcomeHero
+              testID="usdai-annual-rewards"
+              outcome={rewardOutcome}
+              isPending={isRewardsPending && rewardValues.length === 0}
+              isDimmed={isRewardsPending && rewardValues.length > 0}
+              isUnavailable={
+                hasAmount && !isRewardsPending && rewardValues.length === 0
+              }
+            />
+          </YStack>
+        )}
+
         <YStack
           borderWidth={1}
           borderColor="$borderSubdued"
@@ -843,41 +922,6 @@ export function USDaiUsdcDepositForm({
           py="$5"
           gap="$4"
         >
-          <YStack gap="$1.5" testID="usdai-annual-rewards">
-            <SizableText size="$bodyMd" color="$textSubdued">
-              {rewardLabel}
-            </SizableText>
-            {hasAmount && rewardValues.length > 0 ? (
-              <YStack gap="$1">
-                {rewardValues.map((item, index) => (
-                  <XStack
-                    key={`${item.main}-${index}`}
-                    ai="center"
-                    gap="$1.5"
-                    flexWrap="wrap"
-                  >
-                    <SizableText size="$bodyLgMedium" color="$text">
-                      {item.main}
-                    </SizableText>
-                    {item.suffix ? (
-                      <SizableText size="$bodyLgMedium" color="$textSubdued">
-                        {item.suffix}
-                      </SizableText>
-                    ) : null}
-                  </XStack>
-                ))}
-              </YStack>
-            ) : (
-              <XStack ai="center" gap="$1.5" flexWrap="wrap">
-                <SizableText size="$bodyLgMedium" color="$text">
-                  {hasAmount ? '–' : '0 USDai'}
-                </SizableText>
-              </XStack>
-            )}
-          </YStack>
-
-          <Divider />
-
           <YStack gap="$3.5">
             {showSwapDetails ? (
               <XStack

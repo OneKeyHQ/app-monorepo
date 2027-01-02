@@ -51,6 +51,7 @@ import {
   pickDefaultPayToken,
   pickDefaultPayTokenAcrossNetworks,
   readEarnSwapQuoteLimit,
+  resolveEarnSwapPayMax,
   resolvePayMode,
   toPayTokenSwapToken,
   toPickedPayToken,
@@ -1439,6 +1440,18 @@ describe('getEarnSwapPayMax', () => {
         decimals: 18,
       }),
     ).toBe('0');
+    expect(
+      resolveEarnSwapPayMax({
+        balance: '0.0000157',
+        isNative: true,
+        reserveGas: 0.001,
+        decimals: 18,
+      }),
+    ).toEqual({
+      max: '0',
+      requiredGas: '0.002',
+      notice: 'reserveExceedsBalance',
+    });
   });
 });
 
@@ -1561,6 +1574,45 @@ describe('isUsableEarnSwapQuote', () => {
         decimals: 6,
       }),
     ).toBeUndefined();
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '0.000063769',
+        limit: { min: '0.000063769' },
+        decimals: 18,
+        allowEqualMin: true,
+      }),
+    ).toMatchObject({
+      kind: 'limit',
+      side: 'min',
+      raw: '0.00006377',
+      value: '0.00006377',
+    });
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '1.000000',
+        limit: { min: '1.000000', max: '1.005000' },
+        decimals: 6,
+        allowEqualMin: true,
+      }),
+    ).toMatchObject({
+      kind: 'limit',
+      side: 'min',
+      raw: '1.000001',
+      value: '1.000001',
+    });
+    expect(
+      readEarnSwapQuoteLimit({
+        amount: '1.0',
+        limit: { min: '1.0', max: '1.05' },
+        decimals: 6,
+        allowEqualMin: true,
+      }),
+    ).toMatchObject({
+      kind: 'limit',
+      side: 'min',
+      raw: '1.000001',
+      value: '1.000001',
+    });
     expect(
       readEarnSwapQuoteLimit({
         amount: '3',

@@ -10,17 +10,29 @@ import { EarnPhoneContentWidthContext } from './earnSheetPageContext';
 // narrower and fills the screen
 export const EARN_PHONE_MAX_CONTENT_WIDTH = 640;
 
-export function EarnPhoneContent({ children }: { children: ReactNode }) {
+export function EarnPhoneContent({
+  children,
+  active = true,
+}: {
+  children: ReactNode;
+  active?: boolean;
+}) {
+  const width = active ? EARN_PHONE_MAX_CONTENT_WIDTH : undefined;
   return (
-    <EarnPhoneContentWidthContext.Provider value={EARN_PHONE_MAX_CONTENT_WIDTH}>
-      <YStack
-        w="100%"
-        maxWidth={EARN_PHONE_MAX_CONTENT_WIDTH}
-        alignSelf="center"
-      >
+    <EarnPhoneContentWidthContext.Provider value={width}>
+      <YStack w="100%" maxWidth={width} alignSelf="center">
         {children}
       </YStack>
     </EarnPhoneContentWidthContext.Provider>
+  );
+}
+
+function EarnPhoneStrip({ children }: { children: ReactNode }) {
+  const isKeyboardShown = useIsKeyboardOrKeypadShown();
+  return isKeyboardShown ? null : (
+    <YStack testID="earn-phone-strip" px="$5" pb="$5">
+      {children}
+    </YStack>
   );
 }
 
@@ -34,19 +46,16 @@ export function EarnPhoneContent({ children }: { children: ReactNode }) {
 export function EarnSheetPhoneLayout({
   form,
   strip,
+  active = true,
 }: {
+  active?: boolean;
   form: ReactNode;
   strip?: ReactNode;
 }) {
-  const isKeyboardShown = useIsKeyboardOrKeypadShown();
   return (
-    <EarnPhoneContent>
+    <EarnPhoneContent active={active}>
       {form}
-      {strip && !isKeyboardShown ? (
-        <YStack testID="earn-phone-strip" px="$5" pb="$5">
-          {strip}
-        </YStack>
-      ) : null}
+      {strip ? <EarnPhoneStrip>{strip}</EarnPhoneStrip> : null}
     </EarnPhoneContent>
   );
 }

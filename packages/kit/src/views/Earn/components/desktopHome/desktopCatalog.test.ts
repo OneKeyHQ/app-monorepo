@@ -6,6 +6,7 @@ import {
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 
 import {
+  appendCatalogStrategies,
   compareCatalogValues,
   getCatalogDeposits,
   isCatalogEntryAvailable,
@@ -355,4 +356,71 @@ it('uses the same underlying deposit once without changing either action route',
   expect(getCatalogDeposits(item, []).byOffer.size).toBe(0);
   read.mockReturnValue(0);
   expect(getCatalogDeposits(item, [], read).byOffer.get('entry')).toBe(0);
+});
+
+it('projects Arbitrum USD.AI from USDai into flexible USDC offers without duplicating existing entries (OK-70861, OK-70862)', () => {
+  const usdc = asCatalog({
+    assetId: 'usdc',
+    category: 'stable',
+    symbol: 'USDC',
+    logoURI: '',
+    productType: 'flexible',
+    rateRange: { kind: 'apy', min: '4', max: '8' },
+    tvlFiatValue: '1000',
+    offers: [
+      {
+        ...protocol,
+        offerId: 'morpho-usdc',
+        networkId: 'evm--1',
+        provider: 'morpho',
+        symbol: 'USDC',
+        token: { address: '0xa0b8', decimals: 6 },
+      },
+    ],
+  });
+  const usdAi = asCatalog({
+    assetId: 'usd-ai',
+    category: 'stable',
+    symbol: 'USDai',
+    logoURI: '',
+    productType: 'flexible',
+    rateRange: { kind: 'apy', min: '12', max: '12' },
+    tvlFiatValue: '500',
+    offers: [
+      {
+        ...protocol,
+        offerId: 'usd-ai-arb',
+        networkId: 'evm--42161',
+        provider: 'USDai',
+        symbol: 'USDai',
+        vault: '0x0b2b',
+        rate: { kind: 'apy', value: '12' },
+        token: { address: '0x0a1a', decimals: 18 },
+      },
+    ],
+  });
+  const rows = appendCatalogStrategies([
+    projectCatalog(usdc, new Map(), 'usd'),
+    projectCatalog(usdAi, new Map(), 'usd'),
+  ]);
+  expect(rows[0].offers).toHaveLength(2);
+  // OK-70861: 12% USD.AI strategy sorts ahead of 3.1% plain USDC by descending APY
+  expect(rows[0].offers.map((offer) => offer.key)).toEqual([
+    'strategy:usdai-usdc:usd-ai-arb',
+    'morpho-usdc',
+  ]);
+  expect(
+    rows[0].offers.find((offer) => offer.strategyKind === 'usdai-usdc'),
+  ).toMatchObject({
+    key: 'strategy:usdai-usdc:usd-ai-arb',
+    strategyKind: 'usdai-usdc',
+    catalogAsset: { assetId: 'usdc', category: 'stable' },
+    item: { symbol: 'USDai', network: { networkId: 'evm--42161' } },
+  });
+  expect(rows[0].asset.protocols.map((p) => p.networkId)).toEqual([
+    'evm--1',
+    'evm--42161',
+  ]);
+  // Idempotent if called again
+  expect(appendCatalogStrategies(rows)[0].offers).toHaveLength(2);
 });

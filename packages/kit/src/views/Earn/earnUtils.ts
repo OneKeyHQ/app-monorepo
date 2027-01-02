@@ -1016,6 +1016,15 @@ export const EarnNavigation = {
       ...(params.amount ? { amount: params.amount } : {}),
       ...(params.payKey ? { payKey: params.payKey } : {}),
       ...(params.draftOwner ? { draftOwner: params.draftOwner } : {}),
+      ...(params.draftAccountId
+        ? { draftAccountId: params.draftAccountId }
+        : {}),
+      ...(params.initialAmountPayAsset
+        ? { initialAmountPayAsset: params.initialAmountPayAsset }
+        : {}),
+      ...(params.initialAmountPaySymbol
+        ? { initialAmountPaySymbol: params.initialAmountPaySymbol }
+        : {}),
     });
   },
 

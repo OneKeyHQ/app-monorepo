@@ -45,10 +45,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
-import {
-  getEarnProviderDisplayName,
-  normalizeToEarnProvider,
-} from '@onekeyhq/shared/types/earn/earnProvider.constants';
+import { normalizeToEarnProvider } from '@onekeyhq/shared/types/earn/earnProvider.constants';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
@@ -68,11 +65,10 @@ import {
 import { formatEarnMaturity } from '../../utils/earnMaturity';
 import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 import {
-  USD_AI_OTHER_STRATEGY_LABEL,
-  USD_AI_OTHER_STRATEGY_SUBTITLE,
   USD_AI_USDC_PAY_KEY,
+  buildUSDaiStrategyOfferKey,
   fetchUSDaiOtherStrategyProtocols,
-  filterUSDaiOtherStrategyProtocols,
+  getUSDaiStrategyCopy,
 } from '../../utils/usdAiOtherStrategy';
 import { AprText } from '../AprText';
 import { EarnListEmptyState } from '../EarnListEmptyState';
@@ -84,6 +80,7 @@ import {
 } from '../phoneHome/earnHomeRequestStore';
 
 import {
+  appendCatalogStrategies,
   compareCatalogValues,
   getCatalogDepositRoute,
   getCatalogDeposits,
@@ -132,6 +129,7 @@ import { useTokenOfferProtocols } from './useTokenOfferProtocols';
 
 import type { IDesktopCatalogRow } from './desktopCatalog';
 import type {
+  IEarnDesktopHoldOffer,
   IEarnDesktopLendingOffer,
   IEarnDesktopLoanAssetType,
   IEarnDesktopNetworkView,
@@ -262,7 +260,6 @@ function CatalogTvl({
 type IEarnTableRow = {
   catalog?: IDesktopCatalogRow;
   catalogDeposits?: ReturnType<typeof getCatalogDeposits>;
-  strategies?: IStakeProtocolListItem[];
   key: string;
   asset: IEarnAvailableAsset;
   isFixedRate: boolean;
@@ -534,7 +531,9 @@ function OfferRowFrame({
   );
 }
 
-const getTokenOfferNetworkId = (offer: IEarnDesktopTokenOffer) =>
+const getTokenOfferNetworkId = (
+  offer: IEarnDesktopTokenOffer | IEarnDesktopHoldOffer,
+) =>
   offer.kind === 'lending'
     ? offer.offer.market.networkId
     : offer.item.network.networkId;
@@ -706,6 +705,7 @@ function TokenOffers({
   const indexedAccountId = activeAccount.indexedAccount?.id;
   const { asset, isFixedRate, networkFilter } = row;
   const earnCopy = useEarnDesktopHomeCopy();
+  const strategyCopy = getUSDaiStrategyCopy(intl.locale);
   const pickedNetworkIds = networkFilter?.pickedNetworkIds;
   const isUsdcSimpleEarn =
     !isFixedRate && asset.symbol.toUpperCase() === 'USDC';
@@ -731,59 +731,60 @@ function TokenOffers({
       cancelled = true;
     };
   }, [accountId, activeAccount.network?.id, isUsdcSimpleEarn, row.catalog]);
-  const visibleOtherStrategies = useMemo(() => {
-    if (row.catalog) return row.strategies ?? [];
-    if (!otherStrategyItems.length) return [];
-    if (!pickedNetworkIds?.length) return otherStrategyItems;
-    const picked = new Set(pickedNetworkIds);
-    return otherStrategyItems.filter((item) =>
-      picked.has(item.network.networkId),
+  const legacyStrategyProtocols = useMemo(() => {
+    if (row.catalog || !otherStrategyItems.length) return [];
+    const hasUsdAiInOwnProtocols = (protocols ?? []).some(
+      (item) =>
+        earnUtils.isUSDaiProvider({ providerName: item.provider.name }) &&
+        item.network.networkId === otherStrategyItems[0]?.network.networkId,
     );
-  }, [row.catalog, row.strategies, otherStrategyItems, pickedNetworkIds]);
-  const handleOtherStrategyPress = useCallback(
-    (item: IStakeProtocolListItem) => {
-      void (async () => {
-        await EarnNavigation.pushToEarnProtocolDetails(navigation, {
-          networkId: item.network.networkId,
-          symbol: 'USDai',
-          provider: item.provider.name,
-          vault: shouldSendVault(item.provider.name)
-            ? item.provider.vault
-            : undefined,
-          vaultName: item.provider.vaultName,
-          payKey: USD_AI_USDC_PAY_KEY,
-        });
-      })();
-    },
-    [navigation],
-  );
+    return hasUsdAiInOwnProtocols
+      ? []
+      : otherStrategyItems.map((item) => ({
+          ...item,
+          symbol: item.symbol || 'USDai',
+        }));
+  }, [otherStrategyItems, protocols, row.catalog]);
 
-  const offers = useMemo<IEarnDesktopTokenOffer[]>(
-    () =>
-      row.catalog?.offers.map((offer) => ({
+  const offers = useMemo<IEarnDesktopTokenOffer[]>(() => {
+    if (row.catalog) {
+      return row.catalog.offers.map((offer) => ({
         ...offer,
         tvl: Number(offer.catalogOffer?.tvlFiatValue ?? 0),
-      })) ??
-      buildTokenOffers({
-        protocols: protocols ?? [],
-        protocolsUnavailable: hasError,
-        lendingOffers: lendingOffers ?? [],
-        isFixedRate,
-        networkIds: pickedNetworkIds,
-        isHeld: (item) =>
-          isProtocolHeld({ deposits, item, symbol: asset.symbol }),
-      }),
-    [
-      row.catalog,
-      asset.symbol,
-      deposits,
-      hasError,
+      }));
+    }
+    const ownOffers = buildTokenOffers({
+      protocols: protocols ?? [],
+      protocolsUnavailable: hasError,
+      lendingOffers: lendingOffers ?? [],
       isFixedRate,
-      lendingOffers,
-      pickedNetworkIds,
-      protocols,
-    ],
-  );
+      networkIds: pickedNetworkIds,
+      isHeld: (item) =>
+        isProtocolHeld({ deposits, item, symbol: asset.symbol }),
+    });
+    if (!legacyStrategyProtocols.length) return ownOffers;
+    const strategyOffers = buildTokenOffers({
+      protocols: legacyStrategyProtocols,
+      lendingOffers: [],
+      isFixedRate: false,
+      networkIds: pickedNetworkIds,
+    }).map((offer) => ({
+      ...offer,
+      key: buildUSDaiStrategyOfferKey(offer.key),
+      strategyKind: 'usdai-usdc' as const,
+    }));
+    return [...ownOffers, ...strategyOffers];
+  }, [
+    row.catalog,
+    asset.symbol,
+    deposits,
+    hasError,
+    isFixedRate,
+    legacyStrategyProtocols,
+    lendingOffers,
+    pickedNetworkIds,
+    protocols,
+  ]);
 
   const isWaiting = isLoading && !protocols && !hasError && !offers.length;
   // Rows that come after the skeleton take its place, which fades out over
@@ -837,7 +838,10 @@ function TokenOffers({
             : (findPositionDeposit(deposits, {
                 provider: offer.item.provider.name,
                 networkId: offer.item.network.networkId,
-                symbol: asset.symbol,
+                symbol:
+                  offer.strategyKind === 'usdai-usdc'
+                    ? offer.item.symbol || 'USDai'
+                    : asset.symbol,
                 vault: offer.item.provider.vault,
               }) ?? 0),
         ]),
@@ -852,20 +856,37 @@ function TokenOffers({
   // every network, as an option's button opens the window on All networks
   // at that option (D210). An option it lists gets that button; a
   // redeem-only or withdraw-only option isn't among them
-  const windowOffers = useMemo(
-    () =>
-      row.catalog?.offers.filter(
+  const windowOffers = useMemo(() => {
+    if (row.catalog) {
+      return row.catalog.offers.filter(
         (o) => o.catalogOffer && isCatalogEntryAvailable(o.catalogOffer),
-      ) ??
-      collectTokenOffers({
-        protocols: (hasError ? [] : (protocols ?? [])).filter(
-          (item) =>
-            item.provider.group !== EStakeProtocolGroupEnum.WithdrawOnly,
-        ),
-        lendingOffers: lendingOffers ?? [],
-      }),
-    [row.catalog, hasError, lendingOffers, protocols],
-  );
+      );
+    }
+    const ownWindowOffers = collectTokenOffers({
+      protocols: (hasError ? [] : (protocols ?? [])).filter(
+        (item) => item.provider.group !== EStakeProtocolGroupEnum.WithdrawOnly,
+      ),
+      lendingOffers: lendingOffers ?? [],
+    });
+    if (!legacyStrategyProtocols.length) return ownWindowOffers;
+    const strategyWindowOffers = collectTokenOffers({
+      protocols: legacyStrategyProtocols.filter(
+        (item) => item.provider.group !== EStakeProtocolGroupEnum.WithdrawOnly,
+      ),
+      lendingOffers: [],
+    }).map((offer) => ({
+      ...offer,
+      key: buildUSDaiStrategyOfferKey(offer.key),
+      strategyKind: 'usdai-usdc' as const,
+    }));
+    return [...ownWindowOffers, ...strategyWindowOffers];
+  }, [
+    row.catalog,
+    hasError,
+    legacyStrategyProtocols,
+    lendingOffers,
+    protocols,
+  ]);
   const windowOfferKeys = useMemo(
     () => new Set(windowOffers.map((item) => item.key)),
     [windowOffers],
@@ -892,6 +913,9 @@ function TokenOffers({
         assetId: row.catalog?.item.assetId,
         depositRoute: getCatalogDepositRoute(offer),
         offerKey: offer.key,
+        ...(offer.strategyKind === 'usdai-usdc'
+          ? { payKey: USD_AI_USDC_PAY_KEY }
+          : {}),
         allNetworks: true,
       });
     },
@@ -922,16 +946,29 @@ function TokenOffers({
   // A row opens its option's details page, a redeemable one's too: taking
   // out is on that page, with the position
   const handleProtocolPress = useCallback(
-    (item: IStakeProtocolListItem, fromPortfolio?: boolean) => {
+    (
+      item: IStakeProtocolListItem,
+      fromPortfolio?: boolean,
+      strategyKind?: IEarnDesktopTokenOffer['strategyKind'],
+    ) => {
+      const isUsdAiStrategy = strategyKind === 'usdai-usdc';
+      let targetSymbol = asset.symbol;
+      if (isUsdAiStrategy) {
+        targetSymbol = 'USDai';
+      } else if (row.catalog) {
+        targetSymbol = item.symbol || asset.symbol;
+      }
       void EarnNavigation.pushToEarnProtocolDetails(navigation, {
         networkId: item.network.networkId,
-        symbol: row.catalog ? item.symbol || asset.symbol : asset.symbol,
+        symbol: targetSymbol,
         provider: item.provider.name,
         vault: shouldSendVault(item.provider.name)
           ? item.provider.vault
           : undefined,
         vaultName: item.provider.vaultName,
-        logoURI: asset.logoURI,
+        ...(isUsdAiStrategy
+          ? { payKey: USD_AI_USDC_PAY_KEY }
+          : { logoURI: asset.logoURI }),
         ...(fromPortfolio ? { fromPortfolio: true } : {}),
       });
     },
@@ -961,130 +998,15 @@ function TokenOffers({
       <OfferSkeleton count={skeletonCount} isLeaving={!isWaiting} />
     ) : null;
 
-  const otherStrategySection =
-    visibleOtherStrategies.length > 0 ? (
-      <YStack pt="$2" gap="$1">
-        <SizableText size="$bodyMd" color="$text" py="$2">
-          {USD_AI_OTHER_STRATEGY_LABEL}
-        </SizableText>
-        {visibleOtherStrategies.map((item, idx) => {
-          const providerDisplayName =
-            getEarnProviderDisplayName(item.provider.name) ||
-            normalizeToEarnProvider(item.provider.name) ||
-            item.provider.name;
-          return (
-            <Stack
-              key={`other-strategy-${item.network.networkId}-${item.provider.name}-${item.provider.vault ?? idx}`}
-              testID={`earn-desktop-other-strategy-${item.provider.name.toLowerCase()}`}
-              role="button"
-              cursor="pointer"
-              bg="$bgSubdued"
-              hoverStyle={{ bg: '$bgHover' }}
-              pressStyle={{ bg: '$bgActive' }}
-              borderRadius="$3"
-              px="$3"
-              mx="$-3"
-              py="$1"
-              onPress={() => handleOtherStrategyPress(item)}
-            >
-              <XStack minHeight={56} ai="center" gap={ROW_GAP}>
-                <XStack {...COLUMNS.asset} ai="center" gap="$3">
-                  <SurfaceToken
-                    size="md"
-                    borderRadius="$2"
-                    tokenImageUri={item.provider.logoURI}
-                    networkId={item.network.networkId}
-                  />
-                  <YStack flex={1} minWidth={0} gap="$0.5">
-                    <XStack ai="center" gap="$2" minWidth={0}>
-                      <SizableText
-                        size="$bodyLgMedium"
-                        numberOfLines={1}
-                        flexShrink={1}
-                      >
-                        {providerDisplayName}
-                      </SizableText>
-                      {row.catalog
-                        ? renderEarnBonusMark(item.provider.badges)
-                        : item.provider.badges?.map((badge) => (
-                            <Badge
-                              my="auto"
-                              key={badge.tag}
-                              badgeType={badge.badgeType}
-                              badgeSize="sm"
-                              flexShrink={1}
-                              minWidth={0}
-                            >
-                              <Badge.Text>{badge.tag}</Badge.Text>
-                            </Badge>
-                          ))}
-                    </XStack>
-                    <SizableText
-                      size="$bodySm"
-                      color="$textSubdued"
-                      numberOfLines={1}
-                    >
-                      {USD_AI_OTHER_STRATEGY_SUBTITLE}
-                    </SizableText>
-                  </YStack>
-                </XStack>
-                <WalletColumn column={COLUMNS.network} />
-                <Stack {...COLUMNS.balance} {...WIDE_ONLY}>
-                  {row.catalog ? (
-                    <CatalogTvl
-                      currency={row.catalog.currency}
-                      value={item.provider.totalFiatValue || undefined}
-                    />
-                  ) : (
-                    <EarnText
-                      size="$bodyLg"
-                      color="$textSubdued"
-                      numberOfLines={1}
-                      text={item.tvl}
-                    />
-                  )}
-                </Stack>
-                <Stack {...COLUMNS.apr}>
-                  <AprText
-                    hideSuffix
-                    asset={{
-                      aprWithoutFee: item.provider.aprWithoutFee ?? '',
-                      aprInfo: item.aprInfo,
-                      rewardUnit: item.provider.rewardUnit,
-                    }}
-                  />
-                </Stack>
-                <XStack
-                  w={END_COLUMN_WIDTH}
-                  flexShrink={0}
-                  jc="flex-end"
-                  ai="center"
-                >
-                  <Icon
-                    name="ChevronRightSmallOutline"
-                    size="$5"
-                    color="$iconSubdued"
-                  />
-                </XStack>
-              </XStack>
-            </Stack>
-          );
-        })}
-      </YStack>
-    ) : null;
-
-  if (hasError && !offers.length && !visibleOtherStrategies.length) return null;
+  if (hasError && !offers.length) return null;
   if (!isWaiting && !offers.length) {
     return (
       <YStack key="none">
-        {visibleOtherStrategies.length === 0 ? (
-          <XStack h={ROW_HEIGHT} ai="center">
-            <SizableText size="$bodyMd" color="$textSubdued">
-              {intl.formatMessage({ id: ETranslations.global_no_data })}
-            </SizableText>
-          </XStack>
-        ) : null}
-        {otherStrategySection}
+        <XStack h={ROW_HEIGHT} ai="center">
+          <SizableText size="$bodyMd" color="$textSubdued">
+            {intl.formatMessage({ id: ETranslations.global_no_data })}
+          </SizableText>
+        </XStack>
         {skeleton}
       </YStack>
     );
@@ -1272,14 +1194,20 @@ function TokenOffers({
           // fixed-rate offer, titled by its maturity, says how long is left
           // (its protocol is the logo)
           const daysRemaining = Number(item.provider.daysRemaining ?? '');
+          const isUsdAiStrategy = offer.strategyKind === 'usdai-usdc';
           let title = providerName;
-          let subtitle = item.provider.vaultName;
+          let subtitle = isUsdAiStrategy
+            ? strategyCopy.subtitle
+            : item.provider.vaultName;
           // A flexible asset can also contain dated Pendle offers.
           const catalogMaturity = getCatalogMaturity(offer.catalogOffer);
           if (
-            isFixedRate ||
-            (catalogMaturity &&
-              earnUtils.isPendleProvider({ providerName: item.provider.name }))
+            !isUsdAiStrategy &&
+            (isFixedRate ||
+              (catalogMaturity &&
+                earnUtils.isPendleProvider({
+                  providerName: item.provider.name,
+                })))
           ) {
             const maturity =
               catalogMaturity ||
@@ -1307,6 +1235,7 @@ function TokenOffers({
                 handleProtocolPress(
                   item,
                   rateLabel === 'redeem' || deposited > 0,
+                  offer.strategyKind,
                 )
               }
               onWarm={warmEarnProtocolDetails}
@@ -1327,6 +1256,11 @@ function TokenOffers({
                     >
                       {title}
                     </SizableText>
+                    {isUsdAiStrategy ? (
+                      <Badge badgeType="info" badgeSize="sm" flexShrink={0}>
+                        <Badge.Text>{strategyCopy.strategyBadge}</Badge.Text>
+                      </Badge>
+                    ) : null}
                     {renderEarnBonusMark(item.provider.badges)}
                   </XStack>
                   {subtitle ? (
@@ -1363,7 +1297,6 @@ function TokenOffers({
             </OfferRowFrame>
           );
         })}
-        {otherStrategySection}
         {skeleton}
       </YStack>
     </YStack>
@@ -1883,19 +1816,15 @@ function BasicEarnDesktopEarnTab({
     networkIds: selectedNetworkIds,
   });
   const buildCatalogRows = useCallback(
-    (entries: IDesktopCatalogRow[]): IEarnTableRow[] => {
-      const strategies = filterUSDaiOtherStrategyProtocols(
-        entries.flatMap((entry) =>
-          entry.offers.flatMap((offer) =>
-            offer.kind === 'protocol' &&
-            offer.catalogOffer &&
-            isCatalogEntryAvailable(offer.catalogOffer)
-              ? [offer.item]
-              : [],
-          ),
-        ),
+    (
+      entries: IDesktopCatalogRow[],
+      fallbackEntries?: IDesktopCatalogRow[],
+    ): IEarnTableRow[] => {
+      const normalizedEntries = appendCatalogStrategies(
+        entries,
+        fallbackEntries,
       );
-      const result = entries.map((catalog) => {
+      const result = normalizedEntries.map((catalog) => {
         const { item, asset } = catalog;
         const isFixedRate = item.productType === 'fixed';
         const amounts = getCatalogDeposits(
@@ -1903,21 +1832,43 @@ function BasicEarnDesktopEarnTab({
           accountEntries ?? [],
           positionReadState,
         );
+        catalog.offers.forEach((offer) => {
+          if (
+            offer.strategyKind === 'usdai-usdc' &&
+            offer.kind === 'protocol'
+          ) {
+            const ref = offer.catalogOffer?.positionRef;
+            const target =
+              ref && !('reserveAddress' in ref)
+                ? ref
+                : {
+                    provider: offer.item.provider.name,
+                    networkId: offer.item.network.networkId,
+                    symbol: offer.item.symbol || 'USDai',
+                    vault: offer.item.provider.vault,
+                  };
+            const state = positionReadState?.(
+              target.provider,
+              target.networkId,
+              target.symbol,
+              target.vault,
+            );
+            if (typeof state === 'number' && Number.isFinite(state)) {
+              amounts.byOffer.set(offer.key, state);
+            }
+          }
+        });
         return {
           catalog,
           asset,
           isFixedRate,
           catalogDeposits: amounts,
-          strategies:
-            !isFixedRate && item.symbol.toUpperCase() === 'USDC'
-              ? strategies
-              : undefined,
           key: (isFixedRate ? 'fixed:' : 'earn:') + item.assetId,
-          networkIds: [...new Set(item.offers.map((offer) => offer.networkId))],
+          networkIds: [...new Set(catalog.offers.map(getTokenOfferNetworkId))],
           depositedFiatValue: amounts.total,
           tvl: Number(item.tvlFiatValue ?? 0),
           rateAsset: asset,
-          offerCount: item.offers.length,
+          offerCount: catalog.offers.length,
         };
       });
       return accountRankReady ? sortEarnRowsByDefault(result) : result;
@@ -2113,7 +2064,7 @@ function BasicEarnDesktopEarnTab({
   // With networks picked, a row in view speaks for its offers there alone:
   // their rates, their networks and, opened, the offers themselves
   const filteredRows = useMemo(() => {
-    if (filtering) return buildCatalogRows(filteredCatalog.rows);
+    if (filtering) return buildCatalogRows(filteredCatalog.rows, catalogRows);
     if (!selectedNetworkIds.length) {
       return allRows;
     }
@@ -2150,6 +2101,7 @@ function BasicEarnDesktopEarnTab({
   }, [
     filtering,
     filteredCatalog.rows,
+    catalogRows,
     buildCatalogRows,
     allRows,
     deposits,
@@ -2411,7 +2363,9 @@ function BasicEarnDesktopEarnTab({
     catalogState === 'ready' &&
     !isWholeCatalogLoading &&
     !missingClassification &&
-    (!rows.length || (filtering && !filteredCatalog.rows.length));
+    (!listedKeys.length ||
+      !rows.length ||
+      (filtering && !filteredCatalog.rows.length));
   const isSearchEmpty = Boolean(
     isEmpty &&
     searchText.trim() &&

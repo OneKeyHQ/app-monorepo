@@ -649,7 +649,7 @@ function TwapReviewDialogContent({
       });
       setEstimatedFiatFee(
         totalNativeFee.gt(0) && totalFiatFee.gt(0)
-          ? totalFiatFee.toFixed(2)
+          ? totalFiatFee.toFixed()
           : undefined,
       );
       setEstimatedNativeFee(

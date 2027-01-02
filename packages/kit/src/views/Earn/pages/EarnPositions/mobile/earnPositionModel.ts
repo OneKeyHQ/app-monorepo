@@ -3,7 +3,6 @@ import BigNumber from 'bignumber.js';
 import {
   type IProtocolValueState,
   getProtocolPositionSectionsValueState,
-  getProtocolValueState,
   isProtocolAssetValueUnavailable,
 } from '@onekeyhq/kit/src/components/DeFi/protocolValueUtils';
 import {
@@ -610,7 +609,7 @@ function buildPositionView({
     key: source.groupId,
     isReadOnly,
     name: source.name || undefined,
-    value: getProtocolPositionSectionsValueState(countedSections(sections)),
+    value: getEarnPrincipalSectionsValueState(sections),
     meta:
       typeof item.healthFactor === 'number'
         ? {
@@ -681,7 +680,9 @@ function buildProtocolView({
       summary?.protocolLogo ||
       positions[0]?.source.earn.providerLogoURI ||
       undefined,
-    value: getProtocolValueState(protocol),
+    value: getEarnPrincipalSectionsValueState(
+      positions.flatMap((position) => position.sections),
+    ),
     positions,
   };
 }
@@ -709,10 +710,32 @@ function countedSections<T extends { assets: IEarnPositionSectionAsset[] }>(
   );
 }
 
+function getEarnPrincipalSectionsValueState(
+  sections: IEarnPositionSectionView[],
+) {
+  const nonReward = countedSections(
+    sections.filter((section) => section.kind !== 'rewards'),
+  );
+  const state = getProtocolPositionSectionsValueState(nonReward);
+  if (
+    !state.hasAvailableValue &&
+    !state.hasUnavailableValue &&
+    sections.some(
+      (section) => section.kind === 'rewards' && section.assets.length > 0,
+    )
+  ) {
+    return {
+      value: 0,
+      hasAvailableValue: true,
+      hasUnavailableValue: false,
+    };
+  }
+  return state;
+}
+
 /**
  * Header "DeFi Assets": what the user holds, debts subtracted and rewards
- * left out (figma 30490-21882: the cards and protocol rows include their
- * rewards, the header figure does not — $58.28 = $68.90 − $10.62).
+ * left out, matching each position card and protocol row subtotal (OK-69156).
  */
 function getEarnDefiAssetsValue(protocols: IEarnProtocolView[]) {
   return getProtocolPositionSectionsValueState(

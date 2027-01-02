@@ -163,8 +163,8 @@ import {
 import { BtcFeeRateInput } from '../BtcFeeRateInput';
 import { CalculationListItem } from '../CalculationList';
 import {
-  EARN_FOOT_ROW_INSET,
   EarnFormFooter,
+  useEarnFootRowInset,
   useIsEarnActionInline,
 } from '../EarnFormFooter';
 import { showEarnRiskWarningDialog } from '../EarnRiskWarningDialog';
@@ -1109,7 +1109,7 @@ export function UniversalStake({
       (Boolean(approveTarget.token && !approveTarget.token.isNative) &&
         !allowanceAvailable));
   const isPreparationQuoteDeferred = Boolean(
-    awaitingApproval || (preparationPolicy && isPreparationStep),
+    preparationPolicy && isPreparationStep,
   );
   const estimateFeeScope = useCommittedEarnScopeGuard(
     JSON.stringify([
@@ -1202,10 +1202,12 @@ export function UniversalStake({
     ],
   );
 
+  const transactionConfirmationRequestIdRef = useRef(0);
   const transactionConfirmationScopeRef = useRef({
     fetchConfirmation: fetchTransactionConfirmation,
     isPreparationQuoteDeferred,
     isAmountPrecisionInvalid,
+    shouldApprove,
     amount: amountValue,
     generation: 0,
   });
@@ -1218,12 +1220,15 @@ export function UniversalStake({
         isPreparationQuoteDeferred ||
       transactionConfirmationScopeRef.current.isAmountPrecisionInvalid !==
         isAmountPrecisionInvalid ||
+      transactionConfirmationScopeRef.current.shouldApprove !== shouldApprove ||
       transactionConfirmationScopeRef.current.amount !== amountValue
     ) {
+      transactionConfirmationRequestIdRef.current += 1;
       transactionConfirmationScopeRef.current = {
         fetchConfirmation: fetchTransactionConfirmation,
         isPreparationQuoteDeferred,
         isAmountPrecisionInvalid,
+        shouldApprove,
         amount: amountValue,
         generation: transactionConfirmationScopeRef.current.generation + 1,
       };
@@ -1233,15 +1238,21 @@ export function UniversalStake({
     fetchTransactionConfirmation,
     isAmountPrecisionInvalid,
     isPreparationQuoteDeferred,
+    shouldApprove,
   ]);
   useLayoutEffect(
     () => () => {
+      transactionConfirmationRequestIdRef.current += 1;
       transactionConfirmationScopeRef.current.generation += 1;
     },
     [],
   );
   const transactionConfirmationDataScopeRef = useRef<
-    | { fetchConfirmation: typeof fetchTransactionConfirmation; amount: string }
+    | {
+        fetchConfirmation: typeof fetchTransactionConfirmation;
+        amount: string;
+        shouldApprove: boolean;
+      }
     | undefined
   >(undefined);
   const [displayQuote, setDisplayQuote] = useState<{
@@ -1249,16 +1260,23 @@ export function UniversalStake({
     amount: string;
     confirmation?: IStakeTransactionConfirmation;
   }>();
+  const [failedQuote, setFailedQuote] = useState<{
+    fetchConfirmation: typeof fetchTransactionConfirmation;
+    amount: string;
+  }>();
   const updateTransactionConfirmation = useCallback(
     (
       response: IStakeTransactionConfirmation | undefined,
       amount = amountValue,
+      approvedScope = transactionConfirmationScopeRef.current.shouldApprove,
     ) => {
       transactionConfirmationDataScopeRef.current = {
         fetchConfirmation: fetchTransactionConfirmation,
         amount,
+        shouldApprove: approvedScope,
       };
       setTransactionConfirmation(response);
+      setFailedQuote(undefined);
       setDisplayQuote({
         fetchConfirmation: fetchTransactionConfirmation,
         amount,
@@ -1270,10 +1288,6 @@ export function UniversalStake({
 
   const [transactionConfirmationLoading, setTransactionConfirmationLoading] =
     useState(false);
-  const [failedQuote, setFailedQuote] = useState<{
-    fetchConfirmation: typeof fetchTransactionConfirmation;
-    amount: string;
-  }>();
   // Whether getTransactionConfirmation has settled at least once (success OR
   // failure). The summary placeholder below is restricted to this first-load
   // window: protocols whose response carries no summary would otherwise pulse
@@ -1296,9 +1310,14 @@ export function UniversalStake({
         transactionConfirmationScopeRef.current.isPreparationQuoteDeferred
       )
         return;
+      transactionConfirmationRequestIdRef.current += 1;
+      const requestId = transactionConfirmationRequestIdRef.current;
       const fetchConfirmation = fetchTransactionConfirmation;
       const generation = transactionConfirmationScopeRef.current.generation;
+      const approvedScope =
+        transactionConfirmationScopeRef.current.shouldApprove;
       const isCurrentRequest = () =>
+        transactionConfirmationRequestIdRef.current === requestId &&
         transactionConfirmationAmountRef.current === amount &&
         transactionConfirmationScopeRef.current.generation === generation;
       setTransactionConfirmationLoading(true);
@@ -1307,7 +1326,7 @@ export function UniversalStake({
         if (!isCurrentRequest()) {
           return;
         }
-        updateTransactionConfirmation(resp, amount);
+        updateTransactionConfirmation(resp, amount, approvedScope);
         setFailedQuote(undefined);
         if (
           resp &&
@@ -1319,6 +1338,8 @@ export function UniversalStake({
         }
       } catch {
         if (isCurrentRequest()) {
+          transactionConfirmationDataScopeRef.current = undefined;
+          setTransactionConfirmation(undefined);
           setFailedQuote({ fetchConfirmation, amount: amount || '' });
         }
       } finally {
@@ -1334,18 +1355,14 @@ export function UniversalStake({
   useEffect(() => {
     // Switching ETH/WETH can keep the same amount, but the old quote describes a different action.
     transactionConfirmationDataScopeRef.current = undefined;
-    if (awaitingApproval) {
+    if (isPreparationQuoteDeferred) {
       setDisplayQuote(undefined);
       setFailedQuote(undefined);
     }
     setTransactionConfirmation(undefined);
     setTransactionConfirmationLoading(false);
     setTransactionConfirmationSettled(false);
-  }, [
-    awaitingApproval,
-    fetchTransactionConfirmation,
-    isPreparationQuoteDeferred,
-  ]);
+  }, [fetchTransactionConfirmation, isPreparationQuoteDeferred]);
 
   const protocolVault = shouldSendProtocolVault
     ? protocolInfo?.vault || ''
@@ -1699,21 +1716,52 @@ export function UniversalStake({
       const scope = transactionConfirmationScopeRef.current;
       if (scope.isAmountPrecisionInvalid)
         throw new OneKeyLocalError('Earn amount precision changed');
+      debouncedFetchTransactionConfirmation.cancel();
+      transactionConfirmationRequestIdRef.current += 1;
+      const requestId = transactionConfirmationRequestIdRef.current;
+      const fetchConfirmation = fetchTransactionConfirmation;
       const generation = scope.generation;
-      const result = await fetchTransactionConfirmation(amount);
-      if (
-        transactionConfirmationScopeRef.current.generation !== generation ||
-        transactionConfirmationScopeRef.current.isAmountPrecisionInvalid
-      )
-        throw new OneKeyLocalError('Earn amount precision changed');
-      return result;
+      const approvedScope = scope.shouldApprove;
+      const isCurrentRequest = () =>
+        transactionConfirmationRequestIdRef.current === requestId &&
+        transactionConfirmationAmountRef.current === amount &&
+        transactionConfirmationScopeRef.current.generation === generation;
+      try {
+        const result = await fetchConfirmation(amount);
+        if (
+          !isCurrentRequest() ||
+          transactionConfirmationScopeRef.current.isAmountPrecisionInvalid
+        )
+          throw new OneKeyLocalError('Earn amount precision changed');
+        updateTransactionConfirmation(result, amount, approvedScope);
+        return result;
+      } catch (error) {
+        if (
+          isCurrentRequest() &&
+          !transactionConfirmationScopeRef.current.isAmountPrecisionInvalid
+        ) {
+          transactionConfirmationDataScopeRef.current = undefined;
+          setTransactionConfirmation(undefined);
+          setFailedQuote({ fetchConfirmation, amount: amount || '' });
+        }
+        throw error;
+      } finally {
+        if (isCurrentRequest()) {
+          setTransactionConfirmationSettled(true);
+          setTransactionConfirmationLoading(false);
+        }
+      }
     },
-    [fetchTransactionConfirmation],
+    [
+      debouncedFetchTransactionConfirmation,
+      fetchTransactionConfirmation,
+      updateTransactionConfirmation,
+    ],
   );
   const { quoteRefreshing, handleLocalRefreshQuote } = useQuoteRefresh({
     enabled:
       stakePresentation.quoteRefresh === 'periodic' &&
-      !awaitingApproval &&
+      !isPreparationQuoteDeferred &&
       !isRetainedTask &&
       !isAmountPrecisionInvalid,
     refreshKey,
@@ -3125,7 +3173,14 @@ export function UniversalStake({
               transactionConfirmationDataScopeRef.current?.fetchConfirmation ===
                 fetchTransactionConfirmation &&
               transactionConfirmationDataScopeRef.current?.amount ===
-                amountValue,
+                amountValue &&
+              transactionConfirmationDataScopeRef.current?.shouldApprove ===
+                shouldApprove &&
+              !(
+                failedQuote?.fetchConfirmation ===
+                  fetchTransactionConfirmation &&
+                failedQuote.amount === amountValue
+              ),
             fetchConfirmation: async () => {
               const fresh = await fetchTransactionConfirmation(amountValue);
               fetchedSubmissionQuote = true;
@@ -5522,6 +5577,7 @@ export function UniversalStake({
     isFeeShort,
   );
   const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
+  const footRowInset = useEarnFootRowInset(Boolean(isInModalContext));
   // On native the modal's form types its amount on the in-app keypad instead
   // of the system keyboard; a form whose button stands inline keeps the
   // system keyboard. The keypad comes up over the steps and the button only
@@ -6116,12 +6172,15 @@ export function UniversalStake({
       : shownFee
     )?.feeFiatValue,
   });
+  // Protocol pages clear estimates with the input, even while the last
+  // quote is retained. Compact and market forms manage their own transitions.
+  const showsEstimates = isPositiveAmount || isCompact || isPendleLikeLayout;
   const formSummary = (
     <EarnFormSummary
-      outcome={outcome}
+      outcome={showsEstimates ? outcome : undefined}
       isLoading={isSummaryUpdating}
       isDimmed={isEmptiedHolding}
-      rows={formSummaryRows}
+      rows={showsEstimates ? formSummaryRows : undefined}
       detailsPlaceholder={isPendleRowsReserved}
       footnote={
         pendleTipText || (!shouldShowPlatformBonus && tradeOrBuyContent) ? (
@@ -6646,9 +6705,7 @@ export function UniversalStake({
                   // In line with the rows over it and the words in the amount
                   // box (their 14 px inset), as every Earn form's fee row
                   <EarnFormFold shows={showsFootFee}>
-                    <YStack px={isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET}>
-                      {footFeeRow}
-                    </YStack>
+                    <YStack px={footRowInset}>{footFeeRow}</YStack>
                   </EarnFormFold>
                 ) : null}
                 {showsWaysRow ? (
@@ -6656,7 +6713,7 @@ export function UniversalStake({
                     ways={ways}
                     pt={footFeeRow && showsFootFee ? '$4' : undefined}
                     pb={isActionInline ? '$3' : undefined}
-                    px={isActionInline ? undefined : '$5'}
+                    px={footRowInset === '$3.5' ? undefined : '$5'}
                   />
                 ) : null}
               </YStack>

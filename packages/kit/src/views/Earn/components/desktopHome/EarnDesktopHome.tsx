@@ -568,22 +568,12 @@ export function EarnDesktopHome({
   ]);
 
   useEffect(() => {
-    if (!desktopSnapshotScope || isEmptyPortfolio || !isHoldDisplayReady) {
-      return;
-    }
-    if (hasPositions) {
-      earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
-        hasPositions: true,
-        holdRows: hold.rows,
-      });
-    }
-  }, [
-    desktopSnapshotScope,
-    hasPositions,
-    hold.rows,
-    isEmptyPortfolio,
-    isHoldDisplayReady,
-  ]);
+    if (!desktopSnapshotScope || !hasPositions || !isHoldDisplayReady) return;
+    earnDesktopHomeSnapshotStore.save(desktopSnapshotScope, {
+      hasPositions: true,
+      holdRows: hold.rows,
+    });
+  }, [desktopSnapshotScope, hasPositions, hold.rows, isHoldDisplayReady]);
 
   const isConfirmedOrCachedEmpty =
     hasNoWallet ||
@@ -603,31 +593,23 @@ export function EarnDesktopHome({
     [cachedHomeSnapshot?.holdRows],
   );
 
-  let desktopHoldRows = hold.rows;
-  let desktopTilesLoading = false;
-  if (isConfirmedOrCachedEmpty) {
-    desktopHoldRows = [];
-    desktopTilesLoading = false;
-  } else if (!effectiveDesktopHasPositions && !arePositionsSettled) {
-    desktopHoldRows = [];
-    desktopTilesLoading = true;
-  } else if (isHoldDisplayReady) {
-    desktopHoldRows = hold.rows;
-    desktopTilesLoading = false;
-  } else if (cachedReadOnlyHoldRows !== undefined) {
-    desktopHoldRows = cachedReadOnlyHoldRows;
-    desktopTilesLoading = false;
-  } else if (hold.isDisplayUnavailable) {
-    desktopHoldRows = [];
-    desktopTilesLoading = false;
-  } else {
-    desktopHoldRows = [];
-    desktopTilesLoading = true;
-  }
+  // Spot balances can resolve before positions. Until we know which section
+  // belongs here, show neither a recommendation nor its error. A saved
+  // portfolio for this account can settle the choice immediately.
+  const canShowHoldings =
+    effectiveDesktopHasPositions ||
+    (arePositionsSettled && !isConfirmedOrCachedEmpty);
+  const displayRows = isHoldDisplayReady ? hold.rows : cachedReadOnlyHoldRows;
+  const desktopHoldRows = canShowHoldings ? (displayRows ?? []) : [];
+  // Never block first-screen browsing with the 5-row Hold-to-Earn skeleton
+  // while balance/recommendation reads are in flight (OK-69908). Suppress the
+  // empty-account offer tiles only until portfolio positions settle.
+  const desktopTilesLoading = false;
+  const suppressesDesktopOfferTiles =
+    effectiveDesktopHasPositions ||
+    (!isConfirmedOrCachedEmpty && !arePositionsSettled);
 
-  const hasHoldError =
-    !(isWideDesktop && isConfirmedOrCachedEmpty) &&
-    Boolean(hold.failedSymbols?.length);
+  const hasHoldError = canShowHoldings && Boolean(hold.failedSymbols?.length);
   // One Retry for one read (OK-69806): on a wide screen the Earn tab's list
   // says the tokens it is missing and reads them again itself, as the phone
   // home's list does, so this line leaves them to it while that list is in
@@ -766,7 +748,7 @@ export function EarnDesktopHome({
             assetsError={assetError}
             showsHoldings={
               phoneShowsHoldings &&
-              !isEmptyPortfolio &&
+              canShowHoldings &&
               !hideUnavailableHoldings &&
               (!hasMissingAssetError || hold.rows.length > 0)
             }
@@ -889,7 +871,7 @@ export function EarnDesktopHome({
               refreshGeneration={model.refreshGeneration}
               catalogRows={catalogRows}
               holdRows={desktopHoldRows}
-              hasPositions={effectiveDesktopHasPositions}
+              hasPositions={suppressesDesktopOfferTiles}
               isLoading={desktopTilesLoading}
               trendingAssets={trendingAssets}
               fixedRateAssets={fixedRateAssets}

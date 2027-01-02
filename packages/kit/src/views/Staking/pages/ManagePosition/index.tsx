@@ -27,7 +27,7 @@ import {
   EModalRoutes,
   EModalStakingRoutes,
   ERootRoutes,
-  type ETabEarnRoutes,
+  ETabEarnRoutes,
   type IEarnWindowScope,
   type IModalStakingParamList,
 } from '@onekeyhq/shared/src/routes';
@@ -578,6 +578,9 @@ const ManagePositionPage = () => {
         accountId?: string;
       },
     ) => {
+      // Navigating back from staking protocol details returns to the underlying
+      // Earn list instead of re-opening the closed subscribe modal (OK-69014).
+      if (page === ETabEarnRoutes.EarnProtocolDetails) return;
       const pickedSymbol =
         assetPick.kind === 'token' ? assetPick.symbol : undefined;
       const pickedLogo = pickedSymbol

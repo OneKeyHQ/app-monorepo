@@ -445,6 +445,21 @@ it('keeps an automatically reported build failure blocked without a second toast
   expect(mockRegister).not.toHaveBeenCalled();
 });
 
+it('passes the full sub-cent network fee to the fiat formatter', async () => {
+  mockPrepare.mockResolvedValueOnce({
+    effectiveSellToken: fromToken,
+    allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+    requiredApproveAmount: '10',
+    needsApprove: false,
+    shouldResetApprove: false,
+    preBuiltCreate: built,
+  });
+  mockEstimate.mockResolvedValueOnce(estimate('0.01'));
+  openReview();
+  await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull());
+  expect(screen.getByText('0.0024')).toBeTruthy();
+});
+
 it('blocks creation after preparation fails and allows it after a successful reopen', async () => {
   const ready = jest.spyOn(defaultLogger.swap.swapReview, 'swapReviewReady');
   const open = jest.spyOn(defaultLogger.swap.swapReview, 'swapReviewOpen');

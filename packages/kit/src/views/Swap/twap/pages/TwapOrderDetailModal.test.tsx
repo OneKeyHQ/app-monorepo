@@ -63,8 +63,17 @@ let mockSnapshot: ISwapTwapLocalOrder;
 let mockInitialOrder: ISwapTwapLocalOrder;
 let mockInitialFunding: ISwapTwapOrderFunding | undefined;
 let mockCurrency: { symbol: string; id: string };
-type IFee = { common: { fee: string } };
-const mockEstimate = jest.fn<Promise<IFee>, []>();
+const estimate = (gasPrice: string) => ({
+  common: {
+    feeDecimals: 9,
+    feeSymbol: 'Gwei',
+    nativeDecimals: 18,
+    nativeSymbol: 'ETH',
+    nativeTokenPrice: 2000,
+  },
+  gas: [{ gasPrice, gasLimit: '100000' }],
+});
+const mockEstimate = jest.fn<Promise<ReturnType<typeof estimate>>, []>();
 const mockBuildRemoveTx = jest.fn<Promise<ISwapTwapEvmTx>, []>();
 const mockPop = jest.fn();
 const mockViewHistory = jest.fn();
@@ -400,11 +409,6 @@ jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
 jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   getLocalNetworkInfo: () => undefined,
 }));
-jest.mock('@onekeyhq/shared/src/utils/feeUtils', () => ({
-  calculateFeeForSend: ({ feeInfo }: { feeInfo: IFee }) => ({
-    totalFiat: feeInfo.common.fee,
-  }),
-}));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   serviceSwap: {
     getTwapOrders: async () => [mockSnapshot, ...mockOtherOrders],
@@ -503,7 +507,7 @@ describe('TWAP order details', () => {
       data: '0x01',
       value: '0',
     });
-    mockEstimate.mockResolvedValue({ common: { fee: '0.45' } });
+    mockEstimate.mockResolvedValue(estimate('2.25'));
   });
 
   afterEach(() => {
@@ -1011,6 +1015,20 @@ describe('TWAP order details', () => {
     ).toBeNull();
     expect(mockSend).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['0.012', '< $0.01'],
+    ['0.045', '< $0.01'],
+    ['0.05', '~$0.01'],
+    ['0', '--'],
+  ])(
+    'displays the cancellation estimate at %s Gwei as %s',
+    async (price, expected) => {
+      mockEstimate.mockResolvedValueOnce(estimate(price));
+      await openCancel();
+      expect(screen.getByText(expected)).toBeTruthy();
+    },
+  );
 
   it('sends only the cancellation and leaves the remaining allowance alone', async () => {
     const { cancel, confirm } = await openCancel();

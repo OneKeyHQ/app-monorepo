@@ -13,6 +13,7 @@ import type {
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -153,12 +154,16 @@ export function readEarnProviderMinimum({
   message,
   fromToken,
   amount,
+  quoteLimit,
+  allowEqualMin = true,
 }: {
   intl: IntlShape;
   message: unknown;
   fromToken: ISwapToken;
   amount: string;
-}): IEarnSwapLimitIssue | undefined {
+  quoteLimit?: unknown;
+  allowEqualMin?: boolean;
+}): IEarnSwapLimitIssue | 'invalid' | undefined {
   if (
     typeof message !== 'string' ||
     message.length > 256 ||
@@ -183,13 +188,39 @@ export function readEarnProviderMinimum({
     return undefined;
   }
   const value = message.slice(prefix.length, message.length - suffix.length);
+  const parsedMin = /^\d+(?:\.\d+)?$/.test(value)
+    ? new BigNumber(value)
+    : undefined;
+  if (!parsedMin || !parsedMin.isFinite() || !parsedMin.gt(0)) {
+    return undefined;
+  }
+  const bounds =
+    quoteLimit && typeof quoteLimit === 'object' && !Array.isArray(quoteLimit)
+      ? quoteLimit
+      : undefined;
+  const rawMax = bounds && 'max' in bounds ? bounds.max : undefined;
+  const rawMin = bounds && 'min' in bounds ? bounds.min : undefined;
+  if (typeof fromToken.decimals !== 'number') {
+    return rawMax === undefined ? undefined : 'invalid';
+  }
+  // A translated minimum can omit trailing zeroes. For an equal rejection,
+  // use the more precise declaration to determine the next allowed amount.
+  const useStructuredStep =
+    allowEqualMin &&
+    parsedMin.eq(amount) &&
+    typeof rawMin === 'string' &&
+    parsedMin.eq(rawMin) &&
+    (rawMin.trim().split('.')[1]?.length ?? 0) >
+      (value.split('.')[1]?.length ?? 0);
   const result = readEarnSwapQuoteLimit({
-    limit: { min: value },
+    limit: useStructuredStep ? bounds : { min: value, max: rawMax },
     amount,
     decimals: fromToken.decimals,
-    source: 'providerText',
+    source: useStructuredStep ? 'structured' : 'providerText',
+    allowEqualMin,
   });
-  if (!result || result === 'invalid') return undefined;
+  if (!result) return undefined;
+  if (result === 'invalid') return 'invalid';
   return result.side === 'min' ? result : undefined;
 }
 
@@ -403,12 +434,16 @@ export function fetchEarnSwapQuote({
             if (!matchesEarnQuoteDiagnostic(request)) {
               return;
             }
+            const toAmount = new BigNumber(quote.toAmount ?? '');
+            const isLimitOnlyRejection =
+              !quote.errorMessage && (!toAmount.isFinite() || !toAmount.gt(0));
             let limit: ReturnType<typeof readEarnSwapQuoteLimit>;
             if (typeof fromToken.decimals === 'number') {
               limit = readEarnSwapQuoteLimit({
                 limit: quote.limit,
                 amount,
                 decimals: fromToken.decimals,
+                allowEqualMin: isLimitOnlyRejection,
               });
             } else if (quote.limit !== undefined) {
               limit = 'invalid';
@@ -421,10 +456,36 @@ export function fetchEarnSwapQuote({
               }
               return;
             }
-            if (limit) {
+            let minimum: IEarnSwapLimitIssue | undefined;
+            if (depositQuoteIntl && quote.errorMessage) {
+              const rawMinimum = readEarnProviderMinimum({
+                intl: depositQuoteIntl,
+                message: quote.errorMessage,
+                fromToken,
+                amount,
+                quoteLimit: quote.limit,
+                allowEqualMin: !limit,
+              });
+              if (rawMinimum === 'invalid') {
+                evictSupersededRoute();
+                quoteIssues.delete(routeKey);
+                quoteHadError = true;
+                return;
+              }
+              minimum = rawMinimum;
+            }
+            let resolvedLimit = limit ?? minimum;
+            if (limit && minimum) {
+              resolvedLimit =
+                limit.side === 'max' ||
+                new BigNumber(limit.value).gte(minimum.value)
+                  ? limit
+                  : minimum;
+            }
+            if (resolvedLimit) {
               evictSupersededRoute();
               if (depositQuoteIntl) {
-                quoteIssues.set(routeKey, limit);
+                quoteIssues.set(routeKey, resolvedLimit);
               }
               return;
             }
@@ -432,20 +493,6 @@ export function fetchEarnSwapQuote({
               return;
             }
             quoteIssues.delete(routeKey);
-            if (quote.limit === undefined && quote.errorMessage) {
-              const minimum = readEarnProviderMinimum({
-                intl: depositQuoteIntl,
-                message: quote.errorMessage,
-                fromToken,
-                amount,
-              });
-              if (minimum) {
-                evictSupersededRoute();
-                quoteIssues.set(routeKey, minimum);
-              }
-              return;
-            }
-            const toAmount = new BigNumber(quote.toAmount ?? '');
             if (
               quote.errorMessage ||
               !matchesEarnQuoteRequest(request) ||
@@ -1983,13 +2030,35 @@ export async function readEarnSwapBalance({
   token: ISwapToken;
   account: IEarnSwapAccount;
 }): Promise<string | undefined> {
-  const result = await checkSwapLatestBalanceSufficient({
-    token,
-    amount: '0',
-    accountId: account.accountId,
-    accountAddress: account.address,
-  }).catch(() => undefined);
-  return result?.balance;
+  try {
+    const { balance } = await checkSwapLatestBalanceSufficient({
+      token,
+      amount: '0',
+      accountId: account.accountId,
+      accountAddress: account.address,
+      throwOnError: true,
+    });
+    if (balance !== undefined) return balance;
+    defaultLogger.staking.page.workflowDiagnostic({
+      flow: 'funding',
+      step: 'readEarnSwapBalance',
+      reason: 'balanceUnavailable',
+      networkId: token.networkId,
+    });
+  } catch (error) {
+    // The background proxy checks autoToast after rejecting this silent read.
+    errorToastUtils.toastIfErrorDisable(error);
+    defaultLogger.staking.page.workflowDiagnostic(
+      {
+        flow: 'funding',
+        step: 'readEarnSwapBalance',
+        reason: 'readFailed',
+        networkId: token.networkId,
+      },
+      error,
+    );
+  }
+  return undefined;
 }
 
 const BALANCE_TRIES = 10;

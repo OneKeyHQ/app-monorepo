@@ -1596,6 +1596,186 @@ describe('Earn deposit provider diagnostics', () => {
     },
   );
 
+  it('bumps a rounded minimum by 1 ULP instead of throwing unknown when the user enters the exact displayed threshold (OK-70839)', async () => {
+    const eth18: ISwapToken = {
+      ...usdt,
+      contractAddress: '',
+      isNative: true,
+      symbol: 'ETH',
+      decimals: 18,
+    };
+    const intlZh = createIntl({
+      locale: 'zh-CN',
+      messages: await LOCALE_LOADERS['zh-CN'](),
+    });
+    const textWithEmptyLimit = fetchEarnSwapQuote({
+      fromToken: eth18,
+      toToken: steth,
+      account: payer,
+      amount: '0.000063769',
+      distinguishQuoteErrors: true,
+      depositQuoteIntl: intlZh,
+    });
+    send([
+      {
+        ...row('cow', {
+          limit: {},
+          errorMessage: '最低金额要求 0.000063769 ETH',
+        }),
+        fromTokenInfo: eth18,
+      },
+    ]);
+    finish();
+    await expect(textWithEmptyLimit).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        raw: '0.00006377',
+        value: '0.00006377',
+        source: 'providerText',
+      },
+    });
+
+    const { request: structuredRejected } = await setup('5.004679', 'en-US');
+    send([
+      row('okx', {
+        limit: { min: '5.004679' },
+      }),
+    ]);
+    finish();
+    await expect(structuredRejected).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        raw: '5.00468',
+        value: '5.00468',
+        source: 'structured',
+      },
+    });
+
+    const { request: nonLimitAtMin } = await setup('5.004679', 'en-US');
+    send([
+      row('okx', {
+        limit: { min: '5.004679' },
+        errorMessage: 'provider unavailable',
+      }),
+    ]);
+    finish();
+    await expect(nonLimitAtMin).rejects.toMatchObject({
+      reason: 'unknown',
+    });
+
+    const { request: updatedProviderText } = await setup('5', 'en-US');
+    send([
+      row('cow', {
+        limit: { min: '5' },
+        errorMessage: 'Min amount requires 6.2 USDT',
+      }),
+    ]);
+    finish();
+    await expect(updatedProviderText).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        raw: '6.2',
+        value: '6.2',
+        source: 'providerText',
+      },
+    });
+
+    const { request: mixedPrecision } = await setup('1', 'zh-CN');
+    send([
+      row('cow', {
+        limit: { min: '1.000000', max: '20' },
+        errorMessage: '最低金额要求 1.0 USDT',
+      }),
+    ]);
+    finish();
+    await expect(mixedPrecision).rejects.toMatchObject({
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        value: '1.000001',
+        source: 'structured',
+      },
+    });
+
+    const { request: tightMaxWithText } = await setup('1.0', 'en-US');
+    send([
+      row('cow', {
+        limit: { min: '1.0', max: '1.05' },
+        errorMessage: 'Min amount requires 1.0 USDT',
+      }),
+    ]);
+    finish();
+    await expect(tightMaxWithText).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        raw: '1.000001',
+        value: '1.000001',
+        source: 'providerText',
+      },
+    });
+
+    // P2-R16-01: stricter structured minimum outranks rounded provider text minimum ('5' vs '5.004679')
+    const { request: stricterStructuredMin } = await setup('3', 'en-US');
+    send([
+      row('cow', {
+        limit: { min: '5.004679' },
+        errorMessage: 'Min amount requires 5 USDT',
+      }),
+    ]);
+    finish();
+    await expect(stricterStructuredMin).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        raw: '5.004679',
+        value: '5.004679',
+        source: 'structured',
+      },
+    });
+
+    // P2-R16-01: sub-6-decimal structured minimum ('5.0046791') outranks 6-decimal provider text ('5.004679')
+    const { request: subDecimalStructuredMin } = await setup('4', 'en-US');
+    send([
+      row('cow', {
+        limit: { min: '5.0046791' },
+        errorMessage: 'Min amount requires 5.004679 USDT',
+      }),
+    ]);
+    finish();
+    await expect(subDecimalStructuredMin).rejects.toMatchObject({
+      reason: 'unsupported',
+      quoteIssue: {
+        kind: 'limit',
+        side: 'min',
+        raw: '5.0046791',
+        value: '5.00468',
+        source: 'structured',
+      },
+    });
+
+    // P2-R16-01: contradictory provider text minimum ('6.2') exceeding structured max ('5.5') fails closed as unknown
+    const { request: textExceedsStructuredMax } = await setup('3', 'en-US');
+    send([
+      row('cow', {
+        limit: { max: '5.5' },
+        errorMessage: 'Min amount requires 6.2 USDT',
+      }),
+    ]);
+    finish();
+    await expect(textExceedsStructuredMax).rejects.toMatchObject({
+      reason: 'unknown',
+    });
+  });
+
   it('picks the lowest actionable minimum across routes and prefers executable quotes', async () => {
     const { request } = await setup('3');
     send([row('a', { limit: { min: '20' } })]);

@@ -359,6 +359,13 @@ export type IEarnDepositFunding = {
     decimals?: number;
     balanceMultiplier?: string;
   };
+  /** Canonical wrapped token a same-chain swap delivers when depositToken is native */
+  swapOutputToken?: {
+    address?: string;
+    isNative?: boolean;
+    decimals?: number;
+    balanceMultiplier?: string;
+  };
   // The tokens the provider takes in itself (Pendle, native staking)
   zapInputs?: { address?: string; isNative?: boolean }[];
   // False where the protocol runs the stake itself: no combined order of a
@@ -388,9 +395,10 @@ export function canFundEarnDepositOnNetwork(
   // A protocol that runs the deposit itself (Unitas), or a non-EVM contract
   // token (Solana Kamino), is paid here too where standalone ways run: the
   // swap is a step of its own, then the deposit (12-10)
+  const swapOutput = funding.swapOutputToken ?? depositToken;
   if (
     mode !== 'swapThenDeposit' ||
-    depositToken?.decimals === undefined ||
+    swapOutput?.decimals === undefined ||
     tokenRebaseUtils.isScalingBalanceMultiplier(
       payToken.token.balanceMultiplier,
     )
@@ -399,10 +407,10 @@ export function canFundEarnDepositOnNetwork(
   }
   const output = {
     networkId: depositNetworkId,
-    contractAddress: depositToken.address ?? '',
-    isNative: depositToken.isNative,
-    decimals: depositToken.decimals,
-    balanceMultiplier: depositToken.balanceMultiplier,
+    contractAddress: swapOutput.address ?? '',
+    isNative: swapOutput.isNative,
+    decimals: swapOutput.decimals,
+    balanceMultiplier: swapOutput.balanceMultiplier,
   };
   if (funding.supportsStandaloneSwap !== false) {
     return canVerifyEarnStandaloneSwapOutput({
@@ -436,13 +444,14 @@ export function canPayEarnDepositWithOtherTokens(
   // on its own network is swapped first too, each then deposited on the
   // next press (12-10)
   if (acrossNetworks) return true;
-  if (depositToken?.decimals === undefined) return false;
+  const swapOutput = funding.swapOutputToken ?? depositToken;
+  if (swapOutput?.decimals === undefined) return false;
   const output = {
     networkId: depositNetworkId,
-    contractAddress: depositToken.address ?? '',
-    isNative: depositToken.isNative,
-    decimals: depositToken.decimals,
-    balanceMultiplier: depositToken.balanceMultiplier,
+    contractAddress: swapOutput.address ?? '',
+    isNative: swapOutput.isNative,
+    decimals: swapOutput.decimals,
+    balanceMultiplier: swapOutput.balanceMultiplier,
   };
   if (funding.supportsStandaloneSwap) {
     return canVerifyEarnStandaloneSwapOutput({
@@ -494,6 +503,151 @@ export function pickDefaultPayTokenAcrossNetworks(
   }
   const all = tokens.toSorted(byValue);
   return paysHere(all) ?? all[0];
+}
+
+export type IEarnDefaultPaySymbolResolver = ((params: {
+  depositSymbol: string;
+  depositNetworkId: string;
+  preferSymbol?: string;
+  depositToken?: IEarnDepositFunding['depositToken'];
+  swapOutputToken?: IEarnDepositFunding['swapOutputToken'];
+  zapInputs?: IEarnDepositFunding['zapInputs'];
+  supportsSwapFunding?: boolean;
+  supportsStandaloneSwap?: boolean;
+  acrossNetworks?: boolean;
+}) => string | undefined) & {
+  isAuthoritative?: boolean;
+  walletFingerprint?: string;
+  filterMask?: number;
+};
+
+export function buildEarnWalletHoldingsFingerprint(
+  groups: IEarnDesktopWalletNetworkGroup[],
+): string {
+  return groups
+    .map((group) => {
+      const entries = (group.tokens ?? [])
+        .map((token) => {
+          const fiat = group.map?.[token.$key];
+          if (
+            !fiat ||
+            token.defiMarked ||
+            fiat.sharedBalanceExcludedFromTotal
+          ) {
+            return '';
+          }
+          return `${token.$key}:${fiat.balanceParsed ?? ''}:${fiat.fiatValue ?? ''}:${fiat.currency ?? ''}`;
+        })
+        .filter(Boolean)
+        .toSorted()
+        .join(',');
+      return `${group.networkId ?? ''}|${group.accountId ?? ''}|${entries}`;
+    })
+    .toSorted()
+    .join(';');
+}
+
+export function createEarnDefaultPaySymbolResolver({
+  groups,
+  payableSymbols,
+  swapNetworks,
+  getSwapNetworks,
+  isWalletLoaded = true,
+}: {
+  groups: IEarnDesktopWalletNetworkGroup[];
+  payableSymbols?: Set<string>;
+  swapNetworks?: IEarnSwapNetworkSupport[];
+  getSwapNetworks?: () => IEarnSwapNetworkSupport[] | undefined;
+  isWalletLoaded?: boolean;
+}): IEarnDefaultPaySymbolResolver {
+  const payable = payableSymbols?.size ? payableSymbols : undefined;
+  const walletFingerprint = buildEarnWalletHoldingsFingerprint(groups);
+  const resolver: IEarnDefaultPaySymbolResolver = ({
+    depositSymbol,
+    depositNetworkId,
+    preferSymbol,
+    depositToken,
+    swapOutputToken,
+    zapInputs,
+    supportsSwapFunding = true,
+    supportsStandaloneSwap = true,
+    acrossNetworks = true,
+  }) => {
+    const resolvedDepositToken = depositToken
+      ? {
+          ...depositToken,
+          decimals: depositToken.decimals ?? 18,
+        }
+      : undefined;
+    const resolvedSwapOutputToken = swapOutputToken
+      ? {
+          ...swapOutputToken,
+          decimals: swapOutputToken.decimals ?? 18,
+        }
+      : undefined;
+    const funding: IEarnDepositFunding = {
+      depositNetworkId,
+      depositToken: resolvedDepositToken,
+      swapOutputToken: resolvedSwapOutputToken,
+      zapInputs,
+      supportsSwapFunding,
+      supportsStandaloneSwap,
+    };
+    const preferKey = preferSymbol?.toLowerCase();
+    if (acrossNetworks) {
+      const tokens = filterPayTokensBySwapNetworks({
+        tokens: listPayTokensAcrossNetworks({
+          groups,
+          depositSymbol,
+          depositNetworkId,
+          payableSymbols: payable,
+          depositToken: resolvedDepositToken,
+        }),
+        depositNetworkId,
+        swapNetworks: swapNetworks ?? getSwapNetworks?.(),
+      });
+      if (preferKey) {
+        const preferred = tokens.find(
+          (item) => item.token.symbol.toLowerCase() === preferKey,
+        );
+        if (preferred) {
+          return (
+            pickDefaultPayTokenAcrossNetworks(
+              tokens.filter(
+                (item) => item.token.symbol.toLowerCase() === preferKey,
+              ),
+              preferKey,
+              funding,
+            ) ?? preferred
+          ).token.symbol;
+        }
+      }
+      return pickDefaultPayTokenAcrossNetworks(tokens, depositSymbol, funding)
+        ?.token.symbol;
+    }
+    const group = groups.find((item) => item.networkId === depositNetworkId);
+    const tokens = listPayTokens({
+      group,
+      depositSymbol,
+      depositNetworkId,
+      payableSymbols: payable,
+      depositToken: resolvedDepositToken,
+    });
+    if (preferKey) {
+      const preferred = tokens.find(
+        (item) => item.token.symbol.toLowerCase() === preferKey,
+      );
+      if (preferred) {
+        return preferred.token.symbol;
+      }
+    }
+    return pickDefaultPayToken(tokens, funding)?.token.symbol;
+  };
+  resolver.isAuthoritative = isWalletLoaded;
+  resolver.walletFingerprint = walletFingerprint;
+  resolver.filterMask =
+    (payable ? 1 : 0) | ((swapNetworks ?? getSwapNetworks?.())?.length ? 2 : 0);
+  return resolver;
 }
 
 /**
@@ -572,6 +726,21 @@ export function normalizeEarnPayTokenAddress({
     ? ''
     : (normalizeTokenContractAddress({ networkId, contractAddress: address }) ??
         '');
+}
+
+export function getEarnPaymentAssetId(token?: {
+  networkId?: string;
+  address?: string;
+  isNative?: boolean;
+}) {
+  if (!token?.networkId || (!token.isNative && !token.address))
+    return undefined;
+  const address = normalizeEarnPayTokenAddress({
+    ...token,
+    networkId: token.networkId,
+  });
+  if (!token.isNative && !address) return undefined;
+  return `${token.networkId}|${address}`;
 }
 
 export function isPayWithTokenSelected({
@@ -1291,11 +1460,13 @@ export function readEarnSwapQuoteLimit({
   amount,
   decimals,
   source = 'structured',
+  allowEqualMin = false,
 }: {
   limit: unknown;
   amount: string;
   decimals: number;
   source?: IEarnSwapLimitIssue['source'];
+  allowEqualMin?: boolean;
 }): IEarnSwapLimitIssue | 'invalid' | undefined {
   if (limit === undefined) return undefined;
   if (
@@ -1329,6 +1500,42 @@ export function readEarnSwapQuoteLimit({
       side: 'min',
       raw: min.toFixed(),
       value: lower.toFixed(),
+      source,
+    };
+  }
+  if (allowEqualMin && min && lower && input.lte(lower)) {
+    const rawMinText =
+      typeof rawMin === 'string' ? rawMin.trim() : min.toFixed();
+    const declaredMinDecimals = rawMinText.includes('.')
+      ? (rawMinText.split('.')[1]?.length ?? 0)
+      : 0;
+    const inputDecimals = input.decimalPlaces() ?? 0;
+    const baseStepDecimals =
+      declaredMinDecimals === 0 && inputDecimals === 0
+        ? Math.min(decimals, 2)
+        : Math.max(
+            declaredMinDecimals,
+            lower.decimalPlaces() ?? 0,
+            inputDecimals,
+          );
+    const stepDecimals = Math.min(decimals, baseStepDecimals);
+    const base = BigNumber.max(input, lower);
+    let bumped = base
+      .plus(new BigNumber(1).shiftedBy(-stepDecimals))
+      .decimalPlaces(decimals, BigNumber.ROUND_CEIL);
+    if (upper && bumped.gt(upper) && stepDecimals < decimals) {
+      bumped = base
+        .plus(new BigNumber(1).shiftedBy(-decimals))
+        .decimalPlaces(decimals, BigNumber.ROUND_CEIL);
+    }
+    if (upper && bumped.gt(upper)) {
+      return 'invalid';
+    }
+    return {
+      kind: 'limit',
+      side: 'min',
+      raw: bumped.toFixed(),
+      value: bumped.toFixed(),
       source,
     };
   }
@@ -1708,34 +1915,74 @@ export function getEarnSwapDepositAmount({
     .toFixed();
 }
 
-/**
- * Max for a pay token: all of it, except the network's coin, which keeps
- * what the swap and the deposit after it cost in fees
- */
-export function getEarnSwapPayMax({
+export type IEarnSwapPayMaxNotice =
+  | 'none'
+  | 'reserveExceedsBalance'
+  | 'reserveUnknown';
+
+export function resolveEarnSwapPayMax({
   balance,
   isNative,
   reserveGas,
   decimals,
+  reserveMultiplier = 2,
 }: {
   balance: string;
   isNative?: boolean;
   reserveGas?: number | string;
   decimals: number;
-}) {
+  reserveMultiplier?: number;
+}): {
+  max: string;
+  requiredGas: string;
+  notice: IEarnSwapPayMaxNotice;
+} {
   const amount = new BigNumber(balance);
   if (!amount.isFinite() || amount.lte(0)) {
-    return '0';
+    return { max: '0', requiredGas: '0', notice: 'none' };
   }
   if (!isNative) {
-    return amount.toFixed();
+    return { max: amount.toFixed(), requiredGas: '0', notice: 'none' };
   }
   const reserve = new BigNumber(reserveGas ?? 0);
-  const kept = reserve.isFinite() && reserve.gt(0) ? reserve.times(2) : 0;
-  const max = amount.minus(kept);
-  return max.gt(0)
-    ? max.decimalPlaces(decimals, BigNumber.ROUND_DOWN).toFixed()
-    : '0';
+  if (!reserve.isFinite() || !reserve.gt(0)) {
+    return {
+      max: amount.decimalPlaces(decimals, BigNumber.ROUND_DOWN).toFixed(),
+      requiredGas: '0',
+      notice: 'reserveUnknown',
+    };
+  }
+  const kept = reserve.times(reserveMultiplier);
+  const rawMax = amount.minus(kept);
+  const max = rawMax.gt(0)
+    ? rawMax.decimalPlaces(decimals, BigNumber.ROUND_DOWN)
+    : new BigNumber(0);
+  if (!max.gt(0)) {
+    return {
+      max: '0',
+      requiredGas: kept.toFixed(),
+      notice: 'reserveExceedsBalance',
+    };
+  }
+  return {
+    max: max.toFixed(),
+    requiredGas: kept.toFixed(),
+    notice: 'none',
+  };
+}
+
+/**
+ * Max for a pay token: all of it, except the network's coin, which keeps
+ * what the swap and the deposit after it cost in fees
+ */
+export function getEarnSwapPayMax(params: {
+  balance: string;
+  isNative?: boolean;
+  reserveGas?: number | string;
+  decimals: number;
+  reserveMultiplier?: number;
+}) {
+  return resolveEarnSwapPayMax(params).max;
 }
 
 // ---------- Pendle on the swap path ----------

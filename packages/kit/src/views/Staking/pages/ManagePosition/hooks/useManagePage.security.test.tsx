@@ -331,8 +331,15 @@ it('uses a matching catalog offer only for deposit display while loading the liv
   >);
   const hook = jest.mocked(usePromiseResult);
   hook.mockReturnValue(response());
-  const { result, rerender } = renderHook(() =>
-    useManagePage({ ...params, catalogProtocol }),
+  const { result, rerender } = renderHook(
+    ({ wide, accountId }: { wide: boolean; accountId: string }) =>
+      useManagePage({
+        ...params,
+        accountId,
+        depositOnly: true,
+        catalogProtocol: wide ? catalogProtocol : undefined,
+      }),
+    { initialProps: { wide: true, accountId: params.accountId } },
   );
   const call = hook.mock.lastCall;
   if (!call)
@@ -356,10 +363,17 @@ it('uses a matching catalog offer only for deposit display while loading the liv
     symbol: params.symbol,
   });
   hook.mockReturnValue({ ...response(), result: fetched });
-  rerender({});
+  rerender({ wide: true, accountId: params.accountId });
   expect(result.current.protocolInfo?.vault).toBe(vault);
   expect(result.current.depositDisabled).toBe(false);
   expect(result.current.withdrawDisabled).toBe(true);
+  rerender({ wide: false, accountId: params.accountId });
+  expect(result.current.isStaleData).toBe(true);
+  expect(result.current.managePageData).toBeDefined();
+  expect(result.current.protocolInfo?.vault).toBe(vault);
+  expect(result.current.depositDisabled).toBe(true);
+  rerender({ wide: false, accountId: 'account-2' });
+  expect(result.current.managePageData).toBeUndefined();
 });
 
 it('does not expose another account while a new selection is loading', () => {

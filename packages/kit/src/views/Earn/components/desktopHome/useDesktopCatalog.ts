@@ -7,7 +7,11 @@ import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms'
 
 import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 
-import { projectCatalog, projectHolding } from './desktopCatalog';
+import {
+  appendCatalogStrategies,
+  projectCatalog,
+  projectHolding,
+} from './desktopCatalog';
 
 import type { IDesktopCatalogRow } from './desktopCatalog';
 import type { IEarnDesktopHoldRow } from './earnDesktopHome.utils';
@@ -57,8 +61,8 @@ export function useDesktopCatalog({
         const byId = new Map(networks.map((network) => [network.id, network]));
         return {
           scope,
-          rows: data.items.map((item) =>
-            projectCatalog(item, byId, data.currency),
+          rows: appendCatalogStrategies(
+            data.items.map((item) => projectCatalog(item, byId, data.currency)),
           ),
           failed: false,
         };
