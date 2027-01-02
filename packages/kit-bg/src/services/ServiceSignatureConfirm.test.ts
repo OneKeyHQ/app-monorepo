@@ -83,6 +83,8 @@ import {
 import { primePersistAtom } from '../states/jotai/atoms/prime';
 // eslint-disable-next-line import-js/order, import/first
 import ServiceSignatureConfirm from './ServiceSignatureConfirm';
+// eslint-disable-next-line import-js/order, import/first
+import type { IPreActionsBeforeSendingParams } from '../vaults/types';
 
 const networkId = 'evm--56';
 const accountId = 'account-id';
@@ -1958,6 +1960,7 @@ describe('ServiceSignatureConfirm.preActionsBeforeSending', () => {
     const service = new ServiceSignatureConfirm({ backgroundApi: {} });
     const sendContext = {
       unsignedTxs: [{ uuid: 'u1', encodedTx: { txID: 'aa11' } }],
+      feePayer: 'user',
       tronResourceRentalInfo: {
         isResourceRentalNeeded: true,
         isResourceRentalEnabled: true,
@@ -1965,10 +1968,7 @@ describe('ServiceSignatureConfirm.preActionsBeforeSending', () => {
       signOnly: true,
       beforeBroadcastAction: { type: 'primeInfiniPayment' },
       wcPayPreBroadcastRecord: { paymentId: 'pay-1' },
-    } as unknown as Omit<
-      Parameters<ServiceSignatureConfirm['preActionsBeforeSending']>[0],
-      'accountId' | 'networkId'
-    >;
+    } as unknown as IPreActionsBeforeSendingParams;
 
     await expect(
       service.preActionsBeforeSending({ accountId, networkId, ...sendContext }),

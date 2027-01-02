@@ -2,7 +2,8 @@
 import { isNil } from 'lodash';
 import { utils } from 'tronweb';
 
-import type { IEncodedTxTron } from '@onekeyhq/core/src/chains/tron/types';
+import { verifyTronTx } from '@onekeyhq/core/src/chains/tron/verifiedTx';
+import type { IVerifiedTronTx } from '@onekeyhq/core/src/chains/tron/verifiedTx';
 import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type {
   ICoreApiGetAddressItem,
@@ -130,11 +131,23 @@ export class KeyringHardware extends KeyringHardwareBase {
     });
   }
 
-  override async signTransaction(
-    params: ISignTransactionParams,
-  ): Promise<ISignedTxPro> {
-    const { unsignedTx, deviceParams } = params;
-    const encodedTx = unsignedTx.encodedTx as IEncodedTxTron;
+  override async signTransaction({
+    unsignedTx,
+    deviceParams,
+  }: ISignTransactionParams): Promise<ISignedTxPro> {
+    return this._signVerifiedTx({
+      encodedTx: verifyTronTx(unsignedTx.encodedTx),
+      deviceParams,
+    });
+  }
+
+  private async _signVerifiedTx({
+    encodedTx,
+    deviceParams,
+  }: {
+    encodedTx: IVerifiedTronTx;
+    deviceParams: ISignTransactionParams['deviceParams'];
+  }): Promise<ISignedTxPro> {
     const {
       ref_block_bytes: refBlockBytes,
       ref_block_hash: refBlockHash,
@@ -283,7 +296,7 @@ export class KeyringHardware extends KeyringHardwareBase {
     }
 
     const sdk = await this.getHardwareSDKInstance({
-      connectId: params.deviceParams?.dbDevice?.connectId || '',
+      connectId: deviceParams?.dbDevice?.connectId || '',
     });
     const path = await this.vault.getAccountPath();
     const { deviceCommonParams, dbDevice } = checkIsDefined(deviceParams);

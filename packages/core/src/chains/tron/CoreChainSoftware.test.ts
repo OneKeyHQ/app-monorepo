@@ -4,6 +4,7 @@ import coreTestsUtils from '../../../@tests/coreTestsUtils';
 import coreTestsFixtures from '../../../@tests/fixtures/coreTestsFixtures';
 
 import CoreChainHd from './CoreChainHd';
+import CoreChainImported from './CoreChainImported';
 
 import type { IEncodedTxTron } from './types';
 
@@ -139,6 +140,57 @@ describe('TRON Core tests', () => {
     // TODO not working
     // const spy = jest.spyOn(coreApi, 'signTransaction');
     // expect(spy).toHaveBeenCalled();
+  });
+  describe('signTransaction of a tx whose id does not stand for its content', () => {
+    const encodedTx = txSamples[0].encodedTx as IEncodedTxTron;
+    const [contract] = encodedTx.raw_data.contract;
+    const withContracts = (contracts: unknown[]) => ({
+      ...encodedTx,
+      raw_data: { ...encodedTx.raw_data, contract: contracts },
+    });
+    const withValue = (value: Record<string, unknown>) =>
+      withContracts([
+        {
+          ...contract,
+          parameter: {
+            ...contract.parameter,
+            value: { ...contract.parameter.value, ...value },
+          },
+        },
+      ]);
+    const other = '411111111111111111111111111111111111111111';
+
+    it.each<[string, unknown]>([
+      ['id', { ...encodedTx, txID: 'ab'.repeat(32) }],
+      [
+        'raw bytes',
+        { ...encodedTx, raw_data_hex: `${encodedTx.raw_data_hex}00` },
+      ],
+      ['missing raw bytes', { ...encodedTx, raw_data_hex: undefined }],
+      ['contract count', withContracts([contract, contract])],
+      ['contract type', withContracts([{ ...contract, type: 'Unknown' }])],
+      ['payer', withValue({ owner_address: other })],
+      ['recipient', withValue({ to_address: other })],
+      ['amount', withValue({ amount: 100_001 })],
+    ])('never reaches the key: %s', async (_name, tx) => {
+      for (const coreApi of [new CoreChainHd(), new CoreChainImported()]) {
+        const getSigner = jest.spyOn(
+          coreApi as unknown as { baseGetSingleSigner: () => unknown },
+          'baseGetSingleSigner',
+        );
+        await expect(
+          coreApi.signTransaction({
+            networkInfo,
+            password: hdCredential.password,
+            credentials: { hd: hdCredential.hdCredentialHex },
+            account: hdAccounts[0],
+            unsignedTx: { encodedTx: tx as IEncodedTxTron },
+            relPaths: hdAccounts[0].relPaths,
+          }),
+        ).rejects.toThrow('does not match the transaction content');
+        expect(getSigner).not.toHaveBeenCalled();
+      }
+    });
   });
   it.skip('signMessage', async () => {
     const coreApi = new CoreChainHd();

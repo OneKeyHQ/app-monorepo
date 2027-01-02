@@ -34,6 +34,7 @@ import type { IStakingConfig } from '@onekeyhq/shared/types/earn';
 import type {
   IFeeInfoUnit,
   IGasAccountUiState,
+  ISendFeePayment,
   ISendSelectedFeeInfo,
   ITronResourceRentalInfo,
 } from '@onekeyhq/shared/types/fee';
@@ -1001,12 +1002,12 @@ export interface IBatchSignTransactionParamsBase {
 export type IPreActionsBeforeSendingParams = Pick<
   IBatchSignTransactionParamsBase,
   | 'unsignedTxs'
-  | 'tronResourceRentalInfo'
   | 'signOnly'
   | 'beforeBroadcastAction'
   | 'wcPayPreBroadcastRecord'
   | 'reviewQuoteValidUntil'
->;
+> &
+  ISendFeePayment;
 
 export interface ISignMessageParams extends IPbkdf2KdfParams {
   messages: IUnsignedMessage[];

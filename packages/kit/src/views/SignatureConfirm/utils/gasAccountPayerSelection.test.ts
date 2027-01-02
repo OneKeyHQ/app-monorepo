@@ -1,5 +1,8 @@
+import type { ITronResourceRentalInfo } from '@onekeyhq/shared/types/fee';
+
 import {
   isGasAccountQuoteEligible,
+  resolveSendFeePayment,
   resolveSponsorPayerState,
 } from './gasAccountPayerSelection';
 
@@ -313,4 +316,45 @@ describe('resolveSponsorPayerState', () => {
       });
     });
   });
+});
+
+describe('resolveSendFeePayment', () => {
+  const tronResourceRentalInfo = {
+    isResourceRentalNeeded: true,
+    isResourceRentalEnabled: true,
+  } as ITronResourceRentalInfo;
+
+  it.each([
+    ['gasAccount', 'gasAccount'],
+    ['gasAccount', 'user'],
+    ['user', 'gasAccount'],
+    [undefined, 'gasAccount'],
+  ] as const)(
+    'rents nothing when the page shows %s and the send uses %s',
+    (effectiveFeePayer, selectedPayer) => {
+      expect(
+        resolveSendFeePayment({
+          effectiveFeePayer,
+          selectedPayer,
+          tronResourceRentalInfo,
+        }),
+      ).toEqual({ feePayer: 'gasAccount' });
+    },
+  );
+
+  it.each([
+    ['user', 'user'],
+    [undefined, undefined],
+  ] as const)(
+    'keeps the rental when the page shows %s and the send uses %s',
+    (effectiveFeePayer, selectedPayer) => {
+      expect(
+        resolveSendFeePayment({
+          effectiveFeePayer,
+          selectedPayer,
+          tronResourceRentalInfo,
+        }),
+      ).toEqual({ feePayer: 'user', tronResourceRentalInfo });
+    },
+  );
 });

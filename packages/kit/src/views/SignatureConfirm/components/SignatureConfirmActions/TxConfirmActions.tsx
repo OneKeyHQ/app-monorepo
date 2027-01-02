@@ -111,6 +111,7 @@ import {
 import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { isGasSponsoredAnalyticsContext } from '../../utils/gasAccountAnalytics';
+import { resolveSendFeePayment } from '../../utils/gasAccountPayerSelection';
 import { showCustomHexDataAlert } from '../CustomHexDataAlert';
 import TxFeeInfo from '../TxFee';
 
@@ -261,7 +262,17 @@ function TxConfirmActions(props: IProps) {
     undefined,
   );
   const { bottom } = useSafeAreaInsets();
-  const [tronResourceRentalInfo] = useTronResourceRentalInfoAtom();
+  const [tronRentalOffer] = useTronResourceRentalInfoAtom();
+  const feePayment = useMemo(
+    () =>
+      resolveSendFeePayment({
+        effectiveFeePayer,
+        selectedPayer: gasAccountUiState.selectedPayer,
+        tronResourceRentalInfo: tronRentalOffer,
+      }),
+    [effectiveFeePayer, gasAccountUiState.selectedPayer, tronRentalOffer],
+  );
+  const { tronResourceRentalInfo } = feePayment;
   const [devSettings] = useDevSettingsPersistAtom();
   // Developer setting for QA: a tx that is only signed needs no funds. A
   // TRON resource rental is paid before the signing whatever that setting
@@ -612,7 +623,7 @@ function TxConfirmActions(props: IProps) {
             accountId,
             networkId,
             unsignedTxs,
-            tronResourceRentalInfo,
+            ...feePayment,
             // What the send below gets: the step pays for a tx signed next
             // and is skipped when the send settles an earlier attempt.
             signOnly,
@@ -990,10 +1001,10 @@ function TxConfirmActions(props: IProps) {
           ? tronResourceRentalInfo?.payTokenInfo?.symbol
           : undefined,
         tronUseCredit: isTronNetwork
-          ? tronResourceRentalInfo?.isResourceClaimed
+          ? tronRentalOffer?.isResourceClaimed
           : undefined,
         tronUseRedemptionCode: isTronNetwork
-          ? tronResourceRentalInfo?.isResourceRedeemed
+          ? tronRentalOffer?.isResourceRedeemed
           : undefined,
         tronIsCreditAutoClaimed: isTronNetwork
           ? transferPayload?.isTronResourceAutoClaimed
@@ -1165,7 +1176,10 @@ function TxConfirmActions(props: IProps) {
     onFail,
     onSafePreSendFail,
     dappApprove,
+    feePayment,
     tronResourceRentalInfo,
+    tronRentalOffer?.isResourceClaimed,
+    tronRentalOffer?.isResourceRedeemed,
     navigation,
     route?.key,
     txAdvancedSettings.nonce,

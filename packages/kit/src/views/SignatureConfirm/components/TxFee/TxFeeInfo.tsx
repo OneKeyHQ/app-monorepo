@@ -835,7 +835,16 @@ function TxFeeInfo(props: IProps) {
 
         // update tron resource rental fee info
         if (r.feeTron && r.feeTron[0]) {
-          if (r.feeTron[0].createOrderParams) {
+          if (
+            r.feeTron[0].createOrderParams &&
+            nextEffectiveFeePayer === 'gasAccount'
+          ) {
+            // Nothing is rented while the Gas Account pays, so the page offers
+            // no rental either. Whether the user switched it off is kept for
+            // an estimate that offers it again.
+            updateTronResourceRentalInfo({ isResourceRentalNeeded: false });
+            resetPayWithTokenInfo();
+          } else if (r.feeTron[0].createOrderParams) {
             const {
               createOrderParams,
               saveTRX,
