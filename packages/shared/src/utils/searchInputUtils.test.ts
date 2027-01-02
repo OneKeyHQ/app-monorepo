@@ -14,6 +14,8 @@ import {
 yarn jest packages/shared/src/utils/searchInputUtils.test.ts
 */
 
+// cspell:ignore abierto abaco abeille nsec suiprivkey BQYDK BCIE
+
 // Public test vectors only: BIP39 and SLIP-39 reference phrases, private key 1
 // in its usual encodings, and strings with the form of a key but no meaning.
 const PHRASE_12 = `${'abandon '.repeat(11)}about`;
@@ -152,9 +154,19 @@ describe('canUseSearchText', () => {
       'my words: avvolgere brillante cartolina cellulare centesimo di costruire domenica elegante famiglia generale iniziale',
     ],
     [
-      'long 9-to-12-letter Latin word list',
-      'abbreviated affirmative alphabetical architecture broadcasting caterpillar celebrating challenging comfortable concentrate countryside destination',
+      'Czech BIP39',
+      'abdikace abeceda adrese agenda agresor ahoj akce akord akrobat aktovka aktivita akustika',
     ],
+    [
+      'Portuguese BIP39',
+      'abacate abaixo abalar abater abduzir abelha aberto abismo abotoar abranger abrir absurdo',
+    ],
+    [
+      'SLIP-39 8-letter word list',
+      'academic activity adequate advocate aircraft aluminum ambition analysis ancestor aviation behavior birthday blessing boundary bracelet briefing building capacity category champion',
+    ],
+    ['SLIP-39 with label', `share 1: ${SHARE_20}`],
+    ['SLIP-39 with one typo', SHARE_20.replace('solution', 'solutioon')],
     [
       'dotted 12-word phrase with one typo',
       'legal.winner.thank.year.wave.sausagge.worth.useful.legal.winner.thank.yellow',
@@ -545,6 +557,16 @@ describe('canUseSearchText', () => {
     'my transaction is still pending after two hours',
     'why is my balance not showing in the app after update',
     'test bitcoin addresses, public keys and message signing with different paths',
+    'Does OneKey support Bitcoin native SegWit withdrawals across major exchanges like Binance?',
+    'does onekey support bitcoin native segwit withdrawals across major exchanges like binance',
+    'Does OneKey support Bitcoin native SegWit send across major chains like Polygon?',
+    'does onekey support bitcoin native segwit send across major chains like polygon',
+    'check ethereum gas fee limits before sending usdc across base optimism arbitrum',
+    'compare onekey classic pro touch hardware wallets battery screen bluetooth specs',
+    'why did my tron usdt transfer fail with out of energy error message',
+    'what happens when importing existing bitcoin taproot addresses onto new device',
+    'can i stake solana or ethereum directly using ledger or onekey hardware wallet',
+    'why is my balance still not updating after switching rpc node on arbitrum',
     // Numbers, but no list of bytes
     '1, 2, 3, 5, 8, 13, 21, 34',
     JSON.stringify(BYTES.map((byte) => byte + 1000)),

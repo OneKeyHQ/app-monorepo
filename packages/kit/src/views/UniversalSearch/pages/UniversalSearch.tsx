@@ -568,6 +568,7 @@ export function UniversalSearch({
 
   const searchInputRef = useRef<string>('');
   const getSearchInput = useCallback(() => searchInputRef.current, []);
+  const rawSearchValueRef = useRef<string>('');
   // Store the rejected raw input string (rather than a boolean) so a Web/Desktop
   // IME compositionend delivering a new committed value is not blocked by stale
   // rejection state, while native composition-space stripping (\u2006) stays blocked.
@@ -885,30 +886,17 @@ export function UniversalSearch({
   const handleTextChange = useDebouncedCallback(async (val: string) => {
     const input = val?.trim?.() || '';
     // Every request, event and saved search of this page starts below. The
-    // search bar can pass other spaces here than to handleChangeText.
+    // debounced runner never writes backwards to controlled input state and
+    // only executes while the queued text still matches the latest input.
     const rejectedRawValue = rejectedRawValueRef.current;
     if (
+      input !== searchInputRef.current ||
       (rejectedRawValue !== null &&
         (val === rejectedRawValue ||
           val === rejectedRawValue.replaceAll('\u2006', ''))) ||
       !canUseSearchText(input, ESearchTextUse.Local)
     ) {
       return;
-    }
-    if (
-      rejectedRawValue !== null ||
-      (!platformEnv.isNative && searchInputRef.current !== input)
-    ) {
-      // A Web/Desktop IME compositionend can deliver a new committed value
-      // directly to onSearchTextChange without firing onChangeText again.
-      // Keep controlled input value and lookup state synchronized with refs.
-      rejectedRawValueRef.current = null;
-      setSearchValue(val);
-      updateLookedUpText('');
-      searchInputRef.current = input;
-      if (input) {
-        setSearchStatus(ESearchStatus.loading);
-      }
     }
     searchRunRef.current += 1;
     const run = searchRunRef.current;
@@ -1064,23 +1052,29 @@ export function UniversalSearch({
 
   const handleChangeText = useCallback(
     (val: string) => {
+      // Always cancel any earlier debounced search so an older query cannot
+      // fire while the user continues typing or starts IME composition.
+      handleTextChange.cancel?.();
+      rawSearchValueRef.current = val;
       setSearchValue(val); // Update search value state immediately
       updateLookedUpText('');
       const isRejected = !canUseSearchText(val, ESearchTextUse.Local);
       rejectedRawValueRef.current = isRejected ? val : null;
       if (isRejected) {
         // Drops the results of the text before it and shows "No results".
-        handleTextChange.cancel?.();
+        searchRunRef.current += 1;
         searchInputRef.current = '';
         setSections([]);
         setStockQuery('');
         setSearchStatus(ESearchStatus.done);
         return;
       }
-      searchInputRef.current = val.trim();
-      if (val.trim()) {
+      const input = val.trim();
+      searchInputRef.current = input;
+      if (input) {
         setSearchStatus(ESearchStatus.loading);
       } else {
+        searchRunRef.current += 1;
         setSections([]);
         setStockQuery('');
         setSearchStatus(ESearchStatus.init);
@@ -1097,30 +1091,61 @@ export function UniversalSearch({
         rejectedRawValue !== null &&
         (val === rejectedRawValue ||
           val === rejectedRawValue.replaceAll('\u2006', ''));
+      const isNativeStrippedTwin =
+        rawSearchValueRef.current.includes('\u2006') &&
+        val === rawSearchValueRef.current.replaceAll('\u2006', '');
       if (
         isRejectedRawValue ||
         !canUseSearchText(input, ESearchTextUse.Local)
       ) {
+        // Reset loading/results cleanly even when rejected text arrives via
+        // compositionend alone or after native \u2006 space stripping.
+        handleTextChange.cancel?.();
+        searchRunRef.current += 1;
+        if (!isNativeStrippedTwin && rawSearchValueRef.current !== val) {
+          rawSearchValueRef.current = val;
+          setSearchValue(val);
+        }
+        if (!isRejectedRawValue) {
+          rejectedRawValueRef.current = isNativeStrippedTwin
+            ? rawSearchValueRef.current
+            : val;
+        }
+        updateLookedUpText('');
+        searchInputRef.current = '';
+        setSections([]);
+        setStockQuery('');
+        setSearchStatus(ESearchStatus.done);
         return;
       }
       if (
         rejectedRawValue !== null ||
-        (!platformEnv.isNative && searchInputRef.current !== input)
+        (!isNativeStrippedTwin && rawSearchValueRef.current !== val)
       ) {
         // A Web/Desktop IME compositionend can deliver a new committed value
         // directly to onSearchTextChange without firing onChangeText again.
-        // Sync controlled input state immediately before debounce.
+        // Sync controlled input state synchronously before scheduling search.
+        handleTextChange.cancel?.();
         rejectedRawValueRef.current = null;
+        rawSearchValueRef.current = val;
         setSearchValue(val);
         updateLookedUpText('');
         searchInputRef.current = input;
         if (input) {
           setSearchStatus(ESearchStatus.loading);
         } else {
+          searchRunRef.current += 1;
           setSections([]);
           setStockQuery('');
           setSearchStatus(ESearchStatus.init);
+          return;
         }
+      } else if (searchInputRef.current !== input) {
+        // Native IME composition strips \u2006 before calling onSearchTextChange.
+        searchInputRef.current = input;
+      }
+      if (!input) {
+        return;
       }
       void handleTextChange(val);
     },

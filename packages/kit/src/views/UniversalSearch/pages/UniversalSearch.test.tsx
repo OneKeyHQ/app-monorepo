@@ -69,9 +69,40 @@ const mockStockResult = {
   refresh: jest.fn(),
 };
 
+let mockUseRealDebounce = false;
 jest.mock('react-intl', () => ({ useIntl: () => mockIntl }));
 jest.mock('use-debounce', () => ({
-  useDebouncedCallback: (callback: unknown) => callback,
+  useDebouncedCallback: (
+    callback: (...args: unknown[]) => unknown,
+    wait?: number,
+  ) => {
+    const React = jest.requireActual<typeof import('react')>('react');
+    const callbackRef = React.useRef(callback);
+    callbackRef.current = callback;
+    const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+    return React.useMemo(() => {
+      const fn = (...args: unknown[]) => {
+        if (!mockUseRealDebounce) {
+          return callbackRef.current(...args);
+        }
+        if (timerRef.current !== null) {
+          clearTimeout(timerRef.current);
+        }
+        timerRef.current = setTimeout(() => {
+          timerRef.current = null;
+          void callbackRef.current(...args);
+        }, wait ?? 0);
+        return undefined;
+      };
+      fn.cancel = () => {
+        if (timerRef.current !== null) {
+          clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
+      };
+      return fn;
+    }, [wait]);
+  },
 }));
 jest.mock('react-native-reanimated', () => ({
   useSharedValue: (value: string) =>
@@ -135,20 +166,31 @@ jest.mock('@onekeyhq/components', () => {
       value: string;
       onChangeText: (value: string) => void;
       onSearchTextChange: (value: string) => void;
-    }) => (
-      <input
-        aria-label="Search"
-        value={value}
-        onChange={(event) => {
-          onChangeText(event.target.value);
-          // Like the native search bar, which drops the spaces of an IME.
-          onSearchTextChange(event.target.value.replaceAll('\u2006', ''));
-        }}
-        onCompositionEnd={(event) => {
-          onSearchTextChange((event.target as HTMLInputElement).value);
-        }}
-      />
-    ),
+    }) => {
+      const React = jest.requireActual<typeof import('react')>('react');
+      const isComposingRef = React.useRef(false);
+      return (
+        <input
+          aria-label="Search"
+          value={value}
+          onCompositionStart={() => {
+            isComposingRef.current = true;
+          }}
+          onChange={(event) => {
+            onChangeText(event.target.value);
+            if (!mockIsNative && isComposingRef.current) {
+              return;
+            }
+            // Like the native search bar, which drops the spaces of an IME.
+            onSearchTextChange(event.target.value.replaceAll('\u2006', ''));
+          }}
+          onCompositionEnd={(event) => {
+            isComposingRef.current = false;
+            onSearchTextChange((event.target as HTMLInputElement).value);
+          }}
+        />
+      );
+    },
     TabBar: ({
       tabNames,
       onTabPress,
@@ -354,7 +396,7 @@ jest.mock(
     MarketSearchShowMoreButton: () => null,
     MarketSearchStockSection: () => null,
     MarketSearchTokenSection: () => null,
-    SearchResultsSkeleton: () => null,
+    SearchResultsSkeleton: () => <div data-testid="search-results-skeleton" />,
   }),
 );
 jest.mock(
@@ -469,6 +511,7 @@ async function search(filterTypes?: EUniversalSearchType[]) {
 }
 
 beforeEach(() => {
+  mockUseRealDebounce = false;
   mockGtMd = true;
   mockIsNative = false;
   mockBodyWidth = 0;
@@ -897,6 +940,71 @@ describe('search text', () => {
     );
     expect((input as HTMLInputElement).value).toBe('比特币');
     expect(mockHelpCenterSearch).toHaveBeenCalledWith({ input: '比特币' });
+  });
+
+  it('does not revert controlled input when IME composition starts before a previous debounce fires', () => {
+    jest.useFakeTimers();
+    mockUseRealDebounce = true;
+    try {
+      render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
+      const input = screen.getByRole('textbox', { name: 'Search' });
+
+      fireEvent.change(input, { target: { value: 'eth' } });
+      act(() => {
+        jest.advanceTimersByTime(100);
+      });
+
+      // Start IME composition: SearchBar only fires onChangeText while composing.
+      fireEvent.compositionStart(input);
+      fireEvent.change(input, { target: { value: 'ethbi' } });
+
+      // Advance past the original 500ms debounce window.
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+
+      expect((input as HTMLInputElement).value).toBe('ethbi');
+      expect(mockSearch).not.toHaveBeenCalled();
+      expect(mockHelpCenterSearch).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('resets loading state cleanly when rejected text arrives via compositionend alone', () => {
+    jest.useFakeTimers();
+    mockUseRealDebounce = true;
+    try {
+      render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
+      const input = screen.getByRole('textbox', { name: 'Search' });
+
+      // Enter loading state during active IME composition.
+      fireEvent.change(input, { target: { value: 'eth' } });
+      act(() => {
+        jest.advanceTimersByTime(100);
+      });
+      fireEvent.compositionStart(input);
+      fireEvent.change(input, { target: { value: 'ethbi' } });
+      expect(screen.getByTestId('search-results-skeleton')).toBeTruthy();
+
+      // Commit rejected text via compositionend alone (no subsequent change).
+      fireEvent.compositionEnd(input, {
+        target: { value: 'apple apple apple apple apple' },
+      });
+
+      expect((input as HTMLInputElement).value).toBe(
+        'apple apple apple apple apple',
+      );
+      expect(screen.queryByTestId('search-results-skeleton')).toBeNull();
+      expect(screen.getByText(ETranslations.global_no_results)).toBeTruthy();
+
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      expectNothingSent();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it.each([

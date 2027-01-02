@@ -36,13 +36,15 @@ const WORDS =
 // into short runs of letters too.
 const WORD_SEPARATORS =
   /[^0-9a-z\u00df-\u024f\uac00-\ud7a3\u3041-\u3096\u3400-\u9fff]+/;
-// Latin word lists reach 9 letters (Italian BIP39) and up to 12 in other lists.
+// Nine letters only with a final vowel, as on the Italian BIP39 list (all
+// other NFKC BIP39 Latin lists and SLIP-39 are 3-8 letters).
 const SHORT_WORD =
-  /^(?:[a-z\u00df-\u024f]{3,12}|[\uac00-\ud7a3\u3041-\u3096]{2,8})$/;
+  /^(?:[a-z\u00df-\u024f]{3,8}|[a-z]{8}[aeio]|[\uac00-\ud7a3\u3041-\u3096]{2,8})$/;
 // Closed-class prose function words (articles, pronouns, auxiliaries,
-// prepositions, conjunctions) with zero overlap against non-English BIP39 lists,
-// preventing natural-language questions from matching the generic word-length
-// window heuristic. English BIP39 is matched directly via `listWords`.
+// prepositions, conjunctions, adverbs) with zero overlap against all
+// non-English BIP39 lists and SLIP-39, preventing natural-language questions
+// from matching the generic word-length window heuristic. English BIP39 is
+// matched directly via `listWords`.
 // cspell:ignore dont cant wont doesnt didnt isnt arent cómo para como unos unas
 // cspell:ignore desde hacia esta estos estas puede puedo pueden está están
 // cspell:ignore tiene tienen todos della delle dello degli dalla nella mio mia
@@ -68,7 +70,9 @@ const PROSE_STOP_WORDS = new Set([
   'been',
   'would',
   'could',
-  'should',
+  'might',
+  'must',
+  'shall',
   'why',
   'how',
   'which',
@@ -85,6 +89,46 @@ const PROSE_STOP_WORDS = new Set([
   'but',
   'are',
   'our',
+  'across',
+  'like',
+  'about',
+  'above',
+  'below',
+  'under',
+  'over',
+  'among',
+  'around',
+  'onto',
+  'upon',
+  'toward',
+  'towards',
+  'until',
+  'unless',
+  'although',
+  'though',
+  'however',
+  'instead',
+  'whether',
+  'neither',
+  'every',
+  'other',
+  'another',
+  'several',
+  'still',
+  'never',
+  'also',
+  'only',
+  'just',
+  'even',
+  'more',
+  'most',
+  'such',
+  'then',
+  'here',
+  'once',
+  'well',
+  'ever',
+  'outside',
   'after',
   'without',
   'through',
@@ -93,20 +137,16 @@ const PROSE_STOP_WORDS = new Set([
   'some',
   'many',
   'each',
-  'both',
   'while',
   'since',
   'during',
   'against',
   'within',
-  'being',
   'having',
   'using',
   'trying',
   'getting',
-  'that',
   'this',
-  'have',
   'will',
   'what',
   'when',
