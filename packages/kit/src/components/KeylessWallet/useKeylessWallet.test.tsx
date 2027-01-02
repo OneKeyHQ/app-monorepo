@@ -274,6 +274,7 @@ describe('Keyless sign-in after creating is turned off', () => {
       refreshToken: 'refresh-token',
     });
     expect(mockApiOAuthLogin).toHaveBeenCalledWith({ accessToken });
+    expect(mockRollbackSession).not.toHaveBeenCalled();
     // The wallet is looked up before anything is stored.
     expect(mockIsCreatedOnServer.mock.invocationCallOrder[0]).toBeLessThan(
       mockPersistKeylessOAuthSession.mock.invocationCallOrder[0],
@@ -307,6 +308,7 @@ describe('Keyless sign-in after creating is turned off', () => {
     expect(mockShowSessionConflictDialog).not.toHaveBeenCalled();
     expect(mockPersistKeylessOAuthSession).toHaveBeenCalledTimes(1);
     expect(mockApiOAuthLogin).not.toHaveBeenCalled();
+    expect(mockRollbackSession).not.toHaveBeenCalled();
     expect(mockNavigate).toHaveBeenCalledTimes(1);
   });
 
@@ -445,6 +447,62 @@ describe('Keyless sign-in after creating is turned off', () => {
     expectNothingStored();
   });
 
+  it('rolls back if recovery retires while reading local user info before login', async () => {
+    const lookup = Promise.withResolvers<unknown>();
+    mockGetLocalUserInfo.mockReturnValueOnce(lookup.promise);
+    mockSignIn('alex@example.com');
+    const { startSignIn } = setup();
+    const pending = startSignIn(Google);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(
+      mockPersistKeylessOAuthSession.mock.invocationCallOrder[0],
+    ).toBeLessThan(mockGetLocalUserInfo.mock.invocationCallOrder[0]);
+    mockRetired = true;
+    await act(async () => {
+      lookup.resolve({ isLoggedIn: false, isLoggedInOnServer: false });
+      await expect(pending).rejects.toThrow(ETranslations.global_not_available);
+    });
+    expect(mockRollbackSession).toHaveBeenCalledTimes(1);
+    expect(mockRollbackSession).toHaveBeenCalledWith({
+      rollbackHandle: 'rollback-handle',
+    });
+    expect(mockApiOAuthLogin).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it.each(['login', 'reauthentication'])(
+    'preserves the local user lookup error even if rollback fails during %s',
+    async (operation) => {
+      if (operation === 'reauthentication') {
+        mockAccess = ACTIVE;
+        mockPrepare.mockResolvedValue({
+          status:
+            EKeylessCreateWithOneKeyIdPrepareStatus.NeedOneKeyIdOAuthReauth,
+        });
+        mockGetLocalUserInfo.mockResolvedValueOnce({
+          isLoggedIn: true,
+          onekeyUserId: 'current',
+        });
+        mockIsIdentityBound.mockResolvedValue(true);
+      }
+      const error = new Error('Local user lookup failed');
+      mockGetLocalUserInfo.mockRejectedValueOnce(error);
+      mockRollbackSession.mockRejectedValueOnce(new Error('Rollback failed'));
+      mockSignIn('alex@example.com');
+      const { signIn } = setup();
+
+      await expect(signIn(Google)).rejects.toBe(error);
+      expect(mockRollbackSession).toHaveBeenCalledTimes(1);
+      expect(mockRollbackSession).toHaveBeenCalledWith({
+        rollbackHandle: 'rollback-handle',
+      });
+      expect(mockApiOAuthLogin).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    },
+  );
+
   it('discards the OAuth result if the page has just observed retirement', async () => {
     const login = Promise.withResolvers<unknown>();
     mockSignInWithSocialLogin.mockReturnValueOnce(login.promise);
@@ -565,9 +623,23 @@ describe('Keyless sign-in after creating is turned off', () => {
     const { signIn } = setup();
 
     await expect(signIn(Google)).rejects.toThrow('Unauthorized');
+    expect(mockRollbackSession).toHaveBeenCalledTimes(1);
     expect(mockRollbackSession).toHaveBeenCalledWith({
       rollbackHandle: 'rollback-handle',
     });
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the session for a retry after a transient login failure', async () => {
+    const error = Object.assign(new Error('Unavailable'), {
+      httpStatusCode: 503,
+    });
+    mockApiOAuthLogin.mockRejectedValueOnce(error);
+    mockSignIn('alex@example.com');
+    const { signIn } = setup();
+
+    await expect(signIn(Google)).rejects.toBe(error);
+    expect(mockRollbackSession).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 

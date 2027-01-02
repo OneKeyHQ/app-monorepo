@@ -349,6 +349,18 @@ function getEmailFromOAuthAccessToken(accessToken: string) {
     ?.email;
 }
 
+async function rollbackKeylessSessionSafely(
+  rollbackHandle: IKeylessOAuthSessionRollbackHandle,
+) {
+  try {
+    await backgroundApiProxy.servicePrime.rollbackProvisionalKeylessOAuthSession(
+      { rollbackHandle },
+    );
+  } catch {
+    // A cleanup failure must not replace the original sign-in error.
+  }
+}
+
 async function loginOneKeyIdWithPersistedKeylessSession({
   accessToken,
   rollbackHandle,
@@ -360,9 +372,7 @@ async function loginOneKeyIdWithPersistedKeylessSession({
     await backgroundApiProxy.servicePrime.apiOAuthLogin({ accessToken });
   } catch (error) {
     if (shouldClearKeylessOAuthSessionAfterError(error)) {
-      await backgroundApiProxy.servicePrime.rollbackProvisionalKeylessOAuthSession(
-        { rollbackHandle },
-      );
+      await rollbackKeylessSessionSafely(rollbackHandle);
     }
     throw error;
   }
@@ -953,9 +963,18 @@ export function useKeylessWallet() {
           refreshToken,
           beforeCommit: assertRecoveryAllowed,
         });
-      const oneKeyIdInfo = await servicePrime.getLocalUserInfo();
-      if (!oneKeyIdInfo.isLoggedIn || !oneKeyIdInfo.isLoggedInOnServer) {
-        await assertRecoveryAllowed();
+      let needsLogin: boolean;
+      try {
+        const { isLoggedIn, isLoggedInOnServer } =
+          await servicePrime.getLocalUserInfo();
+        needsLogin = !isLoggedIn || !isLoggedInOnServer;
+        if (needsLogin) await assertRecoveryAllowed();
+      } catch (error) {
+        await rollbackKeylessSessionSafely(rollbackHandle);
+        throw error;
+      }
+      // Once login starts, only the login helper decides whether to roll back.
+      if (needsLogin) {
         await loginOneKeyIdWithPersistedKeylessSession({
           accessToken,
           rollbackHandle,
@@ -1057,8 +1076,8 @@ export function useKeylessWallet() {
         accessToken,
         refreshToken,
       });
-      if (promoteLegacySession) {
-        try {
+      try {
+        if (promoteLegacySession) {
           // The profile + subject check above proves this provider identity is
           // already owned by the current OneKey ID. The background promotion
           // rechecks that invariant under the identity lifecycle lock before
@@ -1070,29 +1089,27 @@ export function useKeylessWallet() {
               expectedOnekeyUserId,
             },
           );
-        } catch (error) {
-          if (shouldClearKeylessOAuthSessionAfterError(error)) {
-            await backgroundApiProxy.servicePrime.rollbackProvisionalKeylessOAuthSession(
-              { rollbackHandle },
+        } else {
+          // The current OneKey ID already uses the shared Keyless OAuth slot.
+          // The profile check above proves this is the same bound identity, so
+          // persisting the fresh session is sufficient; calling apiOAuthLogin
+          // again would be rejected by the already-logged-in guard.
+          const { isLoggedIn: isStillLoggedIn, onekeyUserId } =
+            await backgroundApiProxy.servicePrime.getLocalUserInfo();
+          if (!isStillLoggedIn || onekeyUserId !== expectedOnekeyUserId) {
+            throw new OneKeyLocalError(
+              'OneKey ID login changed during OAuth reauthentication. Please try again.',
             );
           }
-          throw error;
         }
-      } else {
-        // The current OneKey ID already uses the shared Keyless OAuth slot.
-        // The profile check above proves this is the same bound identity, so
-        // persisting the fresh session is sufficient; calling apiOAuthLogin
-        // again would be rejected by the already-logged-in guard.
-        const { isLoggedIn: isStillLoggedIn, onekeyUserId } =
-          await backgroundApiProxy.servicePrime.getLocalUserInfo();
-        if (!isStillLoggedIn || onekeyUserId !== expectedOnekeyUserId) {
-          await backgroundApiProxy.servicePrime.rollbackProvisionalKeylessOAuthSession(
-            { rollbackHandle },
-          );
-          throw new OneKeyLocalError(
-            'OneKey ID login changed during OAuth reauthentication. Please try again.',
-          );
+      } catch (error) {
+        if (
+          !promoteLegacySession ||
+          shouldClearKeylessOAuthSessionAfterError(error)
+        ) {
+          await rollbackKeylessSessionSafely(rollbackHandle);
         }
+        throw error;
       }
 
       await checkKeylessWalletCreatedOnServer({
