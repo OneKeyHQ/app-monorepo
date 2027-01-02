@@ -14,6 +14,7 @@ const mockClose = jest.fn(async () => undefined);
 const mockSuccessDialog = jest.fn();
 let mockContent: ReactElement;
 
+const mockRecordRecent = jest.fn<void, [string]>();
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
@@ -102,6 +103,14 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({ pushModal: mockPushModal }),
 }));
+jest.mock(
+  '@onekeyhq/kit/src/views/RecentFeatures/utils/recordRecentFeature',
+  () => ({
+    recordRecentFeature: (id: string) => {
+      mockRecordRecent(id);
+    },
+  }),
+);
 jest.mock('./RedemptionSuccessDialog', () => ({
   showRedemptionSuccessDialog: (params: unknown) => {
     mockSuccessDialog(params);
@@ -145,6 +154,10 @@ beforeEach(() => {
   jest.clearAllMocks();
   showRedemptionCenterDialog();
   render(mockContent);
+});
+
+it('notes itself as a recent feature, as it has no page', () => {
+  expect(mockRecordRecent.mock.calls).toEqual([['redeem']]);
 });
 
 describe('changing the code while the previous one is checked', () => {

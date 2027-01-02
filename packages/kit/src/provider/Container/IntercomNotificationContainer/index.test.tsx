@@ -58,6 +58,12 @@ const mockToast = jest.fn((_props: IToastNotificationProps) => ({
 const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
 
 jest.mock('react-intl', () => ({ useIntl: () => mockIntl }));
+jest.mock(
+  '@onekeyhq/kit/src/views/RecentFeatures/utils/recordRecentFeature',
+  () => ({
+    recordRecentFeature: jest.fn(),
+  }),
+);
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     notification: { support: { supportReplyBranch: jest.fn() } },

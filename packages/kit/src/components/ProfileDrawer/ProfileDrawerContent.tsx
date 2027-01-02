@@ -27,7 +27,6 @@ import {
 } from '@onekeyhq/shared/src/routes';
 import { EModalNotificationsRoutes } from '@onekeyhq/shared/src/routes/notifications';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
-import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
@@ -36,8 +35,11 @@ import { useOnLock } from '../../hooks/useOnLock';
 import { useReferFriends } from '../../hooks/useReferFriends';
 import { useActiveAccount } from '../../states/jotai/contexts/accountSelector';
 import { useHomeTokenListSnapshot } from '../../states/jotai/contexts/tokenList/cells';
+import { isTravelModeActive } from '../../utils/isTravelModeActive';
 import { useDeviceManagerNavigation } from '../../views/DeviceManagement/hooks/useDeviceManagerNavigation';
 import { showIntercom } from '../../views/Intercom/client';
+import { useRecentFeaturesEntry } from '../../views/RecentFeatures/hooks/useRecentFeaturesEntry';
+import { recordRecentFeature } from '../../views/RecentFeatures/utils/recordRecentFeature';
 import useScanQrCodeLazy from '../../views/ScanQrCode/hooks/useScanQrCodeLazy';
 import { AccountAvatar } from '../AccountAvatar';
 import { useAccountSelectorTrigger } from '../AccountSelector/hooks/useAccountSelectorTrigger';
@@ -109,12 +111,6 @@ function labelNudge(text: string) {
   return CJK_LABEL_NUDGE && CJK_PATTERN.test(text) ? CJK_LABEL_NUDGE : 0;
 }
 
-function isTravelModeActive() {
-  return (
-    travelModeManager.getRuntimeEnvironmentSync().profile.kind === 'travel-mode'
-  );
-}
-
 const FOCUS_RING = {
   outlineColor: '$focusRing',
   outlineStyle: 'solid',
@@ -151,6 +147,7 @@ function DrawerRow({
   ariaNote,
   disabled,
   ignorePress,
+  skipLog,
   loading,
   subdued = false,
   testID,
@@ -168,6 +165,8 @@ function DrawerRow({
   // Looks and presses as usual but does nothing, like the More menu's
   // entries in travel mode.
   ignorePress?: boolean;
+  // Opens as usual, but the press is not reported.
+  skipLog?: boolean;
   // A spinner at the row's end while the entry is still on its way.
   loading?: boolean;
   subdued?: boolean;
@@ -176,13 +175,24 @@ function DrawerRow({
   const hadMark = !!badge;
   const handlePress = useCallback(() => {
     if (disabled || ignorePress || loading) return;
-    defaultLogger.ui.button.click({ trackId: trackID });
-    defaultLogger.wallet.profileDrawer.profileDrawerItemClicked({
-      item,
-      hadMark,
-    });
+    if (!skipLog) {
+      defaultLogger.ui.button.click({ trackId: trackID });
+      defaultLogger.wallet.profileDrawer.profileDrawerItemClicked({
+        item,
+        hadMark,
+      });
+    }
     onPress();
-  }, [disabled, hadMark, ignorePress, item, loading, onPress, trackID]);
+  }, [
+    disabled,
+    hadMark,
+    ignorePress,
+    item,
+    loading,
+    onPress,
+    skipLog,
+    trackID,
+  ]);
   return (
     <XStack
       testID={testID}
@@ -311,6 +321,7 @@ function DrawerScanButton() {
       hadMark: false,
     });
     closeProfileDrawer();
+    recordRecentFeature('scan');
     void scanQrCode.start({
       handlers: scanQrCode.PARSE_HANDLER_NAMES.all,
       autoExecuteParsedAction: true,
@@ -624,6 +635,7 @@ function ProfileDrawerBody() {
   const { pushToDeviceList } = useDeviceManagerNavigation();
   // Hidden in review builds, as on the More page.
   const showRedeem = useReviewControl();
+  const recentFeatures = useRecentFeaturesEntry();
   const {
     activeAccount: { network },
   } = useActiveAccount({ num: 0 });
@@ -662,6 +674,10 @@ function ProfileDrawerBody() {
         closeProfileDrawer();
         void pushToDeviceList();
       },
+      recentFeatures: () => {
+        closeProfileDrawer();
+        recentFeatures?.open();
+      },
       prime: () => {
         closeProfileDrawer();
         navigation.pushFullModal(EModalRoutes.PrimeModal, {
@@ -699,7 +715,13 @@ function ProfileDrawerBody() {
         void showIntercom();
       },
     }),
-    [navigation, network?.id, pushToDeviceList, toReferFriendsPage],
+    [
+      navigation,
+      network?.id,
+      pushToDeviceList,
+      recentFeatures,
+      toReferFriendsPage,
+    ],
   );
 
   return (
@@ -793,11 +815,24 @@ function ProfileDrawerBody() {
           <DrawerRow
             testID="profile-drawer-redeem"
             icon="TicketOutline"
-            label={intl.formatMessage({ id: ETranslations.global_redeem })}
+            label={intl.formatMessage({
+              id: ETranslations.redemption_btc_label_code,
+            })}
             item="redeem"
             trackID="wallet-redeem"
             onPress={handlers.redeem}
             ignorePress={isTravelMode}
+          />
+        ) : null}
+        {recentFeatures ? (
+          <DrawerRow
+            testID="profile-drawer-recent-features"
+            icon={recentFeatures.icon}
+            label={recentFeatures.label}
+            item="recent"
+            trackID="wallet-recent-features"
+            onPress={handlers.recentFeatures}
+            skipLog={isTravelMode}
           />
         ) : null}
         <Stack flexGrow={1} minHeight="$6" />

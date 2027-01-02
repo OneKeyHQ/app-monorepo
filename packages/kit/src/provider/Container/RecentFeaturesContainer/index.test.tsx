@@ -1,0 +1,141 @@
+/** @jest-environment jsdom */
+
+import { RecentFeaturesContainer } from '.';
+
+import { act, render } from '@testing-library/react';
+
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
+
+const FAKE_PHRASE = 'apple banana cherry';
+
+const mockRecord = jest.fn();
+let mockRouterChange: ((state: unknown) => void) | undefined;
+let mockTravelMode = false;
+
+jest.mock('@onekeyhq/components', () => ({
+  useOnRouterChange: (callback: (state: unknown) => void) => {
+    mockRouterChange = callback;
+  },
+}));
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceSetting: {
+      recordRecentFeature: (params: unknown) => mockRecord(params) as unknown,
+    },
+  },
+}));
+jest.mock('@onekeyhq/kit/src/utils/isTravelModeActive', () => ({
+  isTravelModeActive: () => mockTravelMode,
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isExtension: false },
+}));
+const mockLog = jest.fn();
+jest.mock('@onekeyhq/shared/src/logger/logger', () => {
+  const create = (): unknown =>
+    new Proxy((...args: unknown[]) => mockLog(...args) as unknown, {
+      get: () => create(),
+    });
+  return { defaultLogger: create() };
+});
+
+const TABS = [ETabRoutes.Home, ETabRoutes.DeviceManagement];
+const onTab = (tab: ETabRoutes, params?: object) => ({
+  index: 0,
+  routes: [
+    {
+      key: 'main',
+      name: ERootRoutes.Main,
+      state: {
+        index: TABS.indexOf(tab),
+        routes: TABS.map((name) => ({ key: name, name, params })),
+      },
+    },
+  ],
+});
+const go = (state: unknown) => act(() => mockRouterChange?.(state));
+describe('RecentFeaturesContainer', () => {
+  const consoleSpies = (['log', 'warn', 'error', 'info'] as const).map(
+    (method) => jest.spyOn(console, method).mockImplementation(() => undefined),
+  );
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockRecord.mockResolvedValue(undefined);
+    mockRouterChange = undefined;
+    mockTravelMode = false;
+    Object.assign(platformEnv, { isExtension: false });
+  });
+  afterAll(() => consoleSpies.forEach((spy) => spy.mockRestore()));
+
+  it('sends the id of an opened feature and nothing else', () => {
+    render(<RecentFeaturesContainer />);
+    go(onTab(ETabRoutes.Home));
+    go(onTab(ETabRoutes.DeviceManagement, { mnemonic: FAKE_PHRASE }));
+    expect(mockRecord.mock.calls).toEqual([
+      [{ id: 'device', supersedes: undefined }],
+    ]);
+  });
+
+  it('never calls the background in travel mode', () => {
+    mockTravelMode = true;
+    render(<RecentFeaturesContainer />);
+    go(onTab(ETabRoutes.Home));
+    go(onTab(ETabRoutes.DeviceManagement));
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  it('does not listen in the extension', () => {
+    Object.assign(platformEnv, { isExtension: true });
+    render(<RecentFeaturesContainer />);
+    expect(mockRouterChange).toBeUndefined();
+  });
+
+  it('swallows a refusal from the background', async () => {
+    const onUnhandled = jest.fn();
+    process.on('unhandledRejection', onUnhandled);
+    mockRecord.mockRejectedValue(new Error('Unknown error'));
+    render(<RecentFeaturesContainer />);
+    go(onTab(ETabRoutes.Home));
+    expect(() => go(onTab(ETabRoutes.DeviceManagement))).not.toThrow();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    process.off('unhandledRejection', onUnhandled);
+    expect(mockRecord).toHaveBeenCalledTimes(1);
+    expect(onUnhandled).not.toHaveBeenCalled();
+  });
+
+  it('leaks nothing from the params, even when reading the state fails', () => {
+    render(<RecentFeaturesContainer />);
+    go(onTab(ETabRoutes.Home));
+    const broken = {
+      index: 1,
+      routes: [
+        { key: 'main', name: ERootRoutes.Main },
+        {
+          key: 'm1',
+          name: ERootRoutes.Modal,
+          params: { mnemonic: FAKE_PHRASE },
+          get state(): never {
+            throw new OneKeyLocalError(FAKE_PHRASE);
+          },
+        },
+      ],
+    };
+    expect(() => go(broken)).not.toThrow();
+    go(onTab(ETabRoutes.DeviceManagement, { mnemonic: FAKE_PHRASE }));
+
+    expect(defaultLogger).toBeDefined();
+    const seen = [mockRecord, mockLog, ...consoleSpies].map(
+      (fn) => fn.mock.calls,
+    );
+    expect(JSON.stringify(seen)).not.toContain('banana');
+    expect(mockLog).not.toHaveBeenCalled();
+  });
+});
