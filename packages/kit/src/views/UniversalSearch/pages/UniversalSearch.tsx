@@ -568,7 +568,10 @@ export function UniversalSearch({
 
   const searchInputRef = useRef<string>('');
   const getSearchInput = useCallback(() => searchInputRef.current, []);
-  const isInputRejectedRef = useRef(false);
+  // Store the rejected raw input string (rather than a boolean) so a Web/Desktop
+  // IME compositionend delivering a new committed value is not blocked by stale
+  // rejection state, while native composition-space stripping (\u2006) stays blocked.
+  const rejectedRawValueRef = useRef<string | null>(null);
   // The text whose lookup the user asked for, until the next change of it.
   const [lookedUpText, setLookedUpText] = useState('');
   const lookedUpTextRef = useRef('');
@@ -883,11 +886,23 @@ export function UniversalSearch({
     const input = val?.trim?.() || '';
     // Every request, event and saved search of this page starts below. The
     // search bar can pass other spaces here than to handleChangeText.
+    const rejectedRawValue = rejectedRawValueRef.current;
     if (
-      isInputRejectedRef.current ||
+      (rejectedRawValue !== null &&
+        (val === rejectedRawValue ||
+          val === rejectedRawValue.replaceAll('\u2006', ''))) ||
       !canUseSearchText(input, ESearchTextUse.Local)
     ) {
       return;
+    }
+    if (rejectedRawValue !== null) {
+      // A Web/Desktop IME compositionend can deliver a new committed value
+      // directly to onSearchTextChange without firing onChangeText again.
+      rejectedRawValueRef.current = null;
+      searchInputRef.current = input;
+      if (input) {
+        setSearchStatus(ESearchStatus.loading);
+      }
     }
     searchRunRef.current += 1;
     const run = searchRunRef.current;
@@ -1042,9 +1057,11 @@ export function UniversalSearch({
     (val: string) => {
       setSearchValue(val); // Update search value state immediately
       updateLookedUpText('');
-      isInputRejectedRef.current = !canUseSearchText(val, ESearchTextUse.Local);
-      if (isInputRejectedRef.current) {
+      const isRejected = !canUseSearchText(val, ESearchTextUse.Local);
+      rejectedRawValueRef.current = isRejected ? val : null;
+      if (isRejected) {
         // Drops the results of the text before it and shows "No results".
+        handleTextChange.cancel?.();
         searchInputRef.current = '';
         setSections([]);
         setStockQuery('');
@@ -1060,7 +1077,7 @@ export function UniversalSearch({
         setSearchStatus(ESearchStatus.init);
       }
     },
-    [updateLookedUpText],
+    [handleTextChange, updateLookedUpText],
   );
 
   const handleSearchTextFill = useCallback(

@@ -30,22 +30,30 @@ describe('VaultBase token search', () => {
     return { vault, post };
   }
 
-  it.each([WORD_LIST_TEXT, HEX_32, BASE58_64_BYTES])(
-    'requests nothing for %s',
-    async (keywords) => {
-      const { vault, post } = createVault();
-      await expect(
-        vault.fetchTokenDetails({ networkId: 'evm--1', keywords }),
-      ).resolves.toEqual({ data: { data: [] } });
-      expect(post).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    ['evm--1', WORD_LIST_TEXT],
+    ['evm--1', HEX_32],
+    ['evm--1', HEX_32.slice(2)],
+    ['evm--1', BASE58_64_BYTES],
+    ['onekeyall--0', HEX_32],
+    ['onekeyall--0', HEX_32.slice(2)],
+  ])('requests nothing on %s for %s', async (networkId, keywords) => {
+    const { vault, post } = createVault(networkId);
+    await expect(
+      vault.fetchTokenDetails({ networkId, keywords }),
+    ).resolves.toEqual({ data: { data: [] } });
+    expect(post).not.toHaveBeenCalled();
+  });
 
   it.each([
     { networkId: 'evm--1', keywords: 'usdt' },
+    {
+      networkId: 'evm--1',
+      keywords: '0xDeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD0000',
+    },
     { networkId: 'aptos--1', keywords: HEX_32 },
     { networkId: 'near--0', keywords: HEX_32.slice(2) },
-    { networkId: 'onekeyall--0', keywords: HEX_32 },
+    { networkId: 'ada--0', keywords: `00${'ab'.repeat(32)}` },
     // A contract that code supplies is not search text.
     { networkId: 'evm--1', contractList: [HEX_32] },
   ])('requests %j', async (params) => {

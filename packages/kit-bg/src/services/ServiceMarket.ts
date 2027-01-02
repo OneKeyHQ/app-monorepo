@@ -16,6 +16,10 @@ import {
   createTimeoutPromise,
   promiseAllSettledEnhanced,
 } from '@onekeyhq/shared/src/utils/promiseUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 import sortUtils from '@onekeyhq/shared/src/utils/sortUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
@@ -518,6 +522,9 @@ class ServiceMarket extends ServiceBase {
 
   @backgroundMethod()
   async searchToken(query: string) {
+    if (!canUseSearchText(query, ESearchTextUse.Name)) {
+      return [];
+    }
     const client = await this.getClient(EServiceEndpointEnum.Utility);
     const response = await client.get<{
       data: string[];
@@ -538,6 +545,9 @@ class ServiceMarket extends ServiceBase {
     query: string,
     options?: { autoHandleError?: boolean; resolveNativeAssetId?: boolean },
   ) {
+    if (!canUseSearchText(query, ESearchTextUse.Token)) {
+      return [];
+    }
     try {
       const client = await this.getClient(EServiceEndpointEnum.Utility);
       const response = await client.get<{

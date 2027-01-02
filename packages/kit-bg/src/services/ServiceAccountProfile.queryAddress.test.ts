@@ -484,3 +484,78 @@ describe('ServiceAccountProfile.queryAddress address book on a privacy chain', (
     ).not.toHaveBeenCalled();
   });
 });
+
+describe('ServiceAccountProfile.queryAddress name resolution guard', () => {
+  it.each([
+    'mykey.KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn',
+    'legal.winner.thank.year.wave.sausagge.worth.useful.legal.winner.thank.yellow',
+    `0x${'0'.repeat(63)}1.eth`,
+    `${'abandon '.repeat(11)}about`,
+  ])('skips domain resolution for unsearchable input %s', async (address) => {
+    const checkIsDomainName = jest.fn(async () => true);
+    const resolveDomainName = jest.fn(async () => null);
+    const resolveName = jest.fn(async () => ({
+      names: [{ subtype: 'ens', value: RECIPIENT }],
+    }));
+    mockGetChainOnlyVault.mockReset();
+    mockGetChainOnlyVault.mockResolvedValue({
+      checkIsDomainName,
+      resolveDomainName,
+    });
+    const { service, backgroundApi, validate } = makeService({
+      localValid: false,
+    });
+    (backgroundApi as Record<string, unknown>).serviceNameResolver = {
+      resolveName,
+    };
+    const pending = service.queryAddress({
+      networkId: NETWORK_ID,
+      address,
+      enableNameResolve: true,
+    });
+    await flushMicrotasks();
+    validate.resolve('invalid');
+    const result = await pending;
+
+    expect(result.validStatus).toBe('invalid');
+    expect(result.resolveAddress).toBeUndefined();
+    expect(checkIsDomainName).not.toHaveBeenCalled();
+    expect(resolveDomainName).not.toHaveBeenCalled();
+    expect(resolveName).not.toHaveBeenCalled();
+  });
+
+  it('resolves valid domain names normally', async () => {
+    const checkIsDomainName = jest.fn(async () => true);
+    const resolveDomainName = jest.fn(async () => null);
+    const resolveName = jest.fn(async () => ({
+      names: [{ subtype: 'ens', value: RECIPIENT }],
+    }));
+    mockGetChainOnlyVault.mockReset();
+    mockGetChainOnlyVault.mockResolvedValue({
+      checkIsDomainName,
+      resolveDomainName,
+    });
+    const { service, backgroundApi } = makeService({ localValid: false });
+    backgroundApi.serviceValidator.validateAddress
+      .mockReset()
+      .mockResolvedValueOnce('invalid')
+      .mockResolvedValueOnce('valid');
+    (backgroundApi as Record<string, unknown>).serviceNameResolver = {
+      resolveName,
+    };
+
+    const result = await service.queryAddress({
+      networkId: NETWORK_ID,
+      address: 'vitalik.eth',
+      enableNameResolve: true,
+    });
+
+    expect(checkIsDomainName).toHaveBeenCalledWith({ name: 'vitalik.eth' });
+    expect(resolveName).toHaveBeenCalledWith({
+      name: 'vitalik.eth',
+      networkId: NETWORK_ID,
+    });
+    expect(result.resolveAddress).toBe(RECIPIENT);
+    expect(result.validStatus).toBe('valid');
+  });
+});

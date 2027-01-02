@@ -237,7 +237,10 @@ export class Analytics {
       event.currentUrl = isWebRedemption
         ? `${origin}${pathname}`
         : // The page of an address is named without the address.
-          href.replace(/(\/url-account\/[^/?#]+\/|[?&]address=)[^?&#]+/g, '$1');
+          href.replace(
+            /(\/url-account\/(?:[^/?#]+\/)?|[?&]address=)[^?&#]+/g,
+            '$1',
+          );
     }
     const axios = await this.lazyAxios();
     await axios.post(TRACK_EVENT_PATH, {

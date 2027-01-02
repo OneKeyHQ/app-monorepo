@@ -934,4 +934,22 @@ describe('ServiceMarketV2 public stock APIs', () => {
       autoHandleError: false,
     });
   });
+
+  it.each([
+    `${'abandon '.repeat(11)}about`,
+    `0x${'0'.repeat(63)}1`,
+    `${'0'.repeat(63)}1`,
+    '4'.repeat(87),
+    'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn',
+  ])(
+    'blocks unsearchable query %s in searchMarketStocks without HTTP calls',
+    async (query) => {
+      const service = createService();
+      await expect(service.searchMarketStocks({ query })).resolves.toEqual({
+        items: [],
+        total: 0,
+      });
+      expect(mockGet).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -140,6 +140,9 @@ jest.mock('@onekeyhq/components', () => {
           // Like the native search bar, which drops the spaces of an IME.
           onSearchTextChange(event.target.value.replaceAll('\u2006', ''));
         }}
+        onCompositionEnd={(event) => {
+          onSearchTextChange((event.target as HTMLInputElement).value);
+        }}
       />
     ),
     TabBar: ({
@@ -868,10 +871,34 @@ describe('search text', () => {
     expect(mockUniversalSearchQuery).not.toHaveBeenCalled();
   });
 
+  it('recovers search after Web/Desktop IME compositionend commits valid text following rejected input', async () => {
+    mockHelpCenterSearch.mockImplementation(async () => ({
+      items: [helpCenterArticle],
+    }));
+    render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
+    const input = screen.getByRole('textbox', { name: 'Search' });
+    // Rejected pre-commit composition text sets rejectedRawValueRef.
+    fireEvent.change(input, {
+      target: { value: 'apple apple apple apple apple' },
+    });
+    await settle();
+    expectNothingSent();
+    expect(screen.getByText(ETranslations.global_no_results)).toBeTruthy();
+
+    // IME compositionend delivers a new valid committed string directly to
+    // onSearchTextChange without another onChangeText call.
+    fireEvent.compositionEnd(input, { target: { value: '比特币' } });
+    await waitFor(() =>
+      expect(screen.getByText('Backup article')).toBeTruthy(),
+    );
+    expect(mockHelpCenterSearch).toHaveBeenCalledWith({ input: '比特币' });
+  });
+
   it.each([
     'usdc',
     'Lido Staked Ether',
     '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    '0xDeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD0000',
     'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
     `https://etherscan.io/tx/${HEX_32}`,
     'app.uniswap.org',

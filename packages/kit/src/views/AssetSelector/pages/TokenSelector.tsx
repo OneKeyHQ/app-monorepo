@@ -70,6 +70,10 @@ import { EAssetSelectorRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { isEnabledNetworksInAllNetworks } from '@onekeyhq/shared/src/utils/networkUtils';
 import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
+import {
   swrCacheUtils,
   swrKeys,
 } from '@onekeyhq/shared/src/utils/swrCacheUtils';
@@ -104,6 +108,7 @@ import { HomeTokenListProviderMirrorWrapper } from '../../Home/components/HomeTo
 import { AssetSelectorTestIDs } from '../testIDs';
 import {
   resolveSearchTokenListForKeywords,
+  resolveTokenSelectorSearchRequest,
   shouldApplySearchResponse,
 } from '../utils/tokenSelectorSearchUtils';
 
@@ -1322,17 +1327,27 @@ function TokenSelector() {
             })
           : undefined;
         // Stripping success scopes to the named network in either mode. On
-        // failure, single-network cross mode widens to onekeyall (status quo),
+        // failure, single-network cross mode widens to onekeyall unless the
+        // input is a network-specific contract format for the current chain,
         // while all-networks mode keeps its own networkId (already onekeyall).
-        let result = await backgroundApiProxy.serviceToken.searchTokens({
-          accountId,
-          networkId:
-            crossNetworkQuery?.networkId ??
-            (crossNetworkSearchEnabled
-              ? getNetworkIdsMap().onekeyall
-              : networkId),
-          keywords: crossNetworkQuery?.keywords ?? keywords,
+        const resolvedSearchRequest = resolveTokenSelectorSearchRequest({
+          keywords,
+          networkId,
+          crossNetworkSearchEnabled,
+          crossNetworkQuery,
+          allNetworksId: getNetworkIdsMap().onekeyall,
         });
+        let result = canUseSearchText(
+          resolvedSearchRequest.keywords,
+          ESearchTextUse.Token,
+          resolvedSearchRequest.networkId,
+        )
+          ? await backgroundApiProxy.serviceToken.searchTokens({
+              accountId,
+              networkId: resolvedSearchRequest.networkId,
+              keywords: resolvedSearchRequest.keywords,
+            })
+          : [];
         if (othersAccountForNetworkFilter) {
           result = filterTokensByAccountNetworkCompatibility({
             tokens: result,

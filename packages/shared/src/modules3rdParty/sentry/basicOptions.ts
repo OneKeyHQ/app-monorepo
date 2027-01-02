@@ -145,6 +145,10 @@ export interface ISentrySanitizableEvent {
     message?: string;
     data?: Record<string, unknown>;
   }[];
+  request?: {
+    url?: string;
+    query_string?: unknown;
+  };
 }
 
 export const sanitizeNavigationBreadcrumbsForLocalLog = (
@@ -203,6 +207,16 @@ const REQUEST_BREADCRUMB_CATEGORIES = new Set(['fetch', 'xhr', 'http']);
 // 32 bytes in hex and 64 bytes in base58.
 const LONG_VALUES =
   /\b(?:0x[0-9a-f]{41,64}|[0-9a-f]{64}|[1-9A-HJ-NP-Za-km-z]{85,88})\b/gi;
+const URL_ACCOUNT_PATH_ADDRESS = /(\/url-account\/(?:[^/?#]+\/)?)[^/?#]+/gi;
+
+// Scrub query strings, fragments, /url-account address segments, and long
+// encoded values from event.request.url.
+export const sanitizeRequestUrl = (url: string): string => {
+  const [urlWithoutQuery] = url.split(/[?#]/);
+  return urlWithoutQuery
+    .replace(URL_ACCOUNT_PATH_ADDRESS, '$1****')
+    .replace(LONG_VALUES, '****');
+};
 
 // A request is named without its query, and a page without a long value in its
 // path.
@@ -427,6 +441,14 @@ export const sanitizeSentryEvent = <T extends ISentrySanitizableEvent>(
   if (shouldSkipSentry) {
     return null;
   }
+  if (event.request) {
+    if (typeof event.request.url === 'string') {
+      event.request.url = sanitizeRequestUrl(event.request.url);
+    }
+    if ('query_string' in event.request) {
+      delete event.request.query_string;
+    }
+  }
   // Filter out duplicate error messages and Lightning invoice decode URLs
   if (Array.isArray(event.breadcrumbs)) {
     event.breadcrumbs = event.breadcrumbs
@@ -460,6 +482,8 @@ export const buildBasicOptions = ({
     tracesSampleRate: 0,
     profilesSampleRate: 0,
     beforeSend: (event, hint) => sanitizeSentryEvent(event, onError, hint),
+    beforeBreadcrumb: (breadcrumb) =>
+      sanitizeBreadcrumbUrls(sanitizeSensitiveNavigationBreadcrumb(breadcrumb)),
   }) satisfies BrowserOptions;
 
 type ISentryTransportBuilder = Pick<

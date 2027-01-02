@@ -69,9 +69,16 @@ class ServiceValidator extends ServiceBase {
           return 'invalid';
         }
       } catch {
+        // Guard server fallback when local validation throws unexpectedly so
+        // unsearchable text is not forwarded to the remote endpoint.
+        if (!canUseSearchText(address, ESearchTextUse.Address)) {
+          return 'invalid';
+        }
         // The check itself failed and says nothing about the address: the server
         // is asked, and the check runs again below.
       }
+    } else if (!canUseSearchText(address, ESearchTextUse.Address)) {
+      return 'invalid';
     }
     try {
       const isCustomNetwork =

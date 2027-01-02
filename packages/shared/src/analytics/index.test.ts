@@ -350,6 +350,18 @@ describe('Analytics redemption URL privacy', () => {
       'https://app.onekey.so/url-account/aptos/?ref=email',
     ],
     [
+      `https://app.onekey.so/url-account/0x${'ab'.repeat(32)}?ref=email`,
+      'https://app.onekey.so/url-account/?ref=email',
+    ],
+    [
+      'https://app.onekey.so/url-account/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+      'https://app.onekey.so/url-account/',
+    ],
+    [
+      `https://app.onekey.so/url-account/0x${'ab'.repeat(32)}/?ref=email`,
+      'https://app.onekey.so/url-account/?ref=email',
+    ],
+    [
       `https://app.onekey.so/main/page?address=0x${'ab'.repeat(32)}&networkId=aptos`,
       'https://app.onekey.so/main/page?address=&networkId=aptos',
     ],

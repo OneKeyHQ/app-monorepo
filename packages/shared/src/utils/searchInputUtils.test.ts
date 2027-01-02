@@ -7,6 +7,7 @@ import {
   ESearchTextUse,
   canUseSearchText,
   isLookedUpOnRequest,
+  isNetworkScopedTokenContract,
 } from './searchInputUtils';
 
 /*
@@ -142,6 +143,26 @@ describe('canUseSearchText', () => {
     ['Korean', `${'가격 '.repeat(11)}가능`],
     ['decomposed Korean', `${'가격 '.repeat(11)}가능`.normalize('NFD')],
     ['Japanese', `${'あいこくしん　'.repeat(11)}あおぞら`],
+    [
+      'Italian with 9-letter words',
+      'avvolgere brillante cartolina cellulare centesimo costruire domenica elegante famiglia generale iniziale lontano',
+    ],
+    [
+      'Italian with label and connector word',
+      'my words: avvolgere brillante cartolina cellulare centesimo di costruire domenica elegante famiglia generale iniziale',
+    ],
+    [
+      'long 9-to-12-letter Latin word list',
+      'abbreviated affirmative alphabetical architecture broadcasting caterpillar celebrating challenging comfortable concentrate countryside destination',
+    ],
+    [
+      'dotted 12-word phrase with one typo',
+      'legal.winner.thank.year.wave.sausagge.worth.useful.legal.winner.thank.yellow',
+    ],
+    [
+      'URL path containing 12-word phrase with one typo',
+      'https://example.com/legal-winner-thank-year-wave-sausagge-worth-useful-legal-winner-thank-yellow',
+    ],
   ])('is true for a list with %s', (_, text) => {
     expect(isUnsearchableInput(text)).toBe(true);
   });
@@ -178,6 +199,20 @@ describe('canUseSearchText', () => {
       'hex of a JSON object',
       Buffer.from(JSON.stringify({ key: HEX_32 })).toString('hex'),
     ],
+    ['Cardano CIP-1852 ed25519_sk1', `ed25519_sk1${'q'.repeat(58)}`],
+    ['Cardano CIP-1852 ed25519e_sk1', `ed25519e_sk1${'q'.repeat(109)}`],
+    ['Cardano CIP-1852 root_xsk1', `root_xsk1${'q'.repeat(160)}`],
+    ['Cardano CIP-1852 acct_xsk1', `acct_xsk1${'q'.repeat(160)}`],
+    [
+      'BIP-38 encrypted key',
+      '6PRVWUbkzzsbcVac2qwfssoUJAN1Xhrg6bNk8J7Nzm5H7kxEbn2Nh2ZoGg',
+    ],
+    ['Base64 32-byte key', Buffer.from(HEX_32, 'hex').toString('base64')],
+    [
+      'Base64 64-byte key',
+      Buffer.from(`${HEX_32}${HEX_32}`, 'hex').toString('base64'),
+    ],
+    ['Base64 PKCS8 DER private key', `MC4CAQAwBQYDK2VwBCIE${'A'.repeat(44)}`],
   ];
 
   it.each(values)('is true for %s', (_, value) => {
@@ -240,7 +275,7 @@ describe('canUseSearchText', () => {
   });
 
   it.each([
-    [networkIds.onekeyall, true, true],
+    [networkIds.onekeyall, false, false],
     [networkIds.apt, true, false],
     ['starknet--mainnet', true, false],
     ['nervos--mainnet', true, false],
@@ -255,6 +290,10 @@ describe('canUseSearchText', () => {
     (networkId, prefixed, bare) => {
       expect(canUseSearchText(`0x${HEX_32}`, Token, networkId)).toBe(prefixed);
       expect(canUseSearchText(HEX_32, Token, networkId)).toBe(bare);
+      expect(isNetworkScopedTokenContract(`0x${HEX_32}`, networkId)).toBe(
+        prefixed,
+      );
+      expect(isNetworkScopedTokenContract(HEX_32, networkId)).toBe(bare);
       expect(canUseSearchText(BASE58_64_BYTES, Token, networkId)).toBe(false);
       expect(canUseSearchText('usdc', Token, networkId)).toBe(true);
       expect(canUseSearchText(PHRASE_12, Token, networkId)).toBe(false);
@@ -304,6 +343,55 @@ describe('canUseSearchText', () => {
       `${BASE58_64_BYTES.slice(0, 44)}\n${BASE58_64_BYTES.slice(44)}`,
     ],
     ['a key in a link', `https://example.com/?k=xprv${'9s21ZrQH'.repeat(13)}`],
+    [
+      'WIF as fake TLD',
+      'mykey.KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn',
+    ],
+    [
+      'WIF in link query',
+      'https://example.com/?k=KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn',
+    ],
+    ['Stellar key as fake TLD', `key.S${'A'.repeat(55)}`],
+    ['Stellar key in link query', `https://example.com/?k=S${'A'.repeat(55)}`],
+    ['64-hex as fake TLD', `key.${'ab'.repeat(32)}`],
+    ['64-hex as subdomain label', `0x${HEX_32}.eth`],
+    ['64-byte hex in link query', `https://example.com/?k=${'ab'.repeat(64)}`],
+    [
+      'JSON hex in link query',
+      `https://example.com/?k=${Buffer.from(JSON.stringify({ key: HEX_32 })).toString('hex')}`,
+    ],
+    [
+      'Base64 32-byte key in link query',
+      `https://example.com/?k=${Buffer.from(HEX_32, 'hex').toString('base64')}`,
+    ],
+    [
+      'PEM private key header',
+      '-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEI...\n-----END PRIVATE KEY-----',
+    ],
+    ['PEM EC private key footer', '-----END EC PRIVATE KEY-----'],
+    ['PEM PGP private key marker', '-----BEGIN PGP PRIVATE KEY BLOCK-----'],
+    [
+      'Substrate keystore JSON',
+      JSON.stringify({
+        encoded: 'c3Vic3RyYXRlLWtleXN0b3JlLXBheWxvYWQ=',
+        encoding: {
+          content: ['pkcs8', 'sr25519'],
+          type: ['scrypt', 'xsalsa20-poly1305'],
+          version: '3',
+        },
+        address: '5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY',
+      }),
+    ],
+    [
+      'Ethereum keystore JSON',
+      JSON.stringify({
+        version: 3,
+        crypto: {
+          ciphertext: 'ab'.repeat(32),
+          cipher: 'aes-128-ctr',
+        },
+      }),
+    ],
   ])('is true for %s', (_, text) => {
     expect(isUnsearchableInput(text)).toBe(true);
   });
@@ -318,6 +406,8 @@ describe('canUseSearchText', () => {
   it.each([
     ['numbers', `${'11 '.repeat(26)}${'Q'.repeat(65)}`],
     ['digits', '1'.repeat(40_000)],
+    ['lowercase letters', 'a'.repeat(40_000)],
+    ['uppercase letters', 'A'.repeat(40_000)],
   ])('checks a long text of %s in a short time', (_, text) => {
     const startedAt = performance.now();
     canUseSearchText(text, Token);
@@ -339,14 +429,25 @@ describe('canUseSearchText', () => {
     '1inch',
     // Addresses
     '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
-    `0x7b22${'0'.repeat(36)}`,
     '0xDeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD0000',
+    '0x0000DeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD',
+    '0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef',
+    '0x1add2bad3bed4cab5dad6face7fade8feed90000',
+    'ethereum 0xDeadDeAddeAddEAddeadDEaDDEAdDeaDDeAD0000',
+    `0x7b22${'0'.repeat(36)}`,
     '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa',
     'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
     'bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr',
     'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
     'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
     'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
+    'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id/sDs',
+    'UQBxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id-sDs',
+    // Uppercase 58-char Algorand Base32 address starting with 6P (must not match BIP-38)
+    `6P${'A'.repeat(56)}`,
+    // Cardano public keys (pk/xvk, not sk/xsk)
+    `ed25519_pk1${'q'.repeat(58)}`,
+    `root_xvk1${'q'.repeat(109)}`,
     // The same forms with letters only
     `EQ${'CxEmUtQJKFnGfaROTKOtlZbDiiXkCixRvNwIdsDs'.padEnd(46, 'Qz')}`,
     `G${'AAZITCRTYOJHCTJCAQSYCJWJHIAJTGKINERLBNVKOCCWN'.padEnd(55, 'QZ')}`,
@@ -370,6 +471,7 @@ describe('canUseSearchText', () => {
     'xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8',
     // Transaction hash in a link
     `https://etherscan.io/tx/0x${'ab'.repeat(32)}`,
+    `https://etherscan.io/search?q=0x${'ab'.repeat(32)}`,
     `https://solscan.io/tx/${BASE58_64_BYTES}`,
     `http://127.0.0.1:4000/tx/0x${'ab'.repeat(32)}`,
     `10.0.0.5/tx/${BASE58_64_BYTES}`,
@@ -379,8 +481,14 @@ describe('canUseSearchText', () => {
     'uniswap.org',
     'https://app.uniswap.org/swap?chain=mainnet',
     'https://medium.com/how-to-stake-your-first-coin-and-earn-more',
+    'https://xn--bcher-kva.example/path',
+    'https://example.com/?veryLongParameterNameThatIsExactly43CharsLongA=value',
     'localhost:3000',
     'vitalik.eth',
+    'vitalik.x',
+    // Long normal single words
+    'WrappedStakedEthereumToken',
+    'SuperLongMemeTokenNameForTesting',
     // Several words, in the list or not
     'how to stake eth',
     'how to buy bitcoin with credit card',
@@ -410,9 +518,14 @@ describe('canUseSearchText', () => {
     // Eight words of the list, but not in a text of eleven
     [...words.slice(0, 4), 'usdc', ...words.slice(4, 8)].join(' '),
     'cómo puedo recuperar el acceso a mi cuenta de la cartera',
+    'how to transfer usdt from ethereum mainnet to arbitrum one wallet safely',
+    'my hardware wallet screen is frozen when signing ethereum smart contract transaction',
+    'come trasferire ethereum dal portafoglio hardware al mio conto personale',
+    'comment transférer des jetons ethereum vers mon portefeuille matériel sécurisé',
     '비트코인 지갑 만드는 방법',
     'ビットコイン 価格',
     'как купить биткоин',
+    'как перевести биткоин с аппаратного кошелька на биржу без комиссии',
     '🚀 moon',
   ])('is false for %p', (text) => {
     expect(isUnsearchableInput(text)).toBe(false);

@@ -18,6 +18,10 @@ import {
 } from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { promiseAllSettledEnhanced } from '@onekeyhq/shared/src/utils/promiseUtils';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 import { parseTronAccountResources } from '@onekeyhq/shared/src/utils/tronResourceUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import { ERequestWalletTypeEnum } from '@onekeyhq/shared/types/account';
@@ -647,7 +651,7 @@ class ServiceAccountProfile extends ServiceBase {
         serviceValidator.validateAddress({ networkId, address }));
     }
 
-    if (enableNameResolve) {
+    if (enableNameResolve && canUseSearchText(address, ESearchTextUse.Name)) {
       const vault = await vaultFactory.getChainOnlyVault({ networkId });
       const isDomain = await vault.checkIsDomainName({ name: address });
       if (isDomain) {

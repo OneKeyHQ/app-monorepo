@@ -980,7 +980,7 @@ describe('ServiceSwap token search text', () => {
     globalThis.$onekeyIsInBackground = previousBackgroundScope;
   });
 
-  async function search(keywords: string, networkId = 'evm--1') {
+  async function search(keywords: string, networkId?: string) {
     const sent: unknown[] = [];
     const client = axios.create({
       adapter: async (config) => {
@@ -1009,21 +1009,37 @@ describe('ServiceSwap token search text', () => {
     return { sent, tokens };
   }
 
-  it.each([WORD_LIST_TEXT, HEX_32, BASE58_64_BYTES])(
-    'requests nothing for %s',
-    async (keywords) => {
-      await expect(search(keywords)).resolves.toEqual({ sent: [], tokens: [] });
-    },
-  );
+  it.each<[string, string | undefined]>([
+    [WORD_LIST_TEXT, 'evm--1'],
+    [HEX_32, 'evm--1'],
+    [HEX_32.slice(2), 'evm--1'],
+    [BASE58_64_BYTES, 'evm--1'],
+    [HEX_32, 'onekeyall--0'],
+    [HEX_32.slice(2), 'onekeyall--0'],
+    [HEX_32, undefined],
+    [HEX_32.slice(2), undefined],
+  ])('requests nothing for %s on %s', async (keywords, networkId) => {
+    await expect(search(keywords, networkId)).resolves.toEqual({
+      sent: [],
+      tokens: [],
+    });
+  });
 
-  it.each(['aptos--1', 'onekeyall--0'])(
-    'requests a contract of 32 bytes on %s',
-    async (networkId) => {
-      await expect(search(HEX_32, networkId)).resolves.toEqual({
-        sent: [HEX_32, HEX_32],
+  it.each<[string, string]>([
+    ['aptos--1', HEX_32],
+    ['starknet--mainnet', HEX_32],
+    ['near--0', HEX_32.slice(2)],
+    ['ada--0', `00${'ab'.repeat(32)}`],
+  ])(
+    'requests a network-scoped contract on %s for %s',
+    async (networkId, contract) => {
+      await expect(search(contract, networkId)).resolves.toEqual({
+        sent: [contract, contract],
         tokens: [],
       });
-      await expect(search(`privateKey:${HEX_32}`, networkId)).resolves.toEqual({
+      await expect(
+        search(`privateKey:${contract}`, networkId),
+      ).resolves.toEqual({
         sent: [],
         tokens: [],
       });
@@ -1032,7 +1048,7 @@ describe('ServiceSwap token search text', () => {
 
   it('requests an ordinary keyword', async () => {
     // One request for the list and one for the wallet's own tokens.
-    await expect(search('usdc')).resolves.toEqual({
+    await expect(search('usdc', 'evm--1')).resolves.toEqual({
       sent: ['usdc', 'usdc'],
       tokens: [],
     });

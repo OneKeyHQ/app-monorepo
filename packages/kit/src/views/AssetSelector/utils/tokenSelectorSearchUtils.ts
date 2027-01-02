@@ -1,3 +1,4 @@
+import { isNetworkScopedTokenContract } from '@onekeyhq/shared/src/utils/searchInputUtils';
 import type { IAccountToken } from '@onekeyhq/shared/types/token';
 
 export type ITokenSelectorSearchTokenList<TContext extends string = string> = {
@@ -43,4 +44,35 @@ export function shouldApplySearchResponse({
   liveSearchKey: string;
 }): boolean {
   return requestContext === latestRequestContext && keywords === liveSearchKey;
+}
+
+// Resolves the target networkId and keywords for TokenSelector remote search.
+// Keeps the current single-chain scope when the query is a network-specific
+// contract format (e.g. 32-byte hex on Aptos/Starknet/CKB/NEAR/Cardano or a
+// 33-byte Cardano asset unit) so widening to All Networks does not block it,
+// while widening other cross-network queries to allNetworksId.
+export function resolveTokenSelectorSearchRequest({
+  keywords,
+  networkId,
+  crossNetworkSearchEnabled,
+  crossNetworkQuery,
+  allNetworksId,
+}: {
+  keywords: string;
+  networkId: string;
+  crossNetworkSearchEnabled: boolean;
+  crossNetworkQuery?: { networkId?: string; keywords: string };
+  allNetworksId: string;
+}): { networkId: string; keywords: string } {
+  const effectiveKeywords = crossNetworkQuery?.keywords ?? keywords;
+  const effectiveNetworkId =
+    crossNetworkQuery?.networkId ??
+    (crossNetworkSearchEnabled &&
+    !isNetworkScopedTokenContract(keywords, networkId)
+      ? allNetworksId
+      : networkId);
+  return {
+    networkId: effectiveNetworkId,
+    keywords: effectiveKeywords,
+  };
 }

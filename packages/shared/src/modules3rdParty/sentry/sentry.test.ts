@@ -3,6 +3,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   buildBasicOptions,
   sanitizeBreadcrumbUrls,
+  sanitizeRequestUrl,
   sanitizeSensitiveNavigationBreadcrumb,
   testUtils,
 } from './basicOptions';
@@ -595,6 +596,38 @@ describe('buildBasicOptions', () => {
     expect(options.tracesSampleRate).toBe(0);
     expect(options.profilesSampleRate).toBe(0);
     expect(typeof options.beforeSend).toBe('function');
+    expect(typeof options.beforeBreadcrumb).toBe('function');
+  });
+
+  test('beforeBreadcrumb scrubs request queries and sensitive navigation URLs', () => {
+    const options = buildBasicOptions({ onError: jest.fn() });
+    expect(
+      options.beforeBreadcrumb?.({
+        category: 'fetch',
+        data: {
+          url: 'https://api.example/search?query=secret#frag',
+          'http.query': 'query=secret',
+        },
+      }),
+    ).toEqual({
+      category: 'fetch',
+      data: { url: 'https://api.example/search' },
+    });
+    expect(
+      options.beforeBreadcrumb?.({
+        category: 'navigation',
+        data: {
+          from: '/prime/purchase-complete?app_user_id=user-1',
+          to: `/url-account/aptos/0x${'ab'.repeat(32)}`,
+        },
+      }),
+    ).toEqual({
+      category: 'navigation',
+      data: {
+        from: '/prime/purchase-complete',
+        to: '/url-account/aptos/****',
+      },
+    });
   });
 
   describe('beforeSend', () => {
@@ -934,5 +967,51 @@ describe('buildBasicOptions', () => {
         },
       ]);
     });
+
+    test.each([
+      [
+        `https://app.onekey.so/url-account/aptos/0x${'ab'.repeat(32)}?ref=email#frag`,
+        'https://app.onekey.so/url-account/aptos/****',
+      ],
+      [
+        `https://app.onekey.so/url-account/0x${'ab'.repeat(32)}?ref=email`,
+        'https://app.onekey.so/url-account/****',
+      ],
+      [
+        'https://app.onekey.so/url-account/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+        'https://app.onekey.so/url-account/****',
+      ],
+      [
+        `https://app.onekey.so/tx/0x${'ab'.repeat(32)}?query=text`,
+        'https://app.onekey.so/tx/****',
+      ],
+      [
+        'https://app.onekey.so/search?query=secret',
+        'https://app.onekey.so/search',
+      ],
+      ['https://app.onekey.so/wallet', 'https://app.onekey.so/wallet'],
+    ])(
+      'scrubs event.request.url (%s) and drops query_string',
+      (url, expected) => {
+        expect(sanitizeRequestUrl(url)).toBe(expected);
+        const event: any = {
+          message: 'Renderer error',
+          request: {
+            url,
+            query_string: 'query=secret&address=0x123',
+            method: 'GET',
+          },
+        };
+        const result = callBeforeSend(
+          buildBasicOptions({ onError: jest.fn() }),
+          event,
+        );
+        expect(result?.request).toEqual({
+          url: expected,
+          method: 'GET',
+        });
+        expect(result?.request).not.toHaveProperty('query_string');
+      },
+    );
   });
 });

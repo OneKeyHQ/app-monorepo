@@ -994,8 +994,9 @@ export default class ServiceSwap extends ServiceBase {
 
   @backgroundMethod()
   async fetchSwapTokens(params: IFetchTokensParams): Promise<ISwapToken[]> {
+    const targetNetworkId = params.networkId ?? getNetworkIdsMap().onekeyall;
     if (
-      !canUseSearchText(params.keywords, ESearchTextUse.Token, params.networkId)
+      !canUseSearchText(params.keywords, ESearchTextUse.Token, targetNetworkId)
     ) {
       return [];
     }

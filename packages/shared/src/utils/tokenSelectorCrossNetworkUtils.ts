@@ -4,7 +4,7 @@ import { memoFn } from './cacheUtils';
 import {
   ESearchTextUse,
   canUseSearchText,
-  isLookedUpOnRequest,
+  isNetworkScopedTokenContract,
 } from './searchInputUtils';
 
 import type { IServerNetwork } from '../../types';
@@ -189,8 +189,9 @@ export function extractCrossNetworkSearchQuery({
   networks: IServerNetwork[];
 }): { networkId?: string; keywords: string } {
   const words = tokenizeTokenSearchKeywords(keywords);
-  // A long text that is no search is not worth the scan below. With fewer words
-  // the rest can be a single value, which is checked on its own at the end.
+  // A long text that is no search is not worth the scan below. With fewer
+  // words, stripping one network name can leave a single network-scoped
+  // contract token, which is checked on its own at the end.
   if (
     words.length < 2 ||
     (words.length > MAX_NETWORK_NAME_WORDS + 1 &&
@@ -244,16 +245,29 @@ export function extractCrossNetworkSearchQuery({
   }
 
   // Longest match wins, so "bitcoin cash" beats the "bitcoin" inside it.
-  let candidates = spans.filter(
-    (span) =>
-      !spans.some(
-        (other) =>
-          other !== span &&
-          other.start <= span.start &&
-          other.end >= span.end &&
-          other.end - other.start > span.end - span.start,
-      ),
-  );
+  // Track the furthest end per start index so subsumption checks stay O(n).
+  const maxEndByStart = new Map<number, number>();
+  for (const span of spans) {
+    const prevEnd = maxEndByStart.get(span.start) ?? 0;
+    if (span.end > prevEnd) {
+      maxEndByStart.set(span.start, span.end);
+    }
+  }
+  let candidates = spans.filter((span) => {
+    const spanLength = span.end - span.start;
+    const minStart = Math.max(0, span.end - MAX_NETWORK_NAME_WORDS);
+    for (let s = minStart; s <= span.start; s += 1) {
+      const otherEnd = maxEndByStart.get(s);
+      if (
+        otherEnd !== undefined &&
+        otherEnd >= span.end &&
+        otherEnd - s > spanLength
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
 
   if (candidates.length > 1) {
     // Several phrases look like networks. One that is also its own network's
@@ -287,9 +301,13 @@ export function extractCrossNetworkSearchQuery({
   const [networkId] = Array.from(matchedNetworkIds);
   const remaining = remainingWords.join(' ');
   // Text that is no search stays whole, so the request check still sees it.
-  const canExtract = isLookedUpOnRequest(remaining)
-    ? canUseSearchText(remaining, ESearchTextUse.Token, networkId)
-    : canUseSearchText(keywords, ESearchTextUse.Local);
+  // Allow extracting single-token contract formats scoped to the matched
+  // network (32-byte hex or Cardano 33-byte 00/ed asset IDs).
+  const canExtract =
+    remainingWords.length === 1 &&
+    isNetworkScopedTokenContract(remaining, networkId)
+      ? true
+      : canUseSearchText(keywords, ESearchTextUse.Local);
   return canExtract ? { networkId, keywords: remaining } : { keywords };
 }
 

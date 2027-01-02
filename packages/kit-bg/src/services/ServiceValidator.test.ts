@@ -406,4 +406,36 @@ describe('order of the local and the server address check', () => {
       ]);
     },
   );
+
+  it.each([
+    ['evm--1', `${'abandon '.repeat(11)}about`],
+    ['evm--1', 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn'],
+    ['evm--1', '4'.repeat(87)],
+    ['lightning--0', `${'abandon '.repeat(11)}about`],
+    ['lightning--0', 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn'],
+  ])(
+    'does not forward unsearchable input to server on %s fallback (%s)',
+    async (networkId, address) => {
+      const serverValidateAddress = jest.fn(async () => ({
+        data: { data: { isValid: true } },
+      }));
+      const localValidateAddress = jest.fn(async () => {
+        throw new OneKeyLocalError('local runtime unavailable');
+      });
+      const context = {
+        serverValidateAddress,
+        localValidateAddress,
+        backgroundApi: {
+          serviceNetwork: { isCustomNetwork: async () => false },
+        },
+      };
+      await expect(
+        ServiceValidator.prototype.validateAddress.call(
+          context as unknown as ServiceValidator,
+          { networkId, address },
+        ),
+      ).resolves.toBe('invalid');
+      expect(serverValidateAddress).not.toHaveBeenCalled();
+    },
+  );
 });

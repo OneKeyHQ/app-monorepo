@@ -2,6 +2,10 @@ import {
   backgroundClass,
   backgroundMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
+import {
+  ESearchTextUse,
+  canUseSearchText,
+} from '@onekeyhq/shared/src/utils/searchInputUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type {
   IResolveNameParams,
@@ -21,6 +25,9 @@ class ServiceNameResolver extends ServiceBase {
     name,
     networkId,
   }: IResolveNameParams): Promise<IResolveNameResp | undefined | null> {
+    if (!canUseSearchText(name, ESearchTextUse.Name)) {
+      return undefined;
+    }
     const client = await this.getClient(EServiceEndpointEnum.Wallet);
     try {
       const resp = await client.get<{

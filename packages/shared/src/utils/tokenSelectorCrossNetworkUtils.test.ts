@@ -274,7 +274,7 @@ describe('extractCrossNetworkSearchQuery', () => {
     expect(performance.now() - startedAt).toBeLessThan(1000);
   });
 
-  test('a network name is taken from a 32-byte hex value only where a contract has that form', () => {
+  test('a network name is taken from a 32-byte hex or Cardano 33-byte asset only where a contract has that form', () => {
     const hex = 'ab'.repeat(32);
     const search = (keywords: string) => {
       const query = extractCrossNetworkSearchQuery({
@@ -283,6 +283,14 @@ describe('extractCrossNetworkSearchQuery', () => {
           ...networks,
           { id: 'aptos--1', name: 'Aptos', code: 'apt', shortname: 'Aptos' },
           { id: 'near--0', name: 'Near', code: 'near', shortname: 'Near' },
+          {
+            id: 'ada--0',
+            name: 'Cardano',
+            symbol: 'ADA',
+            code: 'ada',
+            shortcode: 'ada',
+            shortname: 'Cardano',
+          },
         ] as IServerNetwork[],
       });
       return {
@@ -304,15 +312,48 @@ describe('extractCrossNetworkSearchQuery', () => {
       keywords: hex,
       isSent: true,
     });
+    expect(search(`cardano 00${hex}`)).toEqual({
+      networkId: 'ada--0',
+      keywords: `00${hex}`,
+      isSent: true,
+    });
+    expect(search(`cardano ED${hex}`)).toEqual({
+      networkId: 'ada--0',
+      keywords: `ed${hex}`,
+      isSent: true,
+    });
+    expect(search(`ada ${hex}`)).toEqual({
+      networkId: 'ada--0',
+      keywords: hex,
+      isSent: true,
+    });
     for (const keywords of [
+      `0x${hex}`,
+      hex,
       `ethereum 0x${hex}`,
       `ethereum ${hex}`,
+      `ethereum 00${hex}`,
       `solana ${hex}`,
       `aptos ${hex}`,
+      `aptos ed${hex}`,
       `near 0x${hex}`,
       `aptos key 0x${hex}`,
+      `cardano key 00${hex}`,
     ]) {
       expect(search(keywords)).toEqual({ keywords, isSent: false });
+    }
+  });
+
+  test('completes quickly on long repeated network-name inputs without freezing', () => {
+    for (const keywords of [
+      'Ethereum '.repeat(10_000),
+      'Ethereum 123 '.repeat(5000),
+    ]) {
+      const startedAt = performance.now();
+      expect(extractCrossNetworkSearchQuery({ keywords, networks })).toEqual({
+        keywords,
+      });
+      expect(performance.now() - startedAt).toBeLessThan(500);
     }
   });
 

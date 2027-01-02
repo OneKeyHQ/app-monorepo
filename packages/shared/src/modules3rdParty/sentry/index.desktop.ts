@@ -7,6 +7,8 @@ import {
   buildBasicOptions,
   buildIntegrations,
   buildSentryReleaseName,
+  sanitizeBreadcrumbUrls,
+  sanitizeSensitiveNavigationBreadcrumb,
 } from './basicOptions';
 
 import type { FallbackRender } from '@sentry/react';
@@ -28,6 +30,8 @@ export const initSentry = () => {
   Sentry.init({
     ...basicOptions,
     release: buildSentryReleaseName(),
+    beforeBreadcrumb: (breadcrumb) =>
+      sanitizeBreadcrumbUrls(sanitizeSensitiveNavigationBreadcrumb(breadcrumb)),
     integrations: buildIntegrations(Sentry as any),
   });
 };

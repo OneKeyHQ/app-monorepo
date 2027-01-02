@@ -293,7 +293,10 @@ class ServiceCustomToken extends ServiceBase {
     networkId: string;
     keywords: string;
   }) {
-    if (!keywords) {
+    if (
+      !keywords ||
+      !canUseSearchText(keywords, ESearchTextUse.Token, networkId)
+    ) {
       return [];
     }
     let allNetworkAccounts: IAllNetworkAccountsParamsForApi[] | undefined;

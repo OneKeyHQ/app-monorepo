@@ -323,3 +323,37 @@ it('retries a stalled asset list instead of retaining its pending lookup', async
     jest.useRealTimers();
   }
 });
+
+describe('ServiceMarket search text guards', () => {
+  const PHRASE = `${'abandon '.repeat(11)}about`;
+  const HEX_32 = `${'0'.repeat(63)}1`;
+  const BASE58_64_BYTES = '4'.repeat(87);
+
+  it.each([PHRASE, `0x${HEX_32}`, HEX_32, BASE58_64_BYTES])(
+    'blocks unsearchable query %s in searchToken without HTTP calls',
+    async (query) => {
+      const { service } = createService();
+      await expect(service.searchToken(query)).resolves.toEqual([]);
+      expect(mockGet).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([PHRASE, HEX_32, BASE58_64_BYTES, `privateKey:0x${HEX_32}`])(
+    'blocks unsearchable query %s in searchV2Token without HTTP calls',
+    async (query) => {
+      const { service } = createService();
+      await expect(service.searchV2Token(query)).resolves.toEqual([]);
+      expect(mockGet).not.toHaveBeenCalled();
+    },
+  );
+
+  it('allows 0x-prefixed 32-byte contract search in searchV2Token', async () => {
+    const { service } = createService();
+    mockGet.mockResolvedValueOnce({ data: { data: [] } });
+    await expect(service.searchV2Token(`0x${HEX_32}`)).resolves.toEqual([]);
+    expect(mockGet).toHaveBeenCalledWith(
+      '/utility/v2/market/search',
+      expect.objectContaining({ params: { query: `0x${HEX_32}` } }),
+    );
+  });
+});
