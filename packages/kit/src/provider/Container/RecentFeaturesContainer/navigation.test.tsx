@@ -33,6 +33,7 @@ import {
   ETabRoutes,
 } from '@onekeyhq/shared/src/routes';
 import { EModalNotificationsRoutes } from '@onekeyhq/shared/src/routes/notifications';
+import { EUniversalSearchPages } from '@onekeyhq/shared/src/routes/universalSearch';
 
 type IBuilderProps = Parameters<typeof useNavigationBuilder>[1];
 type INavigator =
@@ -228,6 +229,7 @@ function Settings() {
     </Stack.Navigator>
   );
 }
+const GlobalSearch = createStack([EUniversalSearchPages.UniversalSearch]);
 const Notifications = createStack([EModalNotificationsRoutes.NotificationList]);
 function Modal() {
   return (
@@ -237,6 +239,10 @@ function Modal() {
         component={Notifications}
       />
       <Stack.Screen name={EModalRoutes.SettingModal} component={Settings} />
+      <Stack.Screen
+        name={EModalRoutes.UniversalSearchModal}
+        component={GlobalSearch}
+      />
     </Stack.Navigator>
   );
 }
@@ -291,6 +297,15 @@ const openNotifications = () =>
     EModalRoutes.NotificationsModal,
     EModalNotificationsRoutes.NotificationList,
   );
+const goBack = () => act(() => navigation().goBack());
+// Opens above whatever is open, and is left without choosing a result.
+const openAndCancelGlobalSearch = () => {
+  openModal(
+    EModalRoutes.UniversalSearchModal,
+    EUniversalSearchPages.UniversalSearch,
+  );
+  goBack();
+};
 const openSettings = (category?: ESettingsTabNames) =>
   openModal(
     EModalRoutes.SettingModal,
@@ -304,14 +319,15 @@ const selectCategory = (screen: ESettingsTabNames) =>
   );
 const openCustomRpc = () =>
   act(() => navigation().navigate(EModalSettingRoutes.SettingCustomRPC));
-const goBack = () => act(() => navigation().goBack());
-const closeModal = () =>
+const closeModal = () => {
   act(() =>
-    navigation().dispatch((state) => ({
+    navigation().dispatch({
       ...StackActions.popToTop(),
-      target: state.key,
-    })),
+      target: navigation().getRootState().key,
+    }),
   );
+  expect(navigation().getRootState().routes).toHaveLength(1);
+};
 const preload = (tab: ETabRoutes) =>
   act(() => {
     const main = navigation().getRootState().routes[0].state;
@@ -455,6 +471,81 @@ describe('recent features after real navigation', () => {
       openNotifications();
       closeModal();
       expect(await recent()).toEqual(['notif', 'prefs']);
+    });
+
+    describe('when the global search above it is cancelled', () => {
+      it('does not record a category left for a feature', async () => {
+        start();
+        openSettings();
+        selectCategory(ESettingsTabNames.Network);
+        openCustomRpc();
+        goBack();
+        openAndCancelGlobalSearch();
+        closeModal();
+        expect(await recent()).toEqual(['customRpc']);
+      });
+
+      it.each([
+        ['network', ESettingsTabNames.Network],
+        ['dapp', ESettingsTabNames.Connections],
+      ] as const)('records %s only once', async (id, category) => {
+        start();
+        openSettings();
+        selectCategory(category);
+        openAndCancelGlobalSearch();
+        await recent();
+        expect(mockWrites).toHaveLength(1);
+        closeModal();
+        expect(await recent()).toEqual([id]);
+        expect(mockWrites).toHaveLength(1);
+      });
+
+      it('does not take clearing the settings search for a press', async () => {
+        start();
+        openSettings();
+        selectCategory(ESettingsTabNames.Network);
+        openCustomRpc();
+        goBack();
+        selectCategory(ESettingsTabNames.Search);
+        openAndCancelGlobalSearch();
+        selectCategory(ESettingsTabNames.Network);
+        closeModal();
+        expect(await recent()).toEqual(['customRpc']);
+      });
+
+      it('still records another category, and the same one later', async () => {
+        start();
+        openSettings();
+        selectCategory(ESettingsTabNames.Network);
+        openAndCancelGlobalSearch();
+        selectCategory(ESettingsTabNames.Preferences);
+        selectCategory(ESettingsTabNames.Network);
+        closeModal();
+        expect(await recent()).toEqual(['network', 'prefs']);
+        expect(mockWrites).toHaveLength(3);
+      });
+
+      it('records the category in a new settings window', async () => {
+        start();
+        openSettings();
+        selectCategory(ESettingsTabNames.Network);
+        openSettings(ESettingsTabNames.Network);
+        closeModal();
+        await recent();
+        expect(mockWrites).toHaveLength(2);
+      });
+    });
+
+    it('records a category once, before the notifications above it', async () => {
+      start();
+      openSettings();
+      selectCategory(ESettingsTabNames.Network);
+      openNotifications();
+      goBack();
+      closeModal();
+      // Newest first.
+      expect(await recent()).toEqual(['notif', 'network']);
+      expect(mockWrites).toHaveLength(2);
     });
 
     it('records a category before the feature opened after it', async () => {

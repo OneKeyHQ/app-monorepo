@@ -1,5 +1,6 @@
 import { RECENT_FEATURE_IDS } from '@onekeyhq/shared/src/consts/recentFeatures';
 import {
+  EChainSelectorPages,
   EModalAddressBookRoutes,
   EModalDeviceManagementRoutes,
   EModalRecentFeaturesRoutes,
@@ -793,6 +794,18 @@ describe('recentFeatureTracker', () => {
       ),
     );
     expect(uses).toEqual(['notif']);
+  });
+
+  // The form's `state` param is not a navigation state.
+  it.each(['add', 'edit'])('reads the network form opened to %s', (state) => {
+    const settings = settingsPane('m1', ESettingsTabNames.Network);
+    const form = modal('m2', EModalRoutes.ChainSelectorModal, [
+      { name: EChainSelectorPages.AddCustomNetwork, params: { state } },
+    ]);
+    const tracker = createRecentFeatureTracker();
+    tracker(root(HOME));
+    expect(tracker(root(HOME, settings))).toEqual([]);
+    expect(tracker(root(HOME, settings, form))).toEqual(['network']);
   });
 
   it('does not record again when only the params change', () => {

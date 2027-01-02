@@ -80,7 +80,10 @@ function getFocusedPath(route: INavigationRouteLike): INavigationRouteLike[] {
       const params = current.params as INestedParams;
       next = params?.screen
         ? { name: params.screen, params: params.params }
-        : getFocusedRoute(params?.state);
+        : // A page may have a param of its own called `state`.
+          getFocusedRoute(
+            Array.isArray(params?.state?.routes) ? params.state : undefined,
+          );
     }
     if (!next) return path;
     path.push(next);
@@ -189,6 +192,10 @@ export function createRecentFeatureTracker() {
   // The page last seen on the tabs without anything above them.
   let shownPage: IMainPage | undefined;
   let heldCategory: IRecentFeatureId | undefined;
+  // The category last selected in each open settings window, by root key. It
+  // is still selected when a modal above the window, like the global search,
+  // closes. Its route key cannot tell: unselected ones are mounted too.
+  const selectedTabs = new Map<string, string>();
 
   const trackMain = (
     route: INavigationRouteLike,
@@ -224,7 +231,7 @@ export function createRecentFeatureTracker() {
       // opens and when the user goes back.
       return (
         !page.isFirstSettingsTab &&
-        !(isSameRoot && previousOverlay?.settingsTab === page.settingsTab)
+        selectedTabs.get(page.rootKey ?? '') !== page.settingsTab
       );
     }
     // The same page, now mounted.
@@ -237,14 +244,14 @@ export function createRecentFeatureTracker() {
     if (!state || !root) return [];
     const isMain = root.name === ERootRoutes.Main;
     const overlay = isMain ? undefined : readOverlayPage(root);
-    if (
-      overlay?.settingsTab === ESettingsTabNames.Search &&
-      previousOverlay?.rootKey === overlay.rootKey
-    ) {
+    const selectedTab = selectedTabs.get(overlay?.rootKey ?? '');
+    if (overlay?.settingsTab === ESettingsTabNames.Search && selectedTab) {
       // Clearing the search returns to the category by itself, so the search
       // does not count as leaving it.
-      overlay.settingsTab = previousOverlay?.settingsTab;
-      overlay.category = previousOverlay?.category;
+      overlay.settingsTab = selectedTab;
+      overlay.category = toCategory(
+        FEATURE_BY_ROUTE.get(`settings:${selectedTab}`),
+      );
     }
 
     let opened: IRecentFeatureId | undefined;
@@ -273,6 +280,12 @@ export function createRecentFeatureTracker() {
     isStarted = true;
     previousKeys = collectKeys(state);
     previousOverlay = overlay;
+    if (overlay?.rootKey && overlay.settingsTab) {
+      selectedTabs.set(overlay.rootKey, overlay.settingsTab);
+    }
+    selectedTabs.forEach((_tab, rootKey) => {
+      if (!previousKeys.has(rootKey)) selectedTabs.delete(rootKey);
+    });
     return ids;
   };
 }

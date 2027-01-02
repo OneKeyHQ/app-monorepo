@@ -14,6 +14,8 @@ const FAKE_PHRASE = 'apple banana cherry';
 const mockRecord = jest.fn();
 let mockRouterChange: (() => void) | undefined;
 let mockState: unknown;
+let mockIsReady = true;
+const mockListeners = new Map<string, () => void>();
 let mockTravelMode = false;
 
 jest.mock('@onekeyhq/components', () => ({
@@ -22,9 +24,12 @@ jest.mock('@onekeyhq/components', () => ({
   },
   rootNavigationRef: {
     current: {
-      isReady: () => true,
+      isReady: () => mockIsReady,
       getRootState: () => mockState,
-      addListener: () => () => undefined,
+      addListener: (event: string, listener: () => void) => {
+        mockListeners.set(event, listener);
+        return () => mockListeners.delete(event);
+      },
     },
   },
 }));
@@ -82,6 +87,7 @@ describe('RecentFeaturesContainer', () => {
     mockRecord.mockResolvedValue(undefined);
     mockRouterChange = undefined;
     mockTravelMode = false;
+    mockIsReady = true;
     Object.assign(platformEnv, { isExtension: false });
   });
   afterAll(() => consoleSpies.forEach((spy) => spy.mockRestore()));
@@ -90,6 +96,26 @@ describe('RecentFeaturesContainer', () => {
     render(<RecentFeaturesContainer />);
     go(onTab(ETabRoutes.Home));
     go(onTab(ETabRoutes.DeviceManagement, { mnemonic: FAKE_PHRASE }));
+    expect(mockRecord.mock.calls).toEqual([[{ id: 'device' }]]);
+  });
+
+  it('ignores what changes before the navigation is ready', () => {
+    mockIsReady = false;
+    render(<RecentFeaturesContainer />);
+    go(onTab(ETabRoutes.Home));
+    go(onTab(ETabRoutes.DeviceManagement));
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  it('reads where the app started once the navigation is ready', () => {
+    mockIsReady = false;
+    render(<RecentFeaturesContainer />);
+    go(onTab(ETabRoutes.Home));
+    mockIsReady = true;
+    act(() => mockListeners.get('ready')?.());
+    expect(mockRecord).not.toHaveBeenCalled();
+    // Without the start to compare with, this would be taken for it.
+    go(onTab(ETabRoutes.DeviceManagement));
     expect(mockRecord.mock.calls).toEqual([[{ id: 'device' }]]);
   });
 
