@@ -102,6 +102,11 @@ export function resolveSponsorPayerState({
   ) {
     effectiveFeePayer = 'user';
   }
+  // `sponsorable` alone already shows the fee as free, whatever `payer` says,
+  // so the send must not take it for one the user pays.
+  if (megafuelAvailable && effectiveFeePayer === 'user') {
+    effectiveFeePayer = 'megafuel';
+  }
 
   return { effectiveFeePayer, selectedPayer };
 }

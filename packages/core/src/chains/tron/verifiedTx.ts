@@ -51,7 +51,9 @@ function withRawDataHex(
 }
 
 // The one way from an unsigned tx to a signature. The signers go on with the
-// tx this returns: it is the one that is sure to have its `raw_data_hex`.
+// tx this returns: it is the one that is sure to have its `raw_data_hex`, and
+// its `txID` the way a node writes it. The check takes the id with `0x` or in
+// upper case as well, which not every signer can read.
 export function verifyTronTx(transaction: unknown): IVerifiedTronTx {
   const encodedTx = withRawDataHex(
     transaction as IEncodedTxTron | null | undefined,
@@ -61,5 +63,8 @@ export function verifyTronTx(transaction: unknown): IVerifiedTronTx {
       'The transaction ID does not match the transaction content',
     );
   }
-  return encodedTx;
+  return {
+    ...encodedTx,
+    txID: encodedTx.txID.replace(/^0x/, '').toLowerCase(),
+  };
 }

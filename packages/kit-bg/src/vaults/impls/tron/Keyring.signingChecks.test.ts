@@ -173,12 +173,22 @@ describe.each(signers)('%s', (_name, makeKeyring, vendor) => {
   });
 
   it.each<[string, unknown]>([
-    ['no such key', withoutRawDataHex],
-    ['undefined', { ...encodedTx, raw_data_hex: undefined }],
-    ['null', { ...encodedTx, raw_data_hex: null }],
-    ['an empty string', { ...encodedTx, raw_data_hex: '' }],
+    ['no raw_data_hex', withoutRawDataHex],
+    ['raw_data_hex undefined', { ...encodedTx, raw_data_hex: undefined }],
+    ['raw_data_hex null', { ...encodedTx, raw_data_hex: null }],
+    ['raw_data_hex empty', { ...encodedTx, raw_data_hex: '' }],
+    ['id with 0x', { ...encodedTx, txID: `0x${encodedTx.txID}` }],
+    ['id in upper case', { ...encodedTx, txID: encodedTx.txID.toUpperCase() }],
+    [
+      'id with 0x in upper case',
+      { ...encodedTx, txID: `0x${encodedTx.txID.toUpperCase()}` },
+    ],
+    [
+      'id with 0x, no raw_data_hex',
+      { ...withoutRawDataHex, txID: `0x${encodedTx.txID}` },
+    ],
   ])(
-    'signs the same without raw_data_hex as with it: %s',
+    'signs the same as for a tx written as a node does: %s',
     async (_case, tx) => {
       const sign = jest
         .fn()

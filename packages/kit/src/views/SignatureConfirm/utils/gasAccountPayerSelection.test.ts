@@ -167,6 +167,23 @@ describe('resolveSponsorPayerState', () => {
       });
     });
 
+    it.each(['user', 'gasAccount'] as const)(
+      'names megafuel when it sponsors a fee the server leaves to %s',
+      (serverPayer) => {
+        // No quote is eligible, so the gas account would not pay either
+        expect(
+          resolveSponsorPayerState({
+            ...baseParams,
+            serverPayer,
+            megafuelSponsorable: true,
+          }),
+        ).toEqual({
+          effectiveFeePayer: 'megafuel',
+          selectedPayer: 'user',
+        });
+      },
+    );
+
     it('resets both payers to user without an eligible quote', () => {
       // The display payer must be gated by quote eligibility as well:
       // keeping effectiveFeePayer at 'gasAccount' here would show the
@@ -185,6 +202,23 @@ describe('resolveSponsorPayerState', () => {
   });
 
   describe('global suppressions', () => {
+    it.each([
+      'isCustomRpcEnabled',
+      'sponsorDisabledForBatch',
+      'sponsorDisabledForExternalAccount',
+    ] as const)('keeps the user as payer of a sponsorable fee: %s', (flag) => {
+      expect(
+        resolveSponsorPayerState({
+          ...baseParams,
+          megafuelSponsorable: true,
+          [flag]: true,
+        }),
+      ).toEqual({
+        effectiveFeePayer: 'user',
+        selectedPayer: 'user',
+      });
+    });
+
     it('forces user for both payers when a custom RPC is enabled', () => {
       expect(
         resolveSponsorPayerState({

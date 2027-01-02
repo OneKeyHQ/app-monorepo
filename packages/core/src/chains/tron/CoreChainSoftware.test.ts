@@ -201,16 +201,29 @@ describe('TRON Core tests', () => {
       }
     });
   });
-  describe('signTransaction of a tx without raw_data_hex', () => {
+  describe('signTransaction of a tx not written as a node does', () => {
     const encodedTx = txSamples[0].encodedTx as IEncodedTxTron;
     const { raw_data_hex: _rawDataHex, ...withoutKey } = encodedTx;
 
     it.each<[string, unknown]>([
-      ['no such key', withoutKey],
-      ['undefined', { ...encodedTx, raw_data_hex: undefined }],
-      ['null', { ...encodedTx, raw_data_hex: null }],
-      ['an empty string', { ...encodedTx, raw_data_hex: '' }],
-    ])('signs the same as with it: %s', async (_name, tx) => {
+      ['no raw_data_hex', withoutKey],
+      ['raw_data_hex undefined', { ...encodedTx, raw_data_hex: undefined }],
+      ['raw_data_hex null', { ...encodedTx, raw_data_hex: null }],
+      ['raw_data_hex empty', { ...encodedTx, raw_data_hex: '' }],
+      ['id with 0x', { ...encodedTx, txID: `0x${encodedTx.txID}` }],
+      [
+        'id in upper case',
+        { ...encodedTx, txID: encodedTx.txID.toUpperCase() },
+      ],
+      [
+        'id with 0x in upper case',
+        { ...encodedTx, txID: `0x${encodedTx.txID.toUpperCase()}` },
+      ],
+      [
+        'id with 0x, no raw_data_hex',
+        { ...withoutKey, txID: `0x${encodedTx.txID}` },
+      ],
+    ])('signs the same: %s', async (_name, tx) => {
       for (const coreApi of [new CoreChainHd(), new CoreChainImported()]) {
         const sign = jest.fn(
           async (_digest: Buffer): Promise<[Buffer, number]> => [
