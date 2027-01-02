@@ -1170,6 +1170,9 @@ describe('a direct USDC deposit', () => {
       expect(form.amount()).toBe('10.28');
       refreshSelectedToken({ ...token, price: undefined });
       expect(form.amount()).toBe('10.28');
+      // Repeating Max while price is unavailable must keep the existing USD draft.
+      fireEvent.click(screen.getByTestId('perp-deposit-token-max'));
+      expect(form.amount()).toBe('10.28');
       await form.enterAmount('10.2');
       expect(form.amount()).toBe('10.2');
       expect(screen.getByTestId('perp-btn')).toHaveProperty('disabled', true);
@@ -1179,6 +1182,20 @@ describe('a direct USDC deposit', () => {
       expect(screen.getByTestId('perp-btn')).toHaveProperty('disabled', false);
     },
   );
+
+  it('ignores USD direct deposit shortcuts while token price is unavailable', async () => {
+    platformEnv.isNative = true;
+    const token = { ...ARB_USDC, balanceParsed: '10.246912', price: '1.003' };
+    useToken({ ...token, price: undefined });
+    const form = await openForm();
+    await form.fillPercent(100);
+    expect(form.amount()).toBe('');
+    expect(mockAmountInput.valueProps?.value).toBe('0.00');
+
+    refreshSelectedToken(token);
+    expect(form.amount()).toBe('');
+    expect(mockAmountInput.valueProps?.value).toBe('0.00');
+  });
 
   it('keeps the last USD display after switching from a typed token amount', async () => {
     const token = { ...ARB_USDC, price: '1.003' };

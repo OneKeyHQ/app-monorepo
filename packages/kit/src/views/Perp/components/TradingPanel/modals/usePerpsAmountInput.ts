@@ -45,6 +45,10 @@ export function usePerpsAmountInput({
       shortcut: IDepositShortcut = 'max',
     ) => {
       if (isPerpsDirectDepositToken(token)) {
+        // Without a price, a USD shortcut has no display value and would hide a token source.
+        if (unit === 'usd' && !priceBN.gt(0)) {
+          return;
+        }
         // Rounding a 5 USDC share to USD cents can put it below the minimum.
         setSource({
           amount: quantity.toFixed(),
