@@ -5,8 +5,11 @@ A TRON tx comes built from the wallet proxy. Before it is signed it has to be
 the tx the user confirmed: the energy rental within its quote, the approval
 with its token, spender and allowance, the swap with its call.
 */
+import { cloneDeep } from 'lodash';
 import TronWeb from 'tronweb';
 
+import CoreChainImported from '@onekeyhq/core/src/chains/tron/CoreChainImported';
+import { encryptImportedCredential } from '@onekeyhq/core/src/secret';
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import {
   TRON_DEFAULT_FEE_LIMIT,
@@ -383,6 +386,72 @@ describe('energy rental payment', () => {
     expect(signTransaction.mock.calls[0][0].unsignedTx.encodedTx).toEqual(
       order,
     );
+  });
+
+  it.each<[string, (txID: string) => string]>([
+    ['as a node does', (txID) => txID],
+    ['with 0x', prefixed],
+    ['in upper case', upperCase],
+    ['with 0x in upper case', prefixedUpperCase],
+  ])('rents once for a tx with its id written %s', async (_name, write) => {
+    const { vault, sendProxyRequestWithTrxRes } = makeVault({
+      order: trxPayment(),
+    });
+    const shownTx = trxPayment(1_500_000);
+    const encodedTx = { ...shownTx, txID: write(shownTx.txID) };
+    const before = cloneDeep(encodedTx);
+    const password = 'password';
+    const imported = await encryptImportedCredential({
+      password,
+      credential: { privateKey: '0a'.repeat(32) },
+    });
+    // The steps of a send, up to the signature of a software wallet
+    const send = async () => {
+      const tronResourceRentalInfo = rentalInfo('TRX');
+      const unsignedTx = { uuid: 'u1', encodedTx } as unknown as IUnsignedTxPro;
+      await vault.preActionsBeforeSending({
+        unsignedTxs: [unsignedTx],
+        feePayer: 'user',
+        tronResourceRentalInfo,
+      });
+      return new CoreChainImported().signTransaction({
+        networkInfo: {
+          networkChainCode: 'tron',
+          chainId: '0x2b6653dc',
+          networkId,
+          networkImpl: 'tron',
+          isTestnet: false,
+        },
+        password,
+        credentials: { imported },
+        account: { address: sender, path: '' },
+        unsignedTx: await vault.updateUnsignedTx({
+          unsignedTx,
+          tronResourceRentalInfo,
+        }),
+      });
+    };
+
+    const signedTx = await send()
+      .catch(send)
+      .catch(() => undefined);
+
+    expect(
+      sendProxyRequestWithTrxRes.mock.calls.map(([{ body }]) => body.url),
+    ).toEqual(['/api/v1/order/create', '/api/tronRent/uploadHash']);
+    expect(signedTx?.txid).toBe(shownTx.txID);
+    const { signature, ...signedContent } = JSON.parse(
+      signedTx?.rawTx ?? '{}',
+    ) as ITx & { signature: string[] };
+    expect(signedContent).toEqual(shownTx);
+    // r and s; the recovery byte has two ways to be written
+    expect(signature[0].slice(0, 128)).toBe(
+      TronWeb.utils.crypto
+        .signBytes('0a'.repeat(32), Buffer.from(shownTx.raw_data_hex, 'hex'))
+        .replace(/^0x/, '')
+        .slice(0, 128),
+    );
+    expect(encodedTx).toStrictEqual(before);
   });
 
   const refuses = async (order: ITx, info: ITronResourceRentalInfo) => {
