@@ -13,6 +13,8 @@ export type IInstallAttributionParams = {
 };
 
 type IGooglePlayInstallAttributionParams = IInstallAttributionParams & {
+  web_instance_id?: string;
+  click_id?: string;
   $insertId?: string;
   $timestamp?: number;
   gadSource?: string;
@@ -106,6 +108,9 @@ export class InstallScene extends BaseScene {
     const {
       $insertId: _insertId,
       $timestamp: _timestamp,
+      clickId: _clickId,
+      click_id: _webClickId,
+      web_instance_id: _webInstanceId,
       gclid: _gclid,
       gbraid: _gbraid,
       wbraid: _wbraid,

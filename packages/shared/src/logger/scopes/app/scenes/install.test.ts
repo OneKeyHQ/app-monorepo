@@ -87,7 +87,7 @@ describe('install attribution diagnostics', () => {
     }
   });
 
-  it('sends Google Ads click identifiers to analytics only', async () => {
+  it('sends Google Ads and web identifiers to analytics only', async () => {
     const scene = new InstallScene();
     const emit = jest
       .spyOn(BaseScene.prototype, '_emitLog')
@@ -95,6 +95,9 @@ describe('install attribution diagnostics', () => {
     const params = {
       $insertId: 'google_ads_install_attr:install-1:1757318400000',
       $timestamp: 1_757_318_400_000,
+      clickId: 'legacy-click',
+      click_id: 'web-click',
+      web_instance_id: 'browser',
       gadSource: '1',
       gbraid: 'google-braid',
       gclid: 'google-click',

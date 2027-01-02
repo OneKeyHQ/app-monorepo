@@ -1,4 +1,5 @@
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { IWebOpenAttribution } from '@onekeyhq/shared/src/utils/webOpenInAppLinkCore';
 import type { ENotificationPushTopicTypes } from '@onekeyhq/shared/types/notification';
 
 import { BaseScene } from '../../../base/baseScene';
@@ -25,6 +26,21 @@ export class PageScene extends BaseScene {
   @LogToServer()
   @LogToLocal()
   public appStart() {}
+
+  /**
+   * Mobile web "open in App" banner. Web events already carry `currentUrl`,
+   * so the page's utm_* params come along without being repeated here.
+   */
+  @LogToServer()
+  public webOpenInAppBanner(
+    params:
+      | { action: 'show' | 'dismiss' }
+      | ({
+          action: 'open' | 'openFailed' | 'download' | 'smartBannerReady';
+        } & IWebOpenAttribution),
+  ) {
+    return params;
+  }
 
   @LogToLocal()
   public jsVersion(params: {

@@ -6,6 +6,10 @@ import {
 } from 'expo-application';
 
 import appStorage from '../../storage/appStorage';
+import {
+  buildPlayInstallReferrer,
+  buildPlayStoreLinkWithUtm,
+} from '../../utils/webOpenInAppUtils';
 
 import {
   extractInviteCodeFromInstallReferrer,
@@ -212,6 +216,74 @@ describe('Google Play install attribution', () => {
       utmContent: 'google_play_button',
     });
   });
+
+  const webIds = {
+    web_instance_id: 'ebd03a38-1888-492b-8027-9e6c4994d74e',
+    click_id: '4275114e-e6af-47b2-b379-a6d63d1a3414',
+  };
+
+  it('reports a web install without UTM and retries with the same event identity', async () => {
+    const installedAt = Date.now() - 60_000;
+    getInstallationTimeMock.mockResolvedValue(new Date(installedAt));
+    const link = new URL(buildPlayStoreLinkWithUtm({}, webIds));
+    getInstallReferrerMock.mockResolvedValue(
+      link.searchParams.get('referrer') ?? '',
+    );
+    logAttributionMock.mockRejectedValueOnce(new Error('offline'));
+    const report = () =>
+      reportGooglePlayInstallAttribution(undefined, 'install-1');
+    await expect(report()).rejects.toThrow('offline');
+    expect(markReportedMock).not.toHaveBeenCalled();
+    await report();
+    for (const attempt of [1, 2]) {
+      expect(logAttributionMock).toHaveBeenNthCalledWith(
+        attempt,
+        expect.objectContaining({
+          ...webIds,
+          $insertId: `web_install_attr:install-1:${installedAt}`,
+          $timestamp: installedAt,
+        }),
+      );
+    }
+    expect(markReportedMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains both web IDs with a double-encoded campaign and Google Ads tags', async () => {
+    const referrer = buildPlayInstallReferrer(
+      { utm_source: 'tg', utm_campaign: 'a & b' },
+      webIds,
+    );
+    getInstallReferrerMock.mockResolvedValue(
+      `gclid=ad&${encodeURIComponent(referrer)}`,
+    );
+    await reportGooglePlayInstallAttribution(undefined, 'install-1');
+    expect(logAttributionMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ...webIds,
+        utmSource: 'tg',
+        utmCampaign: 'a & b',
+        gclid: 'ad',
+        $insertId: expect.stringMatching(/^google_ads_install_attr:/u),
+      }),
+    );
+  });
+
+  it.each([
+    `click_id=${webIds.click_id}`,
+    `web_instance_id=${webIds.web_instance_id}`,
+    `click_id=bad&web_instance_id=${webIds.web_instance_id}`,
+    `click_id=${webIds.click_id}&web_instance_id=bad`,
+    `click_id=bad&${new URLSearchParams(webIds).toString()}`,
+    `other=${encodeURIComponent(`value&${new URLSearchParams(webIds).toString()}`)}`,
+  ])(
+    'does not infer a web install from ambiguous or incomplete IDs: %s',
+    async (raw) => {
+      getInstallReferrerMock.mockResolvedValue(raw);
+      await reportGooglePlayInstallAttribution(undefined, 'install-1');
+      expect(logAttributionMock).not.toHaveBeenCalled();
+      expect(markReportedMock).not.toHaveBeenCalled();
+    },
+  );
 
   it('logs the attribution and marks it as reported', async () => {
     const rawReferrer =
