@@ -386,6 +386,16 @@ export class KeylessMigrationScene extends BaseScene {
     return params;
   }
 
+  @LogToLocal({ level: 'warn' })
+  public evmReceiptRpcFailed(
+    params: { networkId: string } & Pick<
+      IKeylessMigrationLogError,
+      'errorName' | 'errorCode'
+    >,
+  ) {
+    return params;
+  }
+
   @LogToLocal({ level: 'info' })
   public sweepConfirmationFinished(params: {
     planId: string;

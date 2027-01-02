@@ -66,7 +66,7 @@ function inspect(dir) {
   try {
     const [name] = fs.readdirSync(dir);
     const file = name && path.join(dir, name);
-    const { mtimeMs } = fs.statSync(file || dir);
+    const { mtimeMs, ino } = fs.statSync(file || dir);
     let owner;
     try {
       if (file) owner = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -74,7 +74,10 @@ function inspect(dir) {
       if (!(error instanceof SyntaxError)) throw error;
     }
     if (isStale(owner, mtimeMs)) {
-      if (fs.statSync(file || dir).mtimeMs === mtimeMs) release({ dir, file });
+      const current = fs.statSync(file || dir);
+      if (current.ino === ino && current.mtimeMs === mtimeMs) {
+        release({ dir, file });
+      }
       return undefined;
     }
     return owner;
@@ -98,9 +101,23 @@ function tryAcquire(dir, owner) {
   const file = path.join(dir, `${randomUUID()}.json`);
   try {
     fs.writeFileSync(file, JSON.stringify(owner), { flag: 'wx' });
-    return { dir, file };
+    return { dir, file, owner };
   } catch (error) {
     release({ dir, file });
+    throw error;
+  }
+}
+
+function recordProcessGroup({ dir, file, owner }, processGroupId) {
+  // Stage outside the lock directory: inspect reads its only entry as owner.
+  const temp = path.join(path.dirname(dir), `${path.basename(file)}.tmp`);
+  try {
+    fs.writeFileSync(temp, JSON.stringify({ ...owner, processGroupId }), {
+      flag: 'wx',
+    });
+    fs.renameSync(temp, file);
+  } catch (error) {
+    fs.rmSync(temp, { force: true });
     throw error;
   }
 }
@@ -265,6 +282,7 @@ async function run([flag, label, separator, command, ...args]) {
   // grandchildren. Nested builds stay in that group.
   const detached = !windows && !bypass;
   const monitor = monitorBuild({ windows, detached });
+  const held = [];
 
   if (!bypass) {
     const root = lockRoot(os.tmpdir());
@@ -275,21 +293,9 @@ async function run([flag, label, separator, command, ...args]) {
     }
     const cwd = process.cwd();
     const owner = { pid: process.pid, cwd, label, startedAt: Date.now() };
-    const held = [];
     process.once('exit', () => {
-      for (const lock of held.toReversed()) {
-        // If even SIGKILL could not be confirmed, let the next waiter
-        // reclaim both leases only after the group disappears.
-        if (monitor.remainingGroup) {
-          fs.writeFileSync(
-            lock.file,
-            JSON.stringify({
-              ...owner,
-              processGroupId: monitor.remainingGroup,
-            }),
-          );
-        } else release(lock);
-      }
+      if (monitor.remainingGroup) return;
+      for (const lock of held.toReversed()) release(lock);
     });
     // Keep the worktree alive while waiting for a global slot.
     const heartbeat = setInterval(() => {
@@ -326,7 +332,18 @@ async function run([flag, label, separator, command, ...args]) {
       detached,
     },
   );
-  const [code, signal] = await monitor.waitForExit(child);
+  const exit = monitor.waitForExit(child);
+  if (detached && child.pid) {
+    // SIGKILL skips the exit handler. Publish both leases before yielding.
+    try {
+      for (const lock of held) recordProcessGroup(lock, child.pid);
+    } catch (error) {
+      monitor.stop('SIGTERM');
+      await exit;
+      throw error;
+    }
+  }
+  const [code, signal] = await exit;
   process.exitCode = code ?? 128 + os.constants.signals[signal];
 }
 

@@ -9,12 +9,14 @@ import {
   OneKeyLocalError,
 } from '@onekeyhq/shared/src/errors';
 import { EKeylessCreateWithOneKeyIdPrepareStatus } from '@onekeyhq/shared/src/keylessWallet/keylessWalletTypes';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
 import {
   EOnboardingPagesV2,
   EOnboardingV2OneKeyIDLoginMode,
   EOnboardingV2Routes,
 } from '@onekeyhq/shared/src/routes/onboardingv2';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import { keylessOnboardingCache, useKeylessWallet } from './useKeylessWallet';
 
@@ -26,10 +28,19 @@ const { Google, Apple } = EOAuthSocialLoginProvider;
 const { ConfirmCurrentOneKeyId, NeedLegacyOAuthBind, NeedOneKeyIdOAuthLogin } =
   EKeylessCreateWithOneKeyIdPrepareStatus;
 
-const ACTIVE = { canCreate: true, canRecover: true };
-const RECOVERY_ONLY = { canCreate: false, canRecover: true };
+const ACTIVE = {
+  canCreate: true,
+  canRecover: true,
+  phase: EKeylessSunsetPhase.Active,
+};
+const RECOVERY_ONLY = {
+  canCreate: false,
+  canRecover: true,
+  phase: EKeylessSunsetPhase.RecoveryOnly,
+};
 
 let mockAccess = RECOVERY_ONLY;
+let mockRetired = false;
 const mockNavigate = jest.fn();
 const mockSignInWithSocialLogin = jest.fn<Promise<unknown>, IAsyncCall>();
 const mockPersistKeylessOAuthSession = jest.fn<Promise<unknown>, IAsyncCall>();
@@ -76,6 +87,11 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({ defaultLogger: {} }));
 jest.mock('../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceSetting: {
+      getEffectiveKeylessSunsetConfig: async () => ({
+        phase: mockRetired ? EKeylessSunsetPhase.Retired : mockAccess.phase,
+      }),
+    },
     serviceKeylessWallet: {
       apiGetKeylessSameEmailAccountStatus: (params: unknown) =>
         mockGetSameEmailAccountStatus(params),
@@ -224,6 +240,7 @@ describe('Keyless sign-in after creating is turned off', () => {
     jest.resetAllMocks();
     keylessOnboardingCache.clear();
     mockAccess = RECOVERY_ONLY;
+    mockRetired = false;
     mockPrepare.mockResolvedValue({ status: NeedOneKeyIdOAuthLogin });
     mockIsCreatedOnServer.mockResolvedValue(true);
     mockGetConflictInfo.mockResolvedValue({ hasConflict: false });
@@ -330,6 +347,20 @@ describe('Keyless sign-in after creating is turned off', () => {
       expect(mockNavigate).toHaveBeenCalledTimes(1);
     });
 
+    it('does not switch if recovery retires while awaiting confirmation', async () => {
+      mockShowSessionConflictDialog.mockImplementation(async () => {
+        mockRetired = true;
+        return true;
+      });
+      mockSignIn('alex@example.com');
+      const { signIn } = setup();
+      await expect(signIn(Google)).rejects.toThrow(
+        ETranslations.global_not_available,
+      );
+      expect(mockRunIdentityExit).not.toHaveBeenCalled();
+      expectNothingStored();
+    });
+
     it.each([
       ['declines', false, undefined, true],
       ['cancels signing out', true, 'cancelled', true],
@@ -382,6 +413,71 @@ describe('Keyless sign-in after creating is turned off', () => {
     });
     params.onTryNextProvider?.();
     expect(onTryOtherProvider).toHaveBeenCalledWith(Apple);
+  });
+
+  it('blocks an open dialog retry if the background retires before the page updates', async () => {
+    mockIsCreatedOnServer.mockResolvedValueOnce(false);
+    mockSignIn('alex@example.com');
+    const { signIn, onTryOtherProvider } = setup();
+    await signIn(Google);
+    const { onTryNextProvider } = mockShowNotFoundDialog.mock.calls[0][0];
+    mockRetired = true;
+    onTryOtherProvider.mockImplementation(signIn);
+    onTryNextProvider?.();
+    await expect(onTryOtherProvider.mock.results[0].value).rejects.toThrow(
+      ETranslations.global_not_available,
+    );
+    expect(mockSignInWithSocialLogin).toHaveBeenCalledTimes(1);
+    expect(mockRunIdentityExit).not.toHaveBeenCalled();
+    expectNothingStored();
+  });
+
+  it('checks again after conflict lookup before storing a session', async () => {
+    mockGetConflictInfo.mockImplementation(async () => {
+      mockRetired = true;
+      return { hasConflict: false };
+    });
+    mockSignIn('alex@example.com');
+    const { signIn } = setup();
+    await expect(signIn(Google)).rejects.toThrow(
+      ETranslations.global_not_available,
+    );
+    expectNothingStored();
+  });
+
+  it('discards the OAuth result if the page has just observed retirement', async () => {
+    const login = Promise.withResolvers<unknown>();
+    mockSignInWithSocialLogin.mockReturnValueOnce(login.promise);
+    const { startSignIn, rerender } = setup();
+    const pending = startSignIn(Apple);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockSignInWithSocialLogin).toHaveBeenCalledWith(Apple);
+    mockAccess = { ...RECOVERY_ONLY, canRecover: false };
+    rerender();
+    await act(async () => {
+      login.resolve({
+        session: { accessToken: buildToken(), refreshToken: 'refresh-token' },
+      });
+      await expect(pending).rejects.toThrow(ETranslations.global_not_available);
+    });
+    expect(mockIsCreatedOnServer).not.toHaveBeenCalled();
+    expectNothingStored();
+  });
+
+  it('stops before VerifyPin if recovery retires during the last account lookup', async () => {
+    mockGetSameEmailAccountStatus.mockImplementation(async () => {
+      mockRetired = true;
+      return { isSameEmailAccountAtOldVersion: false };
+    });
+    mockSignIn('alex@example.com');
+    const { signIn } = setup();
+    await expect(signIn(Google)).rejects.toThrow(
+      ETranslations.global_not_available,
+    );
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(keylessOnboardingCache.get('socialLoginToken')).toBeUndefined();
   });
 
   it.each([

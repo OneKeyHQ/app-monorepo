@@ -49,6 +49,7 @@ function OptionItem({
   iconProps,
   title,
   isLoading,
+  disabled,
   onPress,
   mt,
 }: {
@@ -56,6 +57,7 @@ function OptionItem({
   iconProps?: IIconProps;
   title: string;
   isLoading?: boolean;
+  disabled?: boolean;
   onPress?: () => void;
   mt?: ComponentProps<typeof ListItem>['mt'];
 }) {
@@ -85,6 +87,7 @@ function OptionItem({
       m="$0"
       mt={mt}
       nativePressableStyle={optionItemNativePressableStyle}
+      disabled={disabled}
       onPress={onPress}
       userSelect="none"
     >
@@ -157,7 +160,7 @@ function OneKeyIDLoginPage() {
   const requiredProvider =
     params && 'provider' in params ? params.provider : extensionProvider;
   const intl = useIntl();
-  const { canCreate } = useKeylessSunset();
+  const { canCreate, canRecover } = useKeylessSunset();
 
   const isVerifyMode =
     mode === EOnboardingV2OneKeyIDLoginMode.KeylessResetPin ||
@@ -165,6 +168,10 @@ function OneKeyIDLoginPage() {
   const isCreateOrRestoreMode =
     mode === EOnboardingV2OneKeyIDLoginMode.KeylessCreateOrRestore;
   const isRecoveryOnly = isCreateOrRestoreMode && !canCreate;
+  const recoveryDisabled = isRecoveryOnly && !canRecover;
+  // The other-provider dialog retains the callback from the first attempt.
+  const recoveryDisabledRef = useRef(recoveryDisabled);
+  recoveryDisabledRef.current = recoveryDisabled;
 
   const { signInWithSocialLogin } = useOneKeyAuth();
   const {
@@ -174,7 +181,7 @@ function OneKeyIDLoginPage() {
 
   const handleSocialLogin = useCallback(
     async (provider: EOAuthSocialLoginProvider) => {
-      if (loggingInProviderRef.current) {
+      if (loggingInProviderRef.current || recoveryDisabledRef.current) {
         return;
       }
       // Close the same-tick re-entry window before React state updates commit.
@@ -207,6 +214,14 @@ function OneKeyIDLoginPage() {
             onTryOtherProvider: requiredProvider
               ? undefined
               : (otherProvider) => {
+                  if (recoveryDisabledRef.current) {
+                    Toast.error({
+                      title: intl.formatMessage({
+                        id: ETranslations.global_not_available,
+                      }),
+                    });
+                    return;
+                  }
                   void handleSocialLogin(otherProvider);
                 },
           });
@@ -317,6 +332,7 @@ function OneKeyIDLoginPage() {
           <OptionItem
             icon="GoogleIllus"
             title="Google"
+            disabled={recoveryDisabled}
             onPress={loggingInProvider ? undefined : handleGoogleLogin}
             isLoading={loggingInProvider === EOAuthSocialLoginProvider.Google}
           />
@@ -326,6 +342,7 @@ function OneKeyIDLoginPage() {
           <OptionItem
             icon="AppleBrand"
             title="Apple"
+            disabled={recoveryDisabled}
             mt={!requiredProvider ? '$3' : undefined}
             iconProps={{
               color: '$iconActive',

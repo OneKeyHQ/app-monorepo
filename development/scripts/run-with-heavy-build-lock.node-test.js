@@ -255,6 +255,44 @@ test('transient inspection failures leave the owner untouched', (t) => {
 });
 
 test(
+  'keeps both locks after SIGKILL of the wrapper until the detached build exits',
+  { skip: process.platform === 'win32', timeout: 12_000 },
+  async (t) => {
+    const { tmp, root, env } = fixture(t);
+    fs.mkdirSync(path.join(tmp, '.git'));
+    const wrapper = spawn(
+      process.execPath,
+      args(
+        'original',
+        'setTimeout(() => process.exit(1), 10_000); process.stdout.write(String(process.pid));',
+      ),
+      { cwd: tmp, env },
+    );
+    const exited = once(wrapper, 'exit');
+    const [ready] = await Promise.race([once(wrapper.stdout, 'data'), exited]);
+    const group = Number(ready);
+    assert.ok(group > 0);
+    wrapper.kill('SIGKILL');
+    assert.deepEqual(await exited, [null, 'SIGKILL']);
+    const waiter = spawn(process.execPath, args('next', ''), { cwd: tmp, env });
+    const done = once(waiter, 'exit');
+    try {
+      const [message] = await Promise.race([once(waiter.stderr, 'data'), done]);
+      assert.match(String(message), /waiting for wt-.*label=original/);
+      process.kill(-group, 0);
+      for (const name of ['slot-0', `wt-${getWorktreeHash(tmp)}`]) {
+        assert.equal(inspect(path.join(root, name))?.processGroupId, group);
+      }
+    } finally {
+      process.kill(group, 'SIGTERM');
+    }
+    assert.deepEqual(await done, [0, null]);
+    assert.throws(() => process.kill(-group, 0), { code: 'ESRCH' });
+    assert.deepEqual(fs.readdirSync(root), []);
+  },
+);
+
+test(
   'forwards SIGHUP and holds both locks until the child finishes cleanup',
   { skip: process.platform === 'win32', timeout: 10_000 },
   async (t) => {

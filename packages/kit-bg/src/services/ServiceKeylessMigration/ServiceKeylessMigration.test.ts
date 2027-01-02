@@ -4038,10 +4038,20 @@ describe('ServiceKeylessMigration', () => {
           otherNetwork,
         ]);
         const pending = Promise.withResolvers<IMockRpcResult>();
+        const log = jest.spyOn(
+          defaultLogger.wallet.keylessMigration,
+          'evmReceiptRpcFailed',
+        );
         if (reason === 'hanging RPC') {
           rpc.mockResolvedValue([pending.promise]);
         } else if (reason === 'unreachable RPC') {
-          rpc.mockRejectedValue(new OneKeyLocalError('Network error'));
+          rpc.mockRejectedValue(
+            Object.assign(new Error(`RPC failed for ${native.sourceAddress}`), {
+              name: native.sourceAddress,
+              code: 'ETIMEDOUT',
+              response: { params: [mockTxid(1)] },
+            }),
+          );
         } else {
           rpc.mockResolvedValue([Promise.resolve(receipt)]);
         }
@@ -4060,6 +4070,20 @@ describe('ServiceKeylessMigration', () => {
           await jest.advanceTimersByTimeAsync(3000);
         }
         if (receipt) expect(rpc).toHaveBeenCalledTimes(1);
+        if (reason === 'unreachable RPC') {
+          expect(rpc.mock.calls.length).toBeGreaterThan(1);
+          expect(log.mock.calls).toStrictEqual([
+            [
+              {
+                networkId: native.networkId,
+                errorName: '[redacted]',
+                errorCode: 'ETIMEDOUT',
+              },
+            ],
+          ]);
+        } else {
+          expect(log).not.toHaveBeenCalled();
+        }
         expect(result.items).toMatchObject([
           {
             id: token.id,

@@ -1,6 +1,8 @@
 import BigNumber from 'bignumber.js';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { buildKeylessMigrationLogError } from '@onekeyhq/shared/src/logger/scopes/wallet/scenes/keylessMigration';
 import {
   EVM_QUANTITY,
   EVM_WORD,
@@ -18,6 +20,9 @@ type ISweepContext = {
   native: IKeylessMigrationAssetItem;
   signal: AbortSignal;
 };
+
+// Polls recreate the context but share one signal for the sweep.
+const reportedReceiptFailures = new WeakMap<AbortSignal, Set<string>>();
 
 async function readRpc(
   { backgroundApi, native, signal }: ISweepContext,
@@ -46,7 +51,24 @@ export async function readEvmReceipt(
   // safe to resubmit a token transfer. Only a matching revert allows retry.
   const receipt = await readRpc(context, 'eth_getTransactionReceipt', [
     txid,
-  ]).catch(() => null);
+  ]).catch((error: unknown) => {
+    const {
+      signal,
+      native: { networkId },
+    } = context;
+    const reported = reportedReceiptFailures.get(signal) ?? new Set<string>();
+    if (!reported.has(networkId)) {
+      reported.add(networkId);
+      reportedReceiptFailures.set(signal, reported);
+      const { errorName, errorCode } = buildKeylessMigrationLogError(error);
+      defaultLogger.wallet.keylessMigration.evmReceiptRpcFailed({
+        networkId,
+        errorName,
+        errorCode,
+      });
+    }
+    return null;
+  });
   if (receipt === null) return null;
   if (
     !isRpcRecord(receipt) ||

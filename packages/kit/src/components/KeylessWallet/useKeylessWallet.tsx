@@ -373,10 +373,25 @@ export function useKeylessWallet() {
   const { run: runIdentityExit } = useIdentityExitFlow();
   const navigation = useAppNavigation();
   const intl = useIntl();
-  const { canCreate } = useKeylessSunset();
-  // Creating can be turned off while the user is signing in.
-  const canCreateRef = useRef(canCreate);
-  canCreateRef.current = canCreate;
+  const sunset = useKeylessSunset();
+  const sunsetRef = useRef(sunset);
+  sunsetRef.current = sunset;
+
+  // OAuth and confirmation dialogs can outlive a phase change. The background
+  // may already have the new setting before the page has rendered it.
+  const assertRecoveryAllowed = useCallback(async () => {
+    const { phase } =
+      await backgroundApiProxy.serviceSetting.getEffectiveKeylessSunsetConfig();
+    if (
+      !sunsetRef.current.canRecover ||
+      phase === EKeylessSunsetPhase.Retired
+    ) {
+      clearKeylessOnboardingToken();
+      throw new OneKeyLocalError(
+        intl.formatMessage({ id: ETranslations.global_not_available }),
+      );
+    }
+  }, [intl]);
 
   const blockKeylessCreationIfDisabled = useCallback(
     ({
@@ -386,7 +401,7 @@ export function useKeylessWallet() {
       token: string;
       provider?: EOAuthSocialLoginProvider;
     }) => {
-      if (canCreateRef.current) return false;
+      if (sunsetRef.current.canCreate) return false;
       clearKeylessOnboardingToken();
       showKeylessWalletNotFoundDialog({
         intl,
@@ -478,16 +493,17 @@ export function useKeylessWallet() {
   // Throws unless the user agrees and OneKey ID (recoverable by re-login) is
   // logged out. The keyless wallet itself is never logged out here.
   const confirmOneKeyIdAccountSwitch = useCallback(
-    async (currentOneKeyIdEmail = '') => {
+    async (currentOneKeyIdEmail = '', beforeSwitch?: () => Promise<void>) => {
       const confirmed = await showKeylessOneKeyIdSessionConflictDialog({
         intl,
         currentOneKeyIdEmail,
       });
+      if (confirmed) await beforeSwitch?.();
       const { status } = confirmed
-        ? await runIdentityExit({
-            type: 'switchOneKeyIdAccount',
-            scene: 'keylessOnboarding',
-          })
+        ? await runIdentityExit(
+            { type: 'switchOneKeyIdAccount', scene: 'keylessOnboarding' },
+            { beforeExecute: beforeSwitch },
+          )
         : { status: 'cancelled' };
       if (status === 'completed') {
         return;
@@ -509,9 +525,11 @@ export function useKeylessWallet() {
     async ({
       accessToken,
       refreshToken,
+      beforeCommit,
     }: {
       accessToken: string;
       refreshToken: string;
+      beforeCommit?: () => Promise<void>;
     }) => {
       const { hasConflict, currentOneKeyIdEmail } =
         await backgroundApiProxy.serviceKeylessWallet.getIncomingKeylessOAuthSessionConflictInfo(
@@ -520,11 +538,33 @@ export function useKeylessWallet() {
           },
         );
       if (hasConflict) {
-        await confirmOneKeyIdAccountSwitch(currentOneKeyIdEmail);
+        await confirmOneKeyIdAccountSwitch(currentOneKeyIdEmail, beforeCommit);
       }
+      await beforeCommit?.();
       return persistKeylessOAuthSession({ accessToken, refreshToken });
     },
     [confirmOneKeyIdAccountSwitch, persistKeylessOAuthSession],
+  );
+
+  const navigateToRestorePin = useCallback(
+    async (token: string) => {
+      const status =
+        await backgroundApiProxy.serviceKeylessWallet.apiGetKeylessSameEmailAccountStatus(
+          { token },
+        );
+      await cacheKeylessOnboardingSameEmailAccountStatus({ status });
+      await assertRecoveryAllowed();
+      navigation.navigate(ERootRoutes.Onboarding, {
+        screen: EOnboardingV2Routes.OnboardingV2,
+        params: {
+          screen: EOnboardingPagesV2.VerifyPin,
+          params: {
+            mode: EOnboardingV2OneKeyIDLoginMode.KeylessCreateOrRestore,
+          },
+        },
+      });
+    },
+    [assertRecoveryAllowed, navigation],
   );
 
   const checkKeylessWalletCreatedOnServer = useCallback(
@@ -715,24 +755,7 @@ export function useKeylessWallet() {
             isSameEmailAccountAtOldVersion: false,
           },
         });
-        const sameEmailAccountStatus =
-          await backgroundApiProxy.serviceKeylessWallet.apiGetKeylessSameEmailAccountStatus(
-            {
-              token,
-            },
-          );
-        await cacheKeylessOnboardingSameEmailAccountStatus({
-          status: sameEmailAccountStatus,
-        });
-        navigation.navigate(ERootRoutes.Onboarding, {
-          screen: EOnboardingV2Routes.OnboardingV2,
-          params: {
-            screen: EOnboardingPagesV2.VerifyPin,
-            params: {
-              mode: EOnboardingV2OneKeyIDLoginMode.KeylessCreateOrRestore,
-            },
-          },
-        });
+        await navigateToRestorePin(token);
       } else {
         if (blockKeylessCreationIfDisabled({ token, provider })) return;
         navigation.navigate(ERootRoutes.Onboarding, {
@@ -747,6 +770,7 @@ export function useKeylessWallet() {
       handleKeylessOnboardingTimeout,
       intl,
       navigation,
+      navigateToRestorePin,
       persistKeylessOAuthSessionAfterConflictCheck,
       blockKeylessCreationIfDisabled,
     ],
@@ -796,24 +820,7 @@ export function useKeylessWallet() {
       });
 
       if (status === EKeylessCreateWithOneKeyIdPrepareStatus.ContinueRestore) {
-        const sameEmailAccountStatus =
-          await backgroundApiProxy.serviceKeylessWallet.apiGetKeylessSameEmailAccountStatus(
-            {
-              token,
-            },
-          );
-        await cacheKeylessOnboardingSameEmailAccountStatus({
-          status: sameEmailAccountStatus,
-        });
-        navigation.navigate(ERootRoutes.Onboarding, {
-          screen: EOnboardingV2Routes.OnboardingV2,
-          params: {
-            screen: EOnboardingPagesV2.VerifyPin,
-            params: {
-              mode: EOnboardingV2OneKeyIDLoginMode.KeylessCreateOrRestore,
-            },
-          },
-        });
+        await navigateToRestorePin(token);
         return;
       }
 
@@ -829,6 +836,7 @@ export function useKeylessWallet() {
     [
       handleKeylessOnboardingTimeout,
       navigation,
+      navigateToRestorePin,
       blockKeylessCreationIfDisabled,
     ],
   );
@@ -867,6 +875,7 @@ export function useKeylessWallet() {
       provider: EOAuthSocialLoginProvider;
       onTryOtherProvider?: ITryOtherKeylessProvider;
     }) => {
+      await assertRecoveryAllowed();
       const result = await signInWithSocialLogin(provider);
       const accessToken = result?.session?.accessToken;
       const refreshToken = result?.session?.refreshToken;
@@ -876,7 +885,8 @@ export function useKeylessWallet() {
           reason: 'Keyless wallet OAuth login failed: session token not found',
         });
       }
-      if (canCreateRef.current) {
+      await assertRecoveryAllowed();
+      if (sunsetRef.current.canCreate) {
         const { rollbackHandle } = await persistKeylessOAuthSession({
           accessToken,
           refreshToken,
@@ -903,6 +913,7 @@ export function useKeylessWallet() {
           token: accessToken,
         });
       if (!isCreated) {
+        await assertRecoveryAllowed();
         showKeylessWalletNotFound({
           token: accessToken,
           provider,
@@ -921,6 +932,7 @@ export function useKeylessWallet() {
         !(await servicePrime.isLoggedIn())
       ) {
         // A sign-in that lost its session would block storing this one.
+        await assertRecoveryAllowed();
         await servicePrime.clearOneKeyIdAuthStateIfNoActiveToken({
           callerName: 'startKeylessCreateOrRestoreWithOAuthProvider',
         });
@@ -933,15 +945,17 @@ export function useKeylessWallet() {
           provider,
         }))
       ) {
-        await confirmOneKeyIdAccountSwitch(displayEmail);
+        await confirmOneKeyIdAccountSwitch(displayEmail, assertRecoveryAllowed);
       }
       const { rollbackHandle } =
         await persistKeylessOAuthSessionAfterConflictCheck({
           accessToken,
           refreshToken,
+          beforeCommit: assertRecoveryAllowed,
         });
       const oneKeyIdInfo = await servicePrime.getLocalUserInfo();
       if (!oneKeyIdInfo.isLoggedIn || !oneKeyIdInfo.isLoggedInOnServer) {
+        await assertRecoveryAllowed();
         await loginOneKeyIdWithPersistedKeylessSession({
           accessToken,
           rollbackHandle,
@@ -957,6 +971,7 @@ export function useKeylessWallet() {
       });
     },
     [
+      assertRecoveryAllowed,
       checkKeylessWalletCreatedOnServer,
       confirmOneKeyIdAccountSwitch,
       continueKeylessCreateWithPreparedOneKeyId,
@@ -1335,7 +1350,7 @@ export function useKeylessWallet() {
     }) => {
       if (shouldStopForLocalKeylessWallet(prepareResult)) return;
 
-      if (!canCreateRef.current) {
+      if (!sunsetRef.current.canCreate) {
         await startKeylessCreateOrRestoreWithOAuthProvider({
           provider,
           onTryOtherProvider,
