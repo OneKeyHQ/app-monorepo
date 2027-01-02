@@ -62,7 +62,9 @@ export function SearchBar({
       if (platformEnv.isNative) {
         onSearchTextChange?.(text.replaceAll(NATIVE_COMPOSITION_SPACE, ''));
       } else {
-        if (compositionLock.isLocked()) {
+        // Only suppress onSearchTextChange while IME composition is actively
+        // in progress, not during the post-compositionend Enter confirm guard.
+        if (compositionLock.isComposing()) {
           if (controlledValue !== undefined && !onChangeText) {
             onSearchTextChange?.(text);
           }
@@ -108,9 +110,12 @@ export function SearchBar({
     (e: CompositionEvent) => {
       const target = e.target as HTMLInputElement;
       const finalValue = target?.value || '';
+      // Mark active composition ended before notifying listeners so a
+      // same-turn input event does not get suppressed as still composing,
+      // while isLocked() continues guarding the confirming Enter key.
+      compositionLock.end();
       searchTextRef.current = finalValue;
       onSearchTextChange?.(finalValue);
-      compositionLock.end();
     },
     [compositionLock, onSearchTextChange],
   );

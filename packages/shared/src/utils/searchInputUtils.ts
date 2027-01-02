@@ -121,8 +121,8 @@ const PROSE_STOP_WORDS = new Set([
   'just',
   'even',
   'more',
-  'most',
   'such',
+  'onekey',
   'then',
   'here',
   'once',
@@ -960,3 +960,7 @@ export function canUseSearchText(
     isUnsearchableText(text.replace(INVISIBLE_CHARACTERS, replacement).trim()),
   );
 }
+
+export const testUtils = {
+  proseStopWords: PROSE_STOP_WORDS,
+};

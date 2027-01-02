@@ -167,25 +167,27 @@ jest.mock('@onekeyhq/components', () => {
       onChangeText: (value: string) => void;
       onSearchTextChange: (value: string) => void;
     }) => {
-      const React = jest.requireActual<typeof import('react')>('react');
-      const isComposingRef = React.useRef(false);
+      const { useImeCompositionLock } = jest.requireActual<
+        typeof import('@onekeyhq/shared/src/utils/imeUtils')
+      >('@onekeyhq/shared/src/utils/imeUtils');
+      const compositionLock = useImeCompositionLock();
       return (
         <input
           aria-label="Search"
           value={value}
           onCompositionStart={() => {
-            isComposingRef.current = true;
+            compositionLock.start();
           }}
           onChange={(event) => {
             onChangeText(event.target.value);
-            if (!mockIsNative && isComposingRef.current) {
+            if (!mockIsNative && compositionLock.isComposing()) {
               return;
             }
             // Like the native search bar, which drops the spaces of an IME.
             onSearchTextChange(event.target.value.replaceAll('\u2006', ''));
           }}
           onCompositionEnd={(event) => {
-            isComposingRef.current = false;
+            compositionLock.end();
             onSearchTextChange((event.target as HTMLInputElement).value);
           }}
         />
@@ -1002,6 +1004,46 @@ describe('search text', () => {
         jest.advanceTimersByTime(1000);
       });
       expectNothingSent();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('executes search and exits loading when RN-web fires input in the same turn after compositionend', async () => {
+    jest.useFakeTimers();
+    mockUseRealDebounce = true;
+    mockHelpCenterSearch.mockImplementation(async () => ({
+      items: [helpCenterArticle],
+    }));
+    try {
+      render(<UniversalSearch source={EUniversalSearchSource.Unknown} />);
+      const input = screen.getByRole('textbox', { name: 'Search' });
+
+      // Start IME composition with pre-commit text "bi".
+      fireEvent.compositionStart(input);
+      fireEvent.change(input, { target: { value: 'bi' } });
+      expect(screen.getByTestId('search-results-skeleton')).toBeTruthy();
+      expect(mockSearch).not.toHaveBeenCalled();
+
+      // RN-web order: compositionend commits "币", followed in the same turn
+      // by an input/onChangeText event while the Enter guard timer is pending.
+      fireEvent.compositionEnd(input, { target: { value: '币' } });
+      fireEvent.change(input, { target: { value: '币' } });
+      expect((input as HTMLInputElement).value).toBe('币');
+
+      // Advance past debounce and flush async search promises.
+      await act(async () => {
+        jest.advanceTimersByTime(600);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(mockSearch).toHaveBeenCalledWith(
+        expect.objectContaining({ input: '币', isLocalOnly: false }),
+      );
+      expect(mockHelpCenterSearch).toHaveBeenCalledWith({ input: '币' });
+      expect(screen.queryByTestId('search-results-skeleton')).toBeNull();
+      expect(screen.getByText('Backup article')).toBeTruthy();
     } finally {
       jest.useRealTimers();
     }

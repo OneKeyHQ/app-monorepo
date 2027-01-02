@@ -1052,13 +1052,21 @@ export function UniversalSearch({
 
   const handleChangeText = useCallback(
     (val: string) => {
-      // Always cancel any earlier debounced search so an older query cannot
-      // fire while the user continues typing or starts IME composition.
-      handleTextChange.cancel?.();
+      const input = val.trim();
+      const isRejected = !canUseSearchText(val, ESearchTextUse.Local);
+      const isSameCommittedValue =
+        !isRejected &&
+        val === rawSearchValueRef.current &&
+        searchInputRef.current === input;
+      // Cancel any earlier debounced search when the input changes so an older
+      // query cannot fire during typing or IME composition, while preserving a
+      // search just queued for the same value by compositionend in the same turn.
+      if (!isSameCommittedValue) {
+        handleTextChange.cancel?.();
+      }
       rawSearchValueRef.current = val;
       setSearchValue(val); // Update search value state immediately
       updateLookedUpText('');
-      const isRejected = !canUseSearchText(val, ESearchTextUse.Local);
       rejectedRawValueRef.current = isRejected ? val : null;
       if (isRejected) {
         // Drops the results of the text before it and shows "No results".
@@ -1069,7 +1077,6 @@ export function UniversalSearch({
         setSearchStatus(ESearchStatus.done);
         return;
       }
-      const input = val.trim();
       searchInputRef.current = input;
       if (input) {
         setSearchStatus(ESearchStatus.loading);
