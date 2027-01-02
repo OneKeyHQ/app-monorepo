@@ -1501,7 +1501,7 @@ function PerpPortfolioContentComponent({
               })}
             </DashText>
             <SizableText size="$bodyMdMedium" color="$text">
-              {formatPerpsCompactUsd(netDeposits ?? 0)}
+              {netDeposits === null ? '--' : formatPerpsCompactUsd(netDeposits)}
             </SizableText>
           </YStack>
           <YStack gap="$0.5" alignItems="flex-end">

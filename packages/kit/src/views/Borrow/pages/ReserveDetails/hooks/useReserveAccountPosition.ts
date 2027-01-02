@@ -13,6 +13,7 @@ import type {
   IBorrowToken,
 } from '@onekeyhq/shared/types/staking';
 
+import { MORPHO_MARKET_PROVIDER } from '../../../borrowMarketDisplayName';
 import { hasPositiveBorrowBalance } from '../../../components/borrowBalance.utils';
 import {
   getBorrowAssetByReserveAddress,
@@ -29,8 +30,8 @@ export type IReservePositionRow = {
   apy?: string;
 };
 
-// What the account supplies as collateral in the market, the largest first:
-// the Loans window starts its pair on it (P293)
+// What the account supplies as collateral in the market, the largest first, or
+// the only collateral it takes: the Loans window starts its pair on it (P293)
 export type IReserveMarketCollateral = {
   symbol: string;
   reserveAddress: string;
@@ -90,7 +91,12 @@ export function useReserveAccountPosition({
     async () => {
       requestSequenceRef.current += 1;
       const sequence = requestSequenceRef.current;
-      if (!enabled || !accountId || !accountAddress) {
+      const isPublicMorphoPairRead =
+        provider === MORPHO_MARKET_PROVIDER && !accountId && !accountAddress;
+      if (
+        !enabled ||
+        (!isPublicMorphoPairRead && (!accountId || !accountAddress))
+      ) {
         return { scopeKey, reserves: undefined };
       }
       // A partial market can identify the reserve for sharing, but only a
@@ -110,8 +116,9 @@ export function useReserveAccountPosition({
             networkId,
             provider,
             marketAddress,
-            accountId,
-            expectedAccountAddress: accountAddress,
+            ...(accountId && accountAddress
+              ? { accountId, expectedAccountAddress: accountAddress }
+              : {}),
           }),
         );
         if (!isBorrowReservesPayloadUsable(reserves)) return failedRead();
@@ -194,13 +201,27 @@ export function useReserveAccountPosition({
       borrowed && hasBorrowed
         ? { token: borrowed.token, balance: borrowed.borrowedAmount }
         : undefined;
-    const marketCollateral: IReserveMarketCollateral | undefined = collateral
-      ? {
-          symbol: collateral.token.symbol,
-          reserveAddress: collateral.reserveAddress,
-          contractAddress: collateral.token.address,
-        }
-      : undefined;
+    // A Morpho market takes one collateral, supplied there yet or not
+    const supplySelf = getBorrowAssetByReserveAddress({
+      assets: reserves?.supply?.assets,
+      reserveAddress,
+    });
+    const [onlyCollateral, otherCollateral] =
+      provider === MORPHO_MARKET_PROVIDER
+        ? (reserves?.supply?.assets ?? []).filter(
+            (asset) => asset.canBeCollateral && asset !== supplySelf,
+          )
+        : [];
+    const pairCollateral =
+      collateral ?? (otherCollateral ? undefined : onlyCollateral);
+    const marketCollateral: IReserveMarketCollateral | undefined =
+      pairCollateral
+        ? {
+            symbol: pairCollateral.token.symbol,
+            reserveAddress: pairCollateral.reserveAddress,
+            contractAddress: pairCollateral.token.address,
+          }
+        : undefined;
     return {
       reserveToken:
         resolveTokenMetadata && tokenSource
@@ -218,7 +239,7 @@ export function useReserveAccountPosition({
       ),
       marketCollateral,
     };
-  }, [reserveAddress, reserves, resolveTokenMetadata, tokenSource]);
+  }, [provider, reserveAddress, reserves, resolveTokenMetadata, tokenSource]);
 
   const refresh = useCallback(async () => {
     pending.clear();

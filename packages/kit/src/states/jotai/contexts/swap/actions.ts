@@ -1372,14 +1372,40 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
   );
 
   applySwapTabPrefill = contextAtomMethod(
-    (_get, set, { fromToken, toToken }: ISwapTokenPair) => {
+    (
+      get,
+      set,
+      {
+        fromToken,
+        toToken,
+        tradeAgainFromHistory,
+      }: ISwapTokenPair & { tradeAgainFromHistory?: boolean },
+    ) => {
       // A committed prefill supersedes an older, still-pending draft restore.
       this.advanceSwapTabPrefillEditRevision.call(set);
       this.endRecentTokenPairAttribution.call(set);
       set(swapProUserSelectedTokenAtom(), undefined);
       set(swapDeferredQuoteAtom(), undefined);
-      set(swapSelectFromTokenAtom(), fromToken);
-      set(swapSelectToTokenAtom(), toToken);
+      const applyToken = (side: ESwapDirectionType, token: ISwapToken) => {
+        const selected =
+          side === ESwapDirectionType.FROM
+            ? swapSelectFromTokenAtom()
+            : swapSelectToTokenAtom();
+        if (tradeAgainFromHistory) {
+          // History only carries token identity. An unchanged side may never
+          // reload its live price and balance, so keep its current token.
+          if (
+            equalTokenNoCaseSensitive({ token1: get(selected), token2: token })
+          ) {
+            return;
+          }
+          // Reset and replace within this write so neither picker flashes empty.
+          void this.resetSwapTokenData.call(set, side);
+        }
+        set(selected, token);
+      };
+      applyToken(ESwapDirectionType.FROM, fromToken);
+      applyToken(ESwapDirectionType.TO, toToken);
       set(swapFromTokenAmountAtom(), { value: '', isInput: false });
       set(swapToTokenAmountAtom(), { value: '', isInput: false });
       set(swapInputAmountDraftsAtom(), (drafts) => ({

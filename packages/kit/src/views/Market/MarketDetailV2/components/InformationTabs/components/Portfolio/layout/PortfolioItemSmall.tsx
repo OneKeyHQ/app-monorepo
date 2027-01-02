@@ -17,6 +17,11 @@ import type { IMarketAccountPortfolioDisplayItem } from '@onekeyhq/shared/types/
 
 import { PnlCell } from '../components/PnlCell';
 
+import {
+  PORTFOLIO_BALANCE_COLUMN_WIDTH,
+  PORTFOLIO_TOTAL_PNL_COLUMN_WIDTH,
+} from './portfolioColumnConstants';
+
 interface IPortfolioItemSmallProps {
   item: IMarketAccountPortfolioDisplayItem;
   onPress?: (item: IMarketAccountPortfolioDisplayItem) => void;
@@ -102,7 +107,11 @@ function PortfolioItemSmallBase({
       onPress={onPress ? handlePress : undefined}
       cursor={!platformEnv.isNative && onPress ? 'pointer' : undefined}
     >
-      <YStack w={100} minWidth={0} alignItems="flex-start">
+      <YStack
+        w={PORTFOLIO_BALANCE_COLUMN_WIDTH}
+        minWidth={0}
+        alignItems="flex-start"
+      >
         <Currency
           size="$bodySm"
           color="$text"
@@ -133,7 +142,7 @@ function PortfolioItemSmallBase({
         usdValue={pnl?.totalPnlUsd ?? '0'}
         percent={pnl?.totalPnlPercent ?? '0'}
         isSupported={isPnlSupported}
-        columnWidth={110}
+        columnWidth={PORTFOLIO_TOTAL_PNL_COLUMN_WIDTH}
       />
     </XStack>
   );

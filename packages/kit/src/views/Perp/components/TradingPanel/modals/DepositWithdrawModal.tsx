@@ -1,5 +1,12 @@
 import type { ReactNode } from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { BigNumber } from 'bignumber.js';
@@ -108,6 +115,7 @@ import {
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import usePerpDeposit from '../../../hooks/usePerpDeposit';
+import { isPerpsDirectDepositToken } from '../../../hooks/usePerpDepositUtils';
 import { usePerpsAmountKeypad } from '../../../hooks/usePerpsAmountKeypad';
 import {
   notePerpsDepositPreparing,
@@ -384,20 +392,28 @@ function DepositWithdrawForm({
         : undefined,
     [currentPerpsDepositSelectedToken],
   );
+  // An external wallet can change addresses without changing its account ID.
+  const withdrawAmountScope =
+    selectedAction === 'withdraw'
+      ? [
+          'withdraw',
+          selectedAccount.accountId,
+          selectedAccount.accountAddress?.toLowerCase(),
+        ].join(':')
+      : undefined;
   const {
     amount,
     setAmount,
-    setMaxDepositAmount,
+    setDepositShortcutAmount,
     source: amountSource,
     tokenAmount,
-    tokenAmountBN,
+    tokenAmountBN: unroundedTokenAmountBN,
     convertedAmount,
   } = usePerpsAmountInput({
     unit: selectedAction === 'deposit' ? depositInputUnit : 'token',
     tokenPrice: currentPerpsDepositSelectedToken?.price,
     tokenDecimals: currentPerpsDepositSelectedToken?.decimals,
-    resetKey:
-      selectedAction === 'deposit' ? currentDepositTokenIdentity : undefined,
+    resetKey: withdrawAmountScope ?? currentDepositTokenIdentity,
   });
 
   const resetWithdrawAmount = useCallback(() => {
@@ -1089,6 +1105,15 @@ function DepositWithdrawForm({
     [availableBalance.balance],
   );
 
+  // Direct USDC balance checks must use the same truncated quantity as confirmation.
+  const tokenAmountBN = useMemo(
+    () =>
+      isPerpsDirectDepositToken(currentPerpsDepositSelectedToken)
+        ? new BigNumber(tokenAmount || '0')
+        : unroundedTokenAmountBN,
+    [currentPerpsDepositSelectedToken, tokenAmount, unroundedTokenAmountBN],
+  );
+
   const maximumWithdrawAmountBN = useMemo(() => {
     const maximum = shouldReserveWithdrawGas
       ? availableBalanceBN.minus(
@@ -1304,9 +1329,14 @@ function DepositWithdrawForm({
     acceptKeypadAmount,
     Boolean(shouldUseNativeAmountKeypad && canEditAmount),
     inputDecimals,
-    selectedAction === 'deposit'
-      ? `deposit:${currentDepositTokenIdentity ?? ''}:${depositInputUnit}`
-      : selectedAction,
+    withdrawAmountScope ??
+      `deposit:${currentDepositTokenIdentity ?? ''}:${depositInputUnit}`,
+  );
+  // A key pressed during an account switch may not have reached the field yet.
+  const resetEditor = amountKeypad.inputProps.editor?.reset;
+  useLayoutEffect(
+    () => (withdrawAmountScope ? resetEditor : undefined),
+    [resetEditor, withdrawAmountScope],
   );
   const handleAmountBlur = useCallback(() => {
     if (amount && !amountBN.isNaN() && amountBN.gt(0)) {
@@ -1390,7 +1420,7 @@ function DepositWithdrawForm({
           token.symbol,
           token.decimals,
         );
-        setMaxDepositAmount(maxAmount, token);
+        setDepositShortcutAmount(maxAmount, token);
         return;
       }
       if (!isWithdrawDestinationReady) return;
@@ -1399,7 +1429,7 @@ function DepositWithdrawForm({
     [
       checkNativeTokenGasToast,
       selectedAction,
-      setMaxDepositAmount,
+      setDepositShortcutAmount,
       maximumWithdrawAmountBN,
       isWithdrawDestinationReady,
       setAmount,
@@ -2773,15 +2803,7 @@ function DepositWithdrawForm({
         .times(percent)
         .div(100)
         .decimalPlaces(token.decimals ?? 6, BigNumber.ROUND_DOWN);
-      const priceBN = token.price ? new BigNumber(token.price) : tokenPriceBN;
-      setAmount(
-        depositInputUnit === 'usd' && priceBN.gt(0)
-          ? tokenShare
-              .times(priceBN)
-              .decimalPlaces(2, BigNumber.ROUND_DOWN)
-              .toFixed()
-          : tokenShare.toFixed(),
-      );
+      setDepositShortcutAmount(tokenShare, token, 'partial');
       return;
     }
     if (!isWithdrawDestinationReady) return;
@@ -3215,6 +3237,11 @@ function DepositWithdrawForm({
                 key={depositAmountInputKey}
                 ref={amountInputRef}
                 {...amountKeypad.inputProps}
+                {...(shouldUseNativeAmountKeypad && {
+                  autoSize: true,
+                  maxFontSize: 48,
+                  inputAnimation: 'instant',
+                })}
                 value={amount}
                 onChange={handleAmountChange}
                 minHeight={amountInputMinHeight}

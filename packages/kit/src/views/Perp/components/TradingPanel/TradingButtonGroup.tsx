@@ -1037,6 +1037,7 @@ function SideButtonInternal({
         }
       }
 
+      let twapTriggerAbove: boolean | undefined;
       if (latestIsTwapMode) {
         const duration = Number(latestFormData.twapDurationMinutes ?? 0);
         if (!isValidTwapDuration(duration)) {
@@ -1072,14 +1073,13 @@ function SideButtonInternal({
           szDecimals: latestSzDecimals,
           assetType: latestIsSpot ? 'spot' : 'perp',
         });
-        if (
-          rawTriggerPrice &&
-          (!triggerPrice ||
-            typeof getTwapTriggerAbove({
-              triggerPrice,
-              markPrice: latestTwapTriggerReferencePriceBN,
-            }) !== 'boolean')
-        ) {
+        if (triggerPrice) {
+          twapTriggerAbove = getTwapTriggerAbove({
+            triggerPrice,
+            markPrice: latestTwapTriggerReferencePriceBN,
+          });
+        }
+        if (rawTriggerPrice && twapTriggerAbove === undefined) {
           Toast.message({
             title: intl.formatMessage({
               id: ETranslations.perps_input_trigger_price,
@@ -1337,7 +1337,7 @@ function SideButtonInternal({
         }
       }
 
-      return undefined;
+      return { twapTriggerAbove };
     },
     [
       intl,
@@ -1595,32 +1595,37 @@ function SideButtonInternal({
         });
         return;
       }
-      // Validate the same quantity that will be sent, at the latest price.
+      // A tick during activation can bring a reviewed order above the
+      // minimum, but should not invalidate one that already met it.
+      // TWAP always checks the latest reference price.
       const validationState =
         review?.reviewedSize === undefined
           ? submitState
           : {
               ...submitState,
               computedSizeForSide: preEnableOrderPanelState.computedSizeForSide,
-              isMinimumOrderNotMetForSide: isBelowMinimumOrderValue(
-                preEnableOrderPanelState.computedSizeForSide.multipliedBy(
-                  submitState.isTwapMode
-                    ? submitState.twapReferencePriceBN
-                    : submitState.effectivePriceBN,
+              isMinimumOrderNotMetForSide:
+                (submitState.isTwapMode ||
+                  preEnableOrderPanelState.isMinimumOrderNotMetForSide) &&
+                isBelowMinimumOrderValue(
+                  preEnableOrderPanelState.computedSizeForSide.multipliedBy(
+                    submitState.isTwapMode
+                      ? submitState.twapReferencePriceBN
+                      : submitState.effectivePriceBN,
+                  ),
                 ),
-              ),
             };
-      const localInvalidReason = validateOrderPanelState({
+      const validation = validateOrderPanelState({
         orderPanelState: validationState,
         validationSide: side,
         shouldValidateBboPriceError: true,
       });
-      if (localInvalidReason) {
+      if (typeof validation === 'string') {
         if (!hasLoggedDeferredClick) {
           logTradeClick({
             orderPanelState: validationState,
             validationState: 'invalid',
-            localInvalidReason,
+            localInvalidReason: validation,
           });
         }
         return;
@@ -1653,7 +1658,7 @@ function SideButtonInternal({
         const reduceOnlyError = getReduceOnlyOrderGuardError({
           reduceOnly,
           side,
-          size: submitState.computedSizeForSide,
+          size: validationState.computedSizeForSide,
           positionSize: position?.szi,
           missingPositionMessage: submitState.isTwapMode
             ? intl.formatMessage({
@@ -1694,6 +1699,7 @@ function SideButtonInternal({
         showOrderConfirmDialog({
           sourcePage,
           overrideSide: side,
+          expectedTwapTriggerAbove: validation.twapTriggerAbove,
           expectedAccountAddress:
             submitState.perpsAccount?.accountAddress ?? undefined,
           intl,

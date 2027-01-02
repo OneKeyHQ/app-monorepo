@@ -152,10 +152,14 @@ export const SizeInput = memo(
     const [marginAmount, setMarginAmount] = useState('');
     const [isUserTyping, setIsUserTyping] = useState(false);
 
+    const prevInputModeRef = useRef(inputMode);
     const prevValueRef = useRef(value);
     const prevPriceRef = useRef(referencePrice);
     const prevLeverageRef = useRef(leverage);
     const preserveRawInputOnEmptyValueRef = useRef<'usd' | 'margin' | null>(
+      null,
+    );
+    const lastEditRef = useRef<{ unit: ISizeInputUnit; value: string } | null>(
       null,
     );
 
@@ -241,6 +245,7 @@ export const SizeInput = memo(
         setUsdAmount('');
         setMarginAmount('');
         prevValueRef.current = '';
+        lastEditRef.current = null;
         setIsUserTyping(false);
       }
     }, [isSliderMode]);
@@ -269,6 +274,7 @@ export const SizeInput = memo(
           return;
         }
 
+        lastEditRef.current = null;
         setUsdAmount('');
         setMarginAmount('');
         setIsUserTyping(false);
@@ -424,6 +430,9 @@ export const SizeInput = memo(
       (newValue: string) => {
         setIsUserTyping(true);
         onRequestManualMode?.();
+        if (onDisplayValueChange) {
+          lastEditRef.current = { unit: inputMode, value: newValue };
+        }
 
         if (inputMode === 'token') {
           setTokenAmount(newValue);
@@ -539,47 +548,84 @@ export const SizeInput = memo(
       };
     }, [inputAccessoryAction, minimumOrderActionRef]);
 
-    const handleModeChange = useCallback(
-      (newMode: string) => {
-        const mode = newMode as 'token' | 'usd' | 'margin';
-        if (mode === inputMode) return;
-
-        onRequestManualMode?.();
-        setInputMode(mode);
+    const convertInputMode = useCallback(
+      (mode: ISizeInputUnit, previousMode: ISizeInputUnit) => {
         setIsUserTyping(false);
 
-        let displayValue = '';
-        if (mode === 'usd' && tokenAmount) {
-          const usdValue = calcUsdFromToken(tokenAmount);
-          if (usdValue) setUsdAmount(usdValue);
-          displayValue = usdValue || usdAmount;
-          const marginValue = calcMarginFromToken(tokenAmount);
-          if (marginValue) setMarginAmount(marginValue);
-        } else if (mode === 'token' && tokenAmount) {
-          displayValue = tokenAmount;
-          const marginValue = calcMarginFromToken(tokenAmount);
-          if (marginValue) setMarginAmount(marginValue);
-        } else if (mode === 'margin' && tokenAmount) {
-          const marginValue = calcMarginFromToken(tokenAmount);
-          if (marginValue) setMarginAmount(marginValue);
-          displayValue = marginValue || marginAmount;
+        // The chart sizes from the displayed amount. Without a conversion,
+        // only restore an actual edit in that unit, never an old estimate.
+        const edit = lastEditRef.current;
+        const draft = edit?.unit === mode ? edit.value : '';
+        let tokenValue = tokenAmount;
+        if (edit && previousMode !== 'token') {
+          tokenValue =
+            previousMode === 'usd'
+              ? calcTokenFromUsd(usdAmount)
+              : calcTokenFromMargin(marginAmount);
         }
 
+        let displayValue = '';
+        if (mode === 'usd') {
+          displayValue =
+            calcUsdFromToken(tokenValue) || (edit ? draft : usdAmount);
+          setUsdAmount(displayValue);
+          const marginValue = calcMarginFromToken(tokenValue);
+          if (marginValue) setMarginAmount(marginValue);
+        } else if (mode === 'token') {
+          tokenValue = tokenValue || draft;
+          displayValue = tokenValue;
+          const marginValue = calcMarginFromToken(tokenValue);
+          if (marginValue) setMarginAmount(marginValue);
+        } else if (mode === 'margin') {
+          displayValue =
+            calcMarginFromToken(tokenValue) || (edit ? draft : marginAmount);
+          setMarginAmount(displayValue);
+        }
+
+        if (tokenValue !== tokenAmount) {
+          // Preserve the typed draft when a conversion is unavailable.
+          prevValueRef.current = tokenValue;
+          setTokenAmount(tokenValue);
+        }
         onDisplayValueChange?.({
           inputMode: mode,
           displayValue,
-          tokenValue: tokenAmount,
+          tokenValue,
         });
       },
       [
-        inputMode,
         tokenAmount,
         usdAmount,
         marginAmount,
         calcUsdFromToken,
         calcMarginFromToken,
-        onRequestManualMode,
+        calcTokenFromUsd,
+        calcTokenFromMargin,
         onDisplayValueChange,
+      ],
+    );
+
+    // Chart tickets also receive unit changes from other extension pages.
+    useEffect(() => {
+      const previousMode = prevInputModeRef.current;
+      prevInputModeRef.current = inputMode;
+      if (onDisplayValueChange && !isSliderMode && previousMode !== inputMode) {
+        convertInputMode(inputMode, previousMode);
+      }
+    }, [convertInputMode, inputMode, isSliderMode, onDisplayValueChange]);
+
+    const handleModeChange = useCallback(
+      (mode: ISizeInputUnit) => {
+        if (mode === inputMode) return;
+        onRequestManualMode?.();
+        setInputMode(mode);
+        if (!onDisplayValueChange) convertInputMode(mode, inputMode);
+      },
+      [
+        convertInputMode,
+        inputMode,
+        onDisplayValueChange,
+        onRequestManualMode,
         setInputMode,
       ],
     );

@@ -576,9 +576,10 @@ class ServiceStaking extends ServiceBase {
     string,
     {
       identity: string;
-      state: 'pending' | 'retryable' | 'sent';
+      state: 'pending' | 'retryable' | 'sent' | 'reconciling';
       guardHistory: boolean;
       order?: IAddEarnOrderParams;
+      deferredTx?: IChangedPendingTxInfo;
     }
   >();
 
@@ -4662,20 +4663,51 @@ class ServiceStaking extends ServiceBase {
       });
     }
     if (attemptId) {
-      if (
-        guardHistory &&
-        remoteStatus === 'synced' &&
-        order.status === EDecodedTxStatus.Pending
-      ) {
-        // EarnOrders retains this attempt for durable duplicate detection.
-        this.earnOrderRecordAttempts.delete(attemptId);
-      } else {
-        this.earnOrderRecordAttempts.set(attemptId, {
-          identity,
-          guardHistory,
-          order: recoveryOrder,
-          state: 'sent',
-        });
+      const currentAttempt = this.earnOrderRecordAttempts.get(attemptId);
+      if (currentAttempt) {
+        const deferredTx = currentAttempt.deferredTx;
+        const effectiveIdentity = currentAttempt.identity;
+        const effectiveOrder = currentAttempt.order ?? recoveryOrder;
+        const latestTxId =
+          effectiveOrder?.txId ?? (order as IEarnOrderItem).txId;
+        const normalizeTx = (value: string) =>
+          networkUtils.isEvmNetwork({ networkId: order.networkId })
+            ? value.toLowerCase()
+            : value;
+        const matchingDeferredTx =
+          deferredTx && normalizeTx(deferredTx.txId) === normalizeTx(latestTxId)
+            ? deferredTx
+            : undefined;
+        if (
+          guardHistory &&
+          remoteStatus === 'synced' &&
+          order.status === EDecodedTxStatus.Pending
+        ) {
+          // EarnOrders retains this attempt for durable duplicate detection.
+          this.earnOrderRecordAttempts.delete(attemptId);
+          if (matchingDeferredTx) {
+            await this.updateEarnOrder({ txs: [matchingDeferredTx] });
+          }
+        } else {
+          const sentAttempt = {
+            identity: effectiveIdentity,
+            guardHistory,
+            order: effectiveOrder,
+            state: 'sent' as const,
+          };
+          this.earnOrderRecordAttempts.set(attemptId, sentAttempt);
+          if (matchingDeferredTx && guardHistory) {
+            await this.recoverGuardedEthenaOrder({
+              order: {
+                ...(order as IEarnOrderItem),
+                txId: latestTxId,
+                recordAttemptId: attemptId,
+              },
+              tx: matchingDeferredTx,
+              attempt: sentAttempt,
+            }).catch(() => false);
+          }
+        }
       }
     }
     return {
@@ -4700,7 +4732,7 @@ class ServiceStaking extends ServiceBase {
     tx: IChangedPendingTxInfo;
     attempt: {
       identity: string;
-      state: 'pending' | 'retryable' | 'sent';
+      state: 'pending' | 'retryable' | 'sent' | 'reconciling';
     };
   }) {
     if (
@@ -4710,6 +4742,24 @@ class ServiceStaking extends ServiceBase {
       !order.recordAttemptId
     )
       return false;
+    if (attempt.state === 'reconciling') {
+      return false;
+    }
+    if (attempt.state === 'pending') {
+      if (
+        attempt.identity ===
+        JSON.stringify([order.networkId, order.orderId, order.txId])
+      ) {
+        const current = this.earnOrderRecordAttempts.get(order.recordAttemptId);
+        if (current?.state === 'pending') {
+          this.earnOrderRecordAttempts.set(order.recordAttemptId, {
+            ...current,
+            deferredTx: tx,
+          });
+        }
+      }
+      return false;
+    }
     if (attempt.state === 'retryable') {
       await this.addEarnOrder(
         {
@@ -4735,6 +4785,149 @@ class ServiceStaking extends ServiceBase {
       orderId: order.orderId,
       recordAttemptId: order.recordAttemptId,
     });
+  }
+
+  @backgroundMethod()
+  async hasUnreconciledEthenaUnstake({
+    accountId,
+    networkId,
+    expectedAccountAddress,
+  }: {
+    accountId: string;
+    networkId: string;
+    expectedAccountAddress?: string;
+  }) {
+    const hasAnyGuarded = Array.from(
+      this.earnOrderRecordAttempts.values(),
+    ).some((entry) => entry.guardHistory);
+    if (!hasAnyGuarded || !networkUtils.isEvmNetwork({ networkId })) {
+      return false;
+    }
+    const [xpub, accountAddress] = await Promise.all([
+      this.backgroundApi.serviceAccount.getAccountXpub({
+        accountId,
+        networkId,
+      }),
+      this.backgroundApi.serviceAccount.getAccountAddressForApi({
+        accountId,
+        networkId,
+      }),
+    ]);
+    if (!accountAddress) return false;
+    if (
+      expectedAccountAddress &&
+      accountAddress.toLowerCase() !== expectedAccountAddress.toLowerCase()
+    ) {
+      return true;
+    }
+    const preReadIdentities = new Map(
+      Array.from(this.earnOrderRecordAttempts.entries())
+        .filter(([, entry]) => entry.guardHistory)
+        .map(([id, entry]) => [id, entry.identity]),
+    );
+    if (!preReadIdentities.size) return false;
+    const { localHistory } = this.backgroundApi.simpleDb;
+    const params = { networkId, accountAddress, xpub };
+    const [pendingTxs, confirmedTxs] = await Promise.all([
+      localHistory.getAccountLocalHistoryPendingTxs(params),
+      localHistory.getAccountLocalHistoryConfirmedTxs(params),
+    ]);
+    const guardedEntries = Array.from(
+      this.earnOrderRecordAttempts.entries(),
+    ).filter(([, entry]) => entry.guardHistory);
+    for (const [attemptId, entry] of guardedEntries) {
+      const preIdentity = preReadIdentities.get(attemptId);
+      if (!preIdentity || preIdentity !== entry.identity) {
+        return true;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(entry.identity);
+      } catch {
+        parsed = undefined;
+      }
+      if (
+        Array.isArray(parsed) &&
+        parsed[0] === networkId &&
+        typeof parsed[1] === 'string' &&
+        typeof parsed[2] === 'string'
+      ) {
+        const [, , txId] = parsed as [string, string, string];
+        const normalizedTxId = txId.toLowerCase();
+        const pendingMatch = pendingTxs.find(
+          (item) =>
+            item.replacedType !== EReplaceTxType.Cancel &&
+            item.decodedTx.networkId === networkId &&
+            item.decodedTx.txid.toLowerCase() === normalizedTxId,
+        );
+        if (pendingMatch) {
+          return true;
+        }
+        const confirmedMatch = confirmedTxs.find(
+          (item) =>
+            item.replacedType !== EReplaceTxType.Cancel &&
+            item.decodedTx.networkId === networkId &&
+            item.decodedTx.txid.toLowerCase() === normalizedTxId,
+        );
+        if (!confirmedMatch) {
+          if (
+            this.earnOrderRecordAttempts.get(attemptId)?.identity !==
+            entry.identity
+          ) {
+            return true;
+          }
+        } else {
+          const finalStatus =
+            confirmedMatch.decodedTx.status === EDecodedTxStatus.Failed
+              ? EDecodedTxStatus.Failed
+              : EDecodedTxStatus.Confirmed;
+          if (entry.state === 'pending' || entry.state === 'reconciling') {
+            if (finalStatus === EDecodedTxStatus.Confirmed) return true;
+          } else {
+            const order =
+              (await this.backgroundApi.simpleDb.earnOrders.getOrderByTxId(
+                txId,
+              )) ??
+              (entry.order
+                ? ({
+                    ...entry.order,
+                    recordAttemptId: attemptId,
+                  } as IEarnOrderItem)
+                : undefined);
+            const latestEntry = this.earnOrderRecordAttempts.get(attemptId);
+            if (latestEntry && latestEntry.identity !== entry.identity) {
+              return true;
+            }
+            if (order) {
+              const reconciled = await this.recoverGuardedEthenaOrder({
+                order,
+                tx: {
+                  txId,
+                  networkId,
+                  accountId,
+                  status: finalStatus,
+                },
+                attempt: entry,
+              }).catch(() => false);
+              if (!reconciled && finalStatus === EDecodedTxStatus.Confirmed) {
+                return true;
+              }
+            } else if (finalStatus === EDecodedTxStatus.Confirmed) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    for (const [attemptId, entry] of this.earnOrderRecordAttempts.entries()) {
+      if (
+        entry.guardHistory &&
+        preReadIdentities.get(attemptId) !== entry.identity
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @backgroundMethod()
@@ -4774,7 +4967,7 @@ class ServiceStaking extends ServiceBase {
       return false;
     }
     // A history update and an explicit retry can observe the same unreported order.
-    const lease = { ...attempt, state: 'pending' as const };
+    const lease = { ...attempt, state: 'reconciling' as const };
     this.earnOrderRecordAttempts.set(recordAttemptId, lease);
     let finalized = false;
     try {
@@ -5128,6 +5321,58 @@ class ServiceStaking extends ServiceBase {
         attempt.state === 'sent'
       )
         this.earnOrderRecordAttempts.delete(params.expectedRecordAttemptId);
+    } else if (result.order.recordAttemptId) {
+      const attemptId = result.order.recordAttemptId;
+      const attempt = this.earnOrderRecordAttempts.get(attemptId);
+      if (attempt?.guardHistory) {
+        const normalize = (value: string) =>
+          networkUtils.isEvmNetwork({ networkId: result.order!.networkId })
+            ? value.toLowerCase()
+            : value;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(attempt.identity);
+        } catch {
+          parsed = undefined;
+        }
+        const matchesReplaced =
+          Array.isArray(parsed) &&
+          parsed[0] === result.order.networkId &&
+          parsed[1] === result.order.orderId &&
+          typeof parsed[2] === 'string' &&
+          (normalize(parsed[2]) === normalize(params.currentTxId) ||
+            Boolean(
+              result.order.previousTxIds?.some(
+                (prev) => normalize(prev) === normalize(parsed[2] as string),
+              ),
+            ));
+        if (matchesReplaced) {
+          if (params.status === EDecodedTxStatus.Removed) {
+            this.earnOrderRecordAttempts.delete(attemptId);
+          } else if (
+            params.newTxId &&
+            params.status === EDecodedTxStatus.Pending
+          ) {
+            const nextTxId = result.order.txId;
+            this.earnOrderRecordAttempts.set(attemptId, {
+              ...attempt,
+              identity: JSON.stringify([
+                result.order.networkId,
+                result.order.orderId,
+                nextTxId,
+              ]),
+              order: attempt.order
+                ? { ...attempt.order, txId: nextTxId }
+                : undefined,
+              deferredTx:
+                attempt.deferredTx &&
+                normalize(attempt.deferredTx.txId) === normalize(nextTxId)
+                  ? attempt.deferredTx
+                  : undefined,
+            });
+          }
+        }
+      }
     }
     defaultLogger.staking.order.updateOrderStatusByTxId({
       status: params.status,
@@ -5695,6 +5940,22 @@ class ServiceStaking extends ServiceBase {
   }) {
     return loadBorrowActionServiceUtils().then((utils) =>
       utils.borrowBuildApproveDelegationTransaction(this, params),
+    );
+  }
+
+  @backgroundMethod()
+  borrowBuildMorphoAuthorizationTransaction(params: {
+    networkId: string;
+    provider: string;
+    marketAddress: string;
+    reserveAddress: string;
+    accountId: string;
+    expectedAccountAddress?: string;
+    action: 'borrow' | 'withdraw';
+    amount: string;
+  }) {
+    return loadBorrowActionServiceUtils().then((utils) =>
+      utils.borrowBuildMorphoAuthorizationTransaction(this, params),
     );
   }
 

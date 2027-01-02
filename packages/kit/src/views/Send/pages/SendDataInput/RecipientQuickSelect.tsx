@@ -87,6 +87,7 @@ import {
 } from './recipientListAddressUtils';
 import {
   recipientIdentityRow,
+  recipientSearchListKey,
   recipientSnapshot,
   useRecipientNativeListTheme,
 } from './recipientNativeList';
@@ -1032,6 +1033,7 @@ function AccountRecipients({
   if (nativeList) {
     return (
       <NativeList
+        key={recipientSearchListKey(isSearchActive ? searchValue : '')}
         style={{ flex: 1 }}
         snapshot={nativeRowItems.snapshot}
         keyboardShouldPersistTaps="handled"
@@ -1428,6 +1430,7 @@ function AddressBookRecipients({
   if (nativeList) {
     return (
       <NativeList
+        key={recipientSearchListKey(isSearchActive ? searchValue : '')}
         style={{ flex: 1 }}
         snapshot={nativeAddressBookItems.snapshot}
         keyboardShouldPersistTaps="handled"

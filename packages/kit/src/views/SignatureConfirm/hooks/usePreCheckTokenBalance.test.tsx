@@ -54,6 +54,8 @@ const mockAtomsState = {
     selectedPayer: 'wallet',
     gasAccountQuote: undefined,
   },
+  // No max sweep here: that path is covered in the maxSweep test file.
+  unsignedTxs: [],
 };
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm', () => ({
@@ -62,6 +64,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm', () => ({
   useNativeTokenInfoAtom: () => [mockAtomsState.nativeTokenInfo],
   usePayWithTokenInfoAtom: () => [mockAtomsState.payWithTokenInfo],
   useSendSelectedFeeInfoAtom: () => [mockAtomsState.sendSelectedFeeInfo],
+  useUnsignedTxsAtom: () => [mockAtomsState.unsignedTxs],
   useSignatureConfirmActions: () => ({
     current: {
       updateNativeTokenTransferAmount: mockUpdateNativeTokenTransferAmount,
@@ -121,6 +124,7 @@ describe('usePreCheckTokenBalance', () => {
 
     renderHook(() =>
       usePreCheckTokenBalance({
+        accountId: 'account',
         networkId: 'ada--0',
         transferPayload: {
           amountToSend: '19.799097',
@@ -151,6 +155,7 @@ describe('usePreCheckTokenBalance', () => {
 
     renderHook(() =>
       usePreCheckTokenBalance({
+        accountId: 'account',
         networkId: 'evm--1',
         transferPayload: {
           amountToSend: '19.799097',

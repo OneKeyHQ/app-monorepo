@@ -7773,13 +7773,18 @@ class ServiceAccount extends ServiceBase {
     deviceId,
     withUserInteraction,
     throwError,
+    oneKeyOperationLease,
   }: {
     wallet: IDBWallet | undefined;
     connectId: string | undefined;
     deviceId: string | undefined;
     withUserInteraction: boolean;
     throwError?: boolean;
+    oneKeyOperationLease?: IOneKeyHardwareOperationLease;
   }) => {
+    if (oneKeyOperationLease?.signal?.aborted) {
+      return;
+    }
     if (!wallet?.id) {
       return;
     }
@@ -7808,6 +7813,7 @@ class ServiceAccount extends ServiceBase {
       throwError: throwError ?? false,
       withUserInteraction,
       vendor: wallet?.associatedDeviceInfo?.vendor,
+      ...(oneKeyOperationLease ? { oneKeyOperationLease } : {}),
     });
     if (xfp) {
       await localDb.updateWalletsHashAndXfp({
@@ -7821,22 +7827,60 @@ class ServiceAccount extends ServiceBase {
 
   generateHwWalletsMissingXfpDebounced = debounce(
     (params: Parameters<typeof this.generateHwWalletsMissingXfpFn>[0]) => {
-      const operation = () => this.generateHwWalletsMissingXfpFn(params);
+      const operation = async (lease?: IOneKeyHardwareOperationLease) => {
+        if (
+          !params.withUserInteraction &&
+          (await this.backgroundApi.serviceHardwareUI.isFirmwareUpdateRunning?.())
+        ) {
+          return;
+        }
+        if (lease?.signal?.aborted) {
+          return;
+        }
+        const abortSignal = !params.withUserInteraction
+          ? lease?.signal
+          : undefined;
+        const onAbort = () => {
+          void this.backgroundApi.serviceHardware.cancel({
+            connectId: params.connectId,
+            oneKeyOperationLease: lease,
+          });
+        };
+        abortSignal?.addEventListener('abort', onAbort, { once: true });
+        try {
+          await this.generateHwWalletsMissingXfpFn({
+            ...params,
+            ...(lease ? { oneKeyOperationLease: lease } : {}),
+          });
+        } finally {
+          abortSignal?.removeEventListener('abort', onAbort);
+        }
+      };
       const vendor =
         params.wallet?.associatedDeviceInfo?.vendor ?? EHardwareVendor.onekey;
       if (getVendorProfile(vendor).isThirdParty) {
         void operation();
         return;
       }
-      void this.backgroundApi.serviceHardwareUI.runExclusiveOneKeyOperation(
-        operation,
-        {
-          deviceKey:
-            params.wallet?.associatedDevice ||
-            params.deviceId ||
-            params.connectId,
-        },
-      );
+      const deviceKey =
+        params.wallet?.associatedDevice || params.deviceId || params.connectId;
+      if (params.withUserInteraction) {
+        void this.backgroundApi.serviceHardwareUI.runExclusiveOneKeyOperation(
+          operation,
+          {
+            deviceKey,
+            priority: 'normal',
+          },
+        );
+      } else {
+        void this.backgroundApi.serviceHardwareUI.tryRunExclusiveOneKeyOperation(
+          operation,
+          {
+            deviceKey,
+            priority: 'background',
+          },
+        );
+      }
     },
     3000,
     {

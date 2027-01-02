@@ -2432,7 +2432,7 @@ describe('standalone Pay with', () => {
   });
 
   it.each([
-    { minToAmount: undefined, toAmount: '1.20' },
+    { minToAmount: undefined, toAmount: '0.999999' },
     { minToAmount: 'invalid', toAmount: '1.20' },
     { minToAmount: ['1'], toAmount: '1.20' },
     { minToAmount: { toString: null }, toAmount: '1.20' },
@@ -2512,6 +2512,93 @@ describe('standalone Pay with', () => {
     },
   );
 
+  it('allows an estimate-only bridge quote without minToAmount (e.g. SwapHifiSwap) to win Swap ranking and open confirmation (OK-70757)', async () => {
+    const eth = {
+      ...fromToken,
+      networkId: 'evm--1',
+      symbol: 'ETH',
+      decimals: 18,
+      contractAddress: '',
+      isNative: true,
+    };
+    const usdt = {
+      ...toToken,
+      networkId: 'evm--56',
+      symbol: 'USDT',
+      decimals: 18,
+      contractAddress: BinanceSmartChainUSDT,
+    };
+    const prepared = prepareSwapFixture();
+    const hifiQuote = {
+      info: { provider: 'SwapHifiSwap', providerName: 'HiFiSwap' },
+      fromTokenInfo: eth,
+      toTokenInfo: usdt,
+      fromAmount: '0.00879111',
+      toAmount: '13.415885858048146358',
+      minToAmount: undefined,
+      toAmountSlippage: 0,
+    };
+    const lowerWithMin = {
+      info: { provider: 'swap_0x', providerName: '0x' },
+      fromTokenInfo: eth,
+      toTokenInfo: usdt,
+      fromAmount: '0.00879111',
+      toAmount: '13.10',
+      minToAmount: '12.969',
+    };
+    mockCheckAllowance.mockResolvedValue({ isApproved: true });
+    mockBuildSwap.mockResolvedValue({
+      result: { ...hifiQuote },
+      tx: prepared.execution.encodedTx,
+    });
+    jest
+      .mocked(buildMarketExecutionPayload)
+      .mockResolvedValue(prepared.execution);
+    mockFetchQuote.mockImplementationOnce(async () => {
+      emitQuoteEvent({
+        type: 'message',
+        data: JSON.stringify({ data: [hifiQuote, lowerWithMin] }),
+        lastEventId: null,
+        url: '',
+      });
+      emitQuoteEvent({ type: 'done' });
+    });
+    const onQuote = jest.fn();
+    const beforeSend = jest.fn(async () => true);
+    const opened = Promise.withResolvers<Parameters<INavigate>[0]>();
+    const transfer = sendEarnTransfer({
+      account: payer,
+      toAccount: { ...payer, networkId: usdt.networkId },
+      fromToken: eth,
+      toToken: usdt,
+      amount: '0.00879111',
+      transferLimits: {
+        minimumDeposit: '1',
+        precision: 18,
+      },
+      isCurrent: () => true,
+      currencyInfo: { id: 'usd', symbol: '$' },
+      onBroadcast: jest.fn(),
+      beforeSend,
+      onQuote,
+      navigateToConfirm: async (callbacks) => opened.resolve(callbacks),
+    });
+    const confirm = await opened.promise;
+    expect(onQuote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        info: hifiQuote.info,
+        toAmount: hifiQuote.toAmount,
+      }),
+    );
+    expect(beforeSend).toHaveBeenCalledTimes(1);
+    expect(beforeSend).toHaveBeenCalledWith(
+      '13.415885858048146358',
+      '13.415885858048146358',
+    );
+    confirm.onCancel?.();
+    await expect(transfer).resolves.toBe(false);
+  });
+
   it.each([
     { limited: false, nextMinimum: '1', expected: 'higher' },
     { limited: true, nextMinimum: '1', expected: 'lower' },
@@ -2550,7 +2637,10 @@ describe('standalone Pay with', () => {
         toAmount: '1.1',
         minToAmount: nextMinimum,
       };
-      for (const data of [[higher, lower], [{ ...higher, minToAmount: '' }]]) {
+      for (const data of [
+        [higher, lower],
+        [{ ...higher, minToAmount: '0.95' }],
+      ]) {
         emitQuoteEvent({
           type: 'message',
           data: JSON.stringify({ data }),
@@ -2561,7 +2651,7 @@ describe('standalone Pay with', () => {
       emitQuoteEvent({ type: 'done' });
       await expect(request).resolves.toMatchObject({
         info: expected === 'higher' ? higher.info : lower.info,
-        minToAmount: expected === 'higher' ? '' : nextMinimum,
+        minToAmount: expected === 'higher' ? '0.95' : nextMinimum,
       });
     },
   );
@@ -2610,13 +2700,28 @@ describe('standalone Pay with', () => {
     },
   );
 
-  it('keeps a missing built minimum distinct from an unchanged estimate', async () => {
-    const beforeSend = jest.fn(async (minimum: string) => Boolean(minimum));
-    await expect(
-      openTransfer({ quotedMinimum: '4', minimum: '', beforeSend }),
-    ).rejects.toThrow('Transfer did not open');
-    expect(beforeSend).toHaveBeenLastCalledWith('', '4');
-    expect(persistEarnSwapHistory).not.toHaveBeenCalled();
+  it('falls back to the built estimate when a provider omits minToAmount on both quote and build, and preserves a quoted minToAmount when build-tx omits it (OK-70757)', async () => {
+    const beforeSend = jest.fn(async (amount: string) => Number(amount) >= 3.9);
+    const estimateOnly = await openTransfer({
+      quotedMinimum: '',
+      minimum: '',
+      beforeSend,
+    });
+    expect(beforeSend).toHaveBeenCalledTimes(1);
+    expect(beforeSend).toHaveBeenCalledWith('4', '4');
+    estimateOnly.confirm.onCancel?.();
+    await expect(estimateOnly.result).resolves.toBe(false);
+
+    beforeSend.mockClear();
+    const preservedMin = await openTransfer({
+      quotedMinimum: '3.95',
+      minimum: '',
+      beforeSend,
+    });
+    expect(beforeSend).toHaveBeenCalledTimes(1);
+    expect(beforeSend).toHaveBeenCalledWith('3.95', '4');
+    preservedMin.confirm.onCancel?.();
+    await expect(preservedMin.result).resolves.toBe(false);
   });
 
   it('stops before confirmation when the built minimum no longer backs the loan (OK-69814)', async () => {

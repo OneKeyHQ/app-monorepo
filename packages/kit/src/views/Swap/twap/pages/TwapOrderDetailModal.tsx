@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useNavigation, useRoute } from '@react-navigation/core';
+import BigNumber from 'bignumber.js';
 import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
 
@@ -188,6 +189,11 @@ function TwapOrderDetailContent({
   const allowance =
     allowanceCheck?.spender === spender ? allowanceCheck?.value : undefined;
   const [approvingNextPart, setApprovingNextPart] = useState(false);
+  const [verifiedSellToken, setVerifiedSellToken] = useState<{
+    orderId: string;
+    contractAddress: string;
+    decimals: number;
+  }>();
   const [loadPhase, setLoadPhase] = useState<'loading' | 'ready' | 'failed'>(
     initialOrder?.lastState?.parts.length ? 'ready' : 'loading',
   );
@@ -256,9 +262,70 @@ function TwapOrderDetailContent({
         }
       }
       if (generation !== requestIdRef.current) return true;
-      const currentOrder = refreshedOrders.find((item) => item.id === orderId);
-      if (currentOrder) {
-        setAllOrders(refreshedOrders);
+      const foundOrder = refreshedOrders.find((item) => item.id === orderId);
+      if (foundOrder) {
+        let currentOrder = foundOrder;
+        const hasLocalProvenance = Boolean(
+          currentOrder.accountId &&
+          currentOrder.twapSalt &&
+          currentOrder.twapStaticInput,
+        );
+        if (!hasLocalProvenance) {
+          if (
+            typeof backgroundApiProxy.serviceSwap.verifyTwapOrderSellToken ===
+            'function'
+          ) {
+            try {
+              const verified =
+                await backgroundApiProxy.serviceSwap.verifyTwapOrderSellToken(
+                  currentOrder,
+                );
+              if (generation !== requestIdRef.current) return true;
+              const nextDecimals = verified.decimals;
+              const nextAllowanceTarget =
+                verified.allowanceTarget ?? currentOrder.allowanceTarget;
+              if (
+                nextDecimals !== currentOrder.fromToken.decimals ||
+                nextAllowanceTarget !== currentOrder.allowanceTarget
+              ) {
+                const shift = currentOrder.fromToken.decimals - nextDecimals;
+                currentOrder = {
+                  ...currentOrder,
+                  allowanceTarget: nextAllowanceTarget,
+                  fromToken: {
+                    ...currentOrder.fromToken,
+                    decimals: nextDecimals,
+                  },
+                  fromTokenAmount:
+                    shift === 0
+                      ? currentOrder.fromTokenAmount
+                      : new BigNumber(currentOrder.fromTokenAmount)
+                          .shiftedBy(shift)
+                          .toFixed(),
+                };
+              }
+              setVerifiedSellToken({
+                orderId: currentOrder.id,
+                contractAddress: verified.contractAddress,
+                decimals: verified.decimals,
+              });
+            } catch {
+              if (generation !== requestIdRef.current) return true;
+              setVerifiedSellToken((prev) =>
+                prev?.orderId === currentOrder.id ? undefined : prev,
+              );
+            }
+          } else {
+            setVerifiedSellToken((prev) =>
+              prev?.orderId === currentOrder.id ? undefined : prev,
+            );
+          }
+        }
+        setAllOrders(
+          refreshedOrders.map((item) =>
+            item.id === currentOrder.id ? currentOrder : item,
+          ),
+        );
         applyOrder(currentOrder);
         setLoadPhase(
           detailFailed ||
@@ -498,8 +565,20 @@ function TwapOrderDetailContent({
     ? stockFundingAccount.indexedAccountId === accountInfo?.indexedAccount?.id
     : stockFundingAccount.otherWalletTypeAccountId ===
       (accountInfo?.dbAccount?.id ?? targetAccountId);
+  const isOrderSellVerified = Boolean(
+    order &&
+    ((order.accountId && order.twapSalt && order.twapStaticInput) ||
+      (verifiedSellToken &&
+        verifiedSellToken.orderId === order.id &&
+        equalsIgnoreCase(
+          verifiedSellToken.contractAddress,
+          order.fromToken.contractAddress,
+        ) &&
+        verifiedSellToken.decimals === order.fromToken.decimals)),
+  );
   const canDeposit =
     !isEnded &&
+    isOrderSellVerified &&
     nextPartWarning?.kind === 'balance' &&
     matchesSelection &&
     !!targetAccountId &&
@@ -1038,6 +1117,7 @@ function TwapOrderDetailContent({
               accountId={resolvedAccountId}
               canCancel={canCancel}
               isCancelPending={isCancelPending}
+              isSellVerified={isOrderSellVerified}
               onSubmitted={() => {
                 setAwaitingCancelSync(true);
                 void loadOrderData();

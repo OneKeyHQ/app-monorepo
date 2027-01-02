@@ -56,6 +56,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IDeFiProtocolLendingActionSource } from '@onekeyhq/shared/src/routes/assetDetails';
 import defiActionUtils from '@onekeyhq/shared/src/utils/defiActionUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
@@ -1832,7 +1833,12 @@ function ProtocolLendingActionBorrowContent({
                 })}
                 valueNode={
                   <XStack alignItems="center" gap="$2" flexShrink={0}>
-                    <Stack opacity={healthFactor.latest ? 0.5 : 1}>
+                    <Stack
+                      collapsable={
+                        platformEnv.isNativeAndroid ? false : undefined
+                      }
+                      opacity={healthFactor.latest ? 0.5 : 1}
+                    >
                       <EarnText
                         text={healthFactor.current?.title}
                         size="$bodyMdMedium"

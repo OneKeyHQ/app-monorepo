@@ -33,7 +33,10 @@ import {
   useSignatureConfirmActions,
   useSignatureConfirmContextData,
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
-import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useCurrencyPersistAtom,
+  useSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -52,7 +55,7 @@ import {
 } from '@onekeyhq/shared/types/signatureConfirm';
 import { EApproveType } from '@onekeyhq/shared/types/tx';
 
-import { formatHeroAmount } from '../../utils/exactAmount';
+import { formatHeroAmount, getHeroAmountWorth } from '../../utils/exactAmount';
 import { showApproveEditor } from '../ApproveEditor';
 import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
 import { SignatureConfirmItem } from '../SignatureConfirmItem';
@@ -121,14 +124,21 @@ type ISignatureConfirmItemType = IYStackProps;
 function useHeroAmountValue(
   amount: string,
   price: number | string | undefined,
+  priceCurrency: string | undefined,
 ) {
   const [{ currencyInfo }] = useSettingsPersistAtom();
-  const priceBN = new BigNumber(price ?? Number.NaN);
-  const worth = new BigNumber(amount).abs().times(priceBN);
-  if (!priceBN.gt(0) || !worth.isFinite()) {
+  const [{ currencyMap }] = useCurrencyPersistAtom();
+  const worth = getHeroAmountWorth({
+    amount,
+    price,
+    priceCurrency,
+    displayCurrency: currencyInfo.id,
+    currencyMap,
+  });
+  if (worth === undefined) {
     return undefined;
   }
-  return numberFormat(worth.toFixed(), {
+  return numberFormat(worth, {
     formatter: 'value',
     formatterOptions: { currency: currencyInfo.symbol },
   });
@@ -167,8 +177,8 @@ function SignatureAssetDetailItem({
   inSimulation,
   isSmallSize,
   isHero,
-  isAmountExact,
   price,
+  priceCurrency,
   ...rest
 }: {
   type?: 'token' | 'nft';
@@ -193,10 +203,10 @@ function SignatureAssetDetailItem({
   inSimulation?: boolean;
   isSmallSize?: boolean;
   isHero?: boolean;
-  // A hero amount written to its last digit rather than as a balance: an allowance.
-  isAmountExact?: boolean;
   // The token's price: a hero amount shows what it is worth on its line.
   price?: number | string;
+  // The currency that price is in, where it isn't the one the app shows.
+  priceCurrency?: string;
 } & ISignatureConfirmItemType) {
   const { network } = useAccountData({
     networkId: tokenProps?.networkId,
@@ -260,7 +270,11 @@ function SignatureAssetDetailItem({
     transferDirection === ETransferDirection.Out
       ? nativeTokenTransferAmountToUpdate.amountToUpdate
       : amount;
-  const heroValue = useHeroAmountValue(shownAmount, isHero ? price : undefined);
+  const heroValue = useHeroAmountValue(
+    shownAmount,
+    isHero ? price : undefined,
+    priceCurrency,
+  );
   // A line that carries its worth fits only whole: any wrap steps the amounts down, and past the last step the worth
   // takes its own line, close under the amount. A line without one fits until its symbol wraps.
   const isValueOnLine = Boolean(heroValue) && !isValueBelow;
@@ -435,7 +449,7 @@ function SignatureAssetDetailItem({
             color={textColor}
             {...textProps}
           >
-            {formatHeroAmount(shownAmount, isHero, isAmountExact)}
+            {formatHeroAmount(shownAmount, isHero)}
           </SizableText>
         ) : null}
         {labelText && !isLabelBelow ? (
@@ -521,7 +535,6 @@ function SignatureAssetDetailItem({
     isSmallSize,
     heroStep,
     isHero,
-    isAmountExact,
     isLastHeroStep,
     isSymbolBelow,
     inSimulation,
@@ -659,6 +672,7 @@ function AssetsToken(props: IAssetsTokenProps) {
       transferDirection={component.transferDirection}
       isSmallSize={component.isSmallSize}
       price={component.token.price}
+      priceCurrency={component.token.currency}
       {...rest}
     />
   );
@@ -806,7 +820,6 @@ function AssetsTokenApproval(props: IAssetsApproveProps) {
       }}
       showNetwork={component.showNetwork ?? showNetwork}
       editable={isEditable}
-      isAmountExact
       {...rest}
     />
   );
@@ -850,6 +863,7 @@ function AssetsInternalAssets(props: IInternalAssetsProps) {
       type={component.isNFT ? 'nft' : 'token'}
       transferDirection={component.transferDirection}
       NFTType={component.NFTType}
+      price={component.price}
       {...rest}
     />
   );

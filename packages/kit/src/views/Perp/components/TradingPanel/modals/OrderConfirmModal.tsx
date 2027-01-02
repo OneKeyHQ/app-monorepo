@@ -137,6 +137,7 @@ interface IOrderConfirmContentProps {
   // instrument no longer matches (active-asset switch between press and confirm).
   expectedCoin?: string;
   expectedAccountAddress?: string;
+  expectedTwapTriggerAbove?: boolean;
   tradingUiMode?: IPerpsTradingUiMode;
   aggressiveLimitPriceWarning?: IAggressiveLimitPriceWarning;
   // Fired only after a successful override submit (chart popover closes itself).
@@ -303,6 +304,7 @@ function OrderConfirmContent({
   priceOverride,
   expectedCoin,
   expectedAccountAddress,
+  expectedTwapTriggerAbove,
   tradingUiMode,
   aggressiveLimitPriceWarning,
   onConfirmSuccess,
@@ -373,6 +375,7 @@ function OrderConfirmContent({
     useOrderConfirm({
       expectedAccountAddress,
       expectedSigner: openingSigner,
+      expectedTwapTriggerAbove,
       onSuccess: () => {
         closeDialog();
       },
@@ -1257,6 +1260,7 @@ export function showOrderConfirmDialog({
   price,
   expectedCoin,
   expectedAccountAddress,
+  expectedTwapTriggerAbove,
   tradingUiMode,
   aggressiveLimitPriceWarning,
   onConfirmSuccess,
@@ -1278,6 +1282,7 @@ export function showOrderConfirmDialog({
   // Coin the override ticket was built for; submit aborts on a live-coin mismatch.
   expectedCoin?: string;
   expectedAccountAddress: string | undefined;
+  expectedTwapTriggerAbove?: boolean;
   tradingUiMode?: IPerpsTradingUiMode;
   aggressiveLimitPriceWarning?: IAggressiveLimitPriceWarning;
   // Fired only after a successful override submit (chart popover closes itself).
@@ -1323,6 +1328,7 @@ export function showOrderConfirmDialog({
                 priceOverride={price}
                 expectedCoin={expectedCoin}
                 expectedAccountAddress={expectedAccountAddress}
+                expectedTwapTriggerAbove={expectedTwapTriggerAbove}
                 tradingUiMode={tradingUiMode}
                 aggressiveLimitPriceWarning={aggressiveLimitPriceWarning}
                 onConfirmSuccess={onConfirmSuccess}

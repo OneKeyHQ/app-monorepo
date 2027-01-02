@@ -7,8 +7,18 @@ on:
     types:
       - completed
   workflow_dispatch:
+    inputs:
+      confirm_large_diff:
+        description: 'Oversized OTA diffs only. Paste confirmation values from the failed run, separated by commas.'
+        type: string
+        required: false
   workflow_call:
     inputs:
+      private_fonts_artifact:
+        description: Encrypted font artifact from this run. Fetch fonts locally when omitted.
+        type: string
+        required: false
+        default: ''
       build_number:
         type: string
         required: true
@@ -80,11 +90,11 @@ permissions:
   actions: read
 
 jobs:
-  # Fetches the licensed brand font without running repository code; build
-  # jobs below restore it from an encrypted artifact.
+  # Standalone builds fetch their own fonts. A caller can supply the same-run artifact.
   private-fonts:
     if: >-
       ${{
+        !inputs.private_fonts_artifact &&
         (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
           github.event.workflow_run.head_repository.full_name == github.repository))
       }}
@@ -100,12 +110,17 @@ jobs:
       packages: read
       actions: read
     runs-on: ubuntu-24.04
+    env:
+      PRIVATE_FONTS_ARTIFACT: ${{ inputs.private_fonts_artifact || needs.private-fonts.outputs.artifact }}
     strategy:
       matrix:
         node-version: [24.x]
 
     if: >-
       ${{
+        !cancelled() &&
+        (needs.private-fonts.result == 'success' ||
+          (needs.private-fonts.result == 'skipped' && inputs.private_fonts_artifact != '')) &&
         (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
           github.event.workflow_run.head_repository.full_name == github.repository)) &&
         (!inputs.checkout_ref || (github.event_name == 'workflow_dispatch' &&
@@ -127,14 +142,14 @@ jobs:
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
       # verifies the result against this checkout's brand.lock.json.
       - name: Restore private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: env.PRIVATE_FONTS_ARTIFACT != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.private-fonts.outputs.artifact }}
+          name: ${{ env.PRIVATE_FONTS_ARTIFACT }}
           path: ${{ runner.temp }}/private-fonts-artifact
 
       - name: Decrypt private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: env.PRIVATE_FONTS_ARTIFACT != ''
         shell: bash
         env:
           FONTS_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -524,6 +539,9 @@ jobs:
           echo "ONEKEY_OTA_BASE_DIR=$BASE_DIR" >> "$GITHUB_ENV"
 
       - name: Generate Diff Bundle
+        env:
+          PLATFORM: electron
+          CONFIRM_LARGE_DIFF: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.confirm_large_diff || '' }}
         run: |
           set -euo pipefail
 
@@ -552,6 +570,21 @@ jobs:
             --output-diff-manifest-info-path "$DIFF_MANIFEST_INFO_PATH" \
             --output-diff-manifest-path "$DIFF_MANIFEST_PATH"
           node development/scripts/verify-ota-diff-bundle.js electron "$BASE_DIR" apps/desktop/bundle-zip
+
+          # Keep the upload gate in the workflow even when the checkout predates it.
+          diff_bytes=$(wc -c < "$DIFF_ZIP_PATH")
+          mib=$((1024 * 1024))
+          if (( diff_bytes > 10 * mib )); then
+            commit=$(git rev-parse HEAD)
+            confirmation="${PLATFORM}@${commit}:$(((diff_bytes + mib - 1) / mib))MiB"
+            if [[ ",$CONFIRM_LARGE_DIFF," != *",$confirmation,"* ]]; then
+              message="$PLATFORM OTA diff is $diff_bytes bytes (>10 MiB). Review the size, then use Run workflow on the same commit with confirm_large_diff=$confirmation"
+              echo "::error::$message"
+              echo "$message" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            echo "Confirmed oversized OTA diff for $confirmation ($diff_bytes bytes)" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: upload bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -613,7 +646,7 @@ jobs:
   # qa-upload would otherwise run and fail at "Download QA upload metadata".
   qa-upload:
     needs: release-desktop-bundle
-    if: ${{ needs.release-desktop-bundle.result == 'success' }}
+    if: ${{ !cancelled() && needs.release-desktop-bundle.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Download QA upload metadata

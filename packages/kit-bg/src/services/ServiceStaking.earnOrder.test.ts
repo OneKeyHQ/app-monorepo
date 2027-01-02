@@ -996,4 +996,262 @@ describe('Earn order registration', () => {
     ).rejects.toThrow('Invalid Earn order retry policy');
     expect(client).not.toHaveBeenCalled();
   });
+
+  it('replays a Confirmed history event that arrived while initial Ethena server sync was in-flight and returned retryable (OK-69678)', async () => {
+    const { entity } = createIsolatedOrdersEntity();
+    mockAddOrder.mockImplementation((value, options) =>
+      entity.addOrder(value as typeof order, options),
+    );
+    const service = new ServiceStaking({
+      backgroundApi: { simpleDb: { earnOrders: entity } },
+    });
+    let enterInitialSync: (() => void) | undefined;
+    const enteredInitialSync = new Promise<void>((resolve) => {
+      enterInitialSync = resolve;
+    });
+    let finishInitialSync: ((res: { retryable: true }) => void) | undefined;
+    const initialSyncPromise = new Promise<{ retryable: true }>((resolve) => {
+      finishInitialSync = resolve;
+    });
+    const sync = jest
+      .spyOn(service, 'updateEarnOrderStatusToServer')
+      .mockImplementationOnce(() => {
+        enterInitialSync?.();
+        return initialSyncPromise;
+      })
+      .mockResolvedValue(undefined);
+    jest.spyOn(service, 'getEarnOrderDetail').mockImplementation(() =>
+      Promise.resolve({
+        orderId: order.orderId,
+        networkId: order.networkId,
+        action: 'unstake',
+        provider: 'pendle',
+        ...(sync.mock.calls.length > 1
+          ? { status: 'success' as const, txId: order.txId }
+          : { status: 'created' as const }),
+      }),
+    );
+
+    const initial = service.addEarnOrder(order, {
+      remoteSync: 'once',
+      preserveExistingTx: true,
+      recordAttemptId: 'attempt-deferred-1',
+      guardHistory: 'ethena-unstake',
+    });
+    await enteredInitialSync;
+    // Chain confirms BEFORE initial /order/create settles, and no second updateEarnOrder arrives after UI unmounts
+    await service.updateEarnOrder({
+      txs: [
+        {
+          accountId: 'account',
+          networkId: order.networkId,
+          txId: order.txId,
+          status: EDecodedTxStatus.Confirmed,
+        },
+      ],
+    });
+    finishInitialSync?.({ retryable: true });
+    await expect(initial).resolves.toEqual({
+      localStatus: 'saved',
+      remoteStatus: 'pending',
+    });
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect((await entity.getOrderByTxId(order.txId))?.status).toBe(
+      EDecodedTxStatus.Confirmed,
+    );
+  });
+
+  it('keeps reconciliation lease intact across overlapping Confirmed events and migrates guarded attempt across Speed-Up (OK-69678)', async () => {
+    const { entity } = createIsolatedOrdersEntity();
+    mockAddOrder.mockImplementation((value, options) =>
+      entity.addOrder(value as typeof order, options),
+    );
+    const spedUpTxId = `0x${'f'.repeat(64)}`;
+    const service = new ServiceStaking({
+      backgroundApi: {
+        serviceAccount: {
+          getAccountXpub: jest.fn().mockResolvedValue(''),
+          getAccountAddressForApi: jest
+            .fn()
+            .mockResolvedValue('0x1111111111111111111111111111111111111111'),
+        },
+        simpleDb: {
+          earnOrders: entity,
+          localHistory: {
+            getAccountLocalHistoryPendingTxs: jest.fn().mockResolvedValue([]),
+            getAccountLocalHistoryConfirmedTxs: jest.fn().mockResolvedValue([
+              {
+                decodedTx: {
+                  networkId: order.networkId,
+                  txid: spedUpTxId,
+                  status: EDecodedTxStatus.Confirmed,
+                },
+              },
+            ]),
+          },
+        },
+      },
+    });
+    let releaseReconcileSync: (() => void) | undefined;
+    const sync = jest
+      .spyOn(service, 'updateEarnOrderStatusToServer')
+      .mockResolvedValueOnce({ retryable: true })
+      .mockImplementationOnce(
+        () =>
+          new Promise<undefined>((resolve) => {
+            releaseReconcileSync = () => resolve(undefined);
+          }),
+      );
+    jest.spyOn(service, 'getEarnOrderDetail').mockImplementation(() =>
+      Promise.resolve({
+        orderId: order.orderId,
+        networkId: order.networkId,
+        action: 'unstake',
+        provider: 'pendle',
+        ...(sync.mock.calls.length > 1
+          ? { status: 'success' as const, txId: spedUpTxId }
+          : { status: 'created' as const }),
+      }),
+    );
+
+    await service.addEarnOrder(order, {
+      remoteSync: 'once',
+      preserveExistingTx: true,
+      recordAttemptId: 'attempt-speedup-1',
+      guardHistory: 'ethena-unstake',
+    });
+
+    // User speeds up pending tx A -> tx B before confirmation
+    await service.updateOrderStatusByTxId({
+      currentTxId: order.txId,
+      newTxId: spedUpTxId,
+      status: EDecodedTxStatus.Pending,
+    });
+
+    // Start reconciliation via sped-up tx B, and send a duplicate Confirmed event mid-flight
+    const reconcilePromise = service.reconcileEthenaUnstakeOrder({
+      accountId: 'account',
+      networkId: order.networkId,
+      orderId: order.orderId,
+      txId: spedUpTxId,
+      status: EDecodedTxStatus.Confirmed,
+      recordAttemptId: 'attempt-speedup-1',
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    await service.updateEarnOrder({
+      txs: [
+        {
+          accountId: 'account',
+          networkId: order.networkId,
+          txId: spedUpTxId,
+          status: EDecodedTxStatus.Confirmed,
+        },
+      ],
+    });
+    releaseReconcileSync?.();
+    await expect(reconcilePromise).resolves.toBe(true);
+
+    // Lease was cleanly deleted from earnOrderRecordAttempts (subsequent re-entry is NOT stuck)
+    await expect(
+      service.hasUnreconciledEthenaUnstake({
+        accountId: 'account',
+        networkId: order.networkId,
+      }),
+    ).resolves.toBe(false);
+    expect((await entity.getOrderByTxId(spedUpTxId))?.status).toBe(
+      EDecodedTxStatus.Confirmed,
+    );
+  });
+
+  it('conservatively blocks re-entry if Speed-Up migrates the attempt during history read and never transplants deferred status to a replacement tx (OK-69678)', async () => {
+    const { entity } = createIsolatedOrdersEntity();
+    mockAddOrder.mockImplementation((value, options) =>
+      entity.addOrder(value as typeof order, options),
+    );
+    const spedUpTxId = `0x${'d'.repeat(64)}`;
+    let finishInitialSync: ((res: { retryable: true }) => void) | undefined;
+    let enterInitialSync: (() => void) | undefined;
+    const enteredInitialSync = new Promise<void>((resolve) => {
+      enterInitialSync = resolve;
+    });
+    const midReadHook: { current?: () => Promise<void> } = {};
+    const service = new ServiceStaking({
+      backgroundApi: {
+        serviceAccount: {
+          getAccountXpub: jest.fn().mockResolvedValue(''),
+          getAccountAddressForApi: jest
+            .fn()
+            .mockResolvedValue('0x1111111111111111111111111111111111111111'),
+        },
+        simpleDb: {
+          earnOrders: entity,
+          localHistory: {
+            getAccountLocalHistoryPendingTxs: jest.fn(async () => {
+              await midReadHook.current?.();
+              return [];
+            }),
+            getAccountLocalHistoryConfirmedTxs: jest.fn().mockResolvedValue([]),
+          },
+        },
+      },
+    });
+    const sync = jest
+      .spyOn(service, 'updateEarnOrderStatusToServer')
+      .mockImplementationOnce(() => {
+        enterInitialSync?.();
+        return new Promise<{ retryable: true }>((resolve) => {
+          finishInitialSync = resolve;
+        });
+      })
+      .mockResolvedValue(undefined);
+
+    const initial = service.addEarnOrder(order, {
+      remoteSync: 'once',
+      preserveExistingTx: true,
+      recordAttemptId: 'attempt-overlap-1',
+      guardHistory: 'ethena-unstake',
+    });
+    await enteredInitialSync;
+
+    // Scenario B: old tx A caches a terminal event while initial sync is in-flight, then Speed-Up replaces A -> B
+    await service.updateEarnOrder({
+      txs: [
+        {
+          accountId: 'account',
+          networkId: order.networkId,
+          txId: order.txId,
+          status: EDecodedTxStatus.Failed,
+        },
+      ],
+    });
+    await service.updateOrderStatusByTxId({
+      currentTxId: order.txId,
+      newTxId: spedUpTxId,
+      status: EDecodedTxStatus.Pending,
+    });
+    finishInitialSync?.({ retryable: true });
+    await initial;
+    // Deferred Failed from A was NOT transplanted onto pending replacement B
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect((await entity.getOrderByTxId(spedUpTxId))?.status).toBe(
+      EDecodedTxStatus.Pending,
+    );
+
+    // Scenario A: Speed-Up B -> C occurring mid-history read conservatively blocks re-entry
+    const spedUpTxId2 = `0x${'c'.repeat(64)}`;
+    midReadHook.current = async () => {
+      await service.updateOrderStatusByTxId({
+        currentTxId: spedUpTxId,
+        newTxId: spedUpTxId2,
+        status: EDecodedTxStatus.Pending,
+      });
+    };
+    await expect(
+      service.hasUnreconciledEthenaUnstake({
+        accountId: 'account',
+        networkId: order.networkId,
+      }),
+    ).resolves.toBe(true);
+  });
 });

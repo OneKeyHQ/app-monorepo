@@ -12,6 +12,7 @@ import {
 } from '@onekeyhq/components';
 import type { ISizableTextProps } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketStockInfo } from '@onekeyhq/shared/types/marketV2';
 
 import { BaseMarketTokenPrice } from '../../../components/MarketTokenPrice';
@@ -418,6 +419,7 @@ function DesktopPriceColumn({
           flexWrap="wrap"
           columnGap={isCompact ? '$2' : '$3.5'}
           opacity={isPending ? 0 : 1}
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
         >
           {renderPrice ? renderPrice(price) : price}
           {isChangePending ? (

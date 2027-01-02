@@ -13,7 +13,12 @@ import {
   FIRST_EVM_ADDRESS_PATH,
   IMPL_EVM,
 } from '@onekeyhq/shared/src/engine/engineConsts';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  OneKeyErrorPrimeLoginExceedDeviceLimit,
+  OneKeyErrorPrimeLoginInvalidToken,
+  OneKeyErrorPrimeUserBanned,
+  OneKeyLocalError,
+} from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import {
   EAppEventBusNames,
@@ -37,8 +42,15 @@ import type {
   IPrizeClaimSubmitParams,
   IRedemptionCodeResolveData,
 } from '@onekeyhq/shared/src/referralCode/prizeClaim';
-import { isPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
-import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
+import {
+  isPerpsRecallConfirmResult,
+  isPerpsRecallProgress,
+} from '@onekeyhq/shared/src/referralCode/recall';
+import type {
+  IPerpsRecallConfirmRejectReason,
+  IPerpsRecallConfirmResult,
+  IPerpsRecallProgress,
+} from '@onekeyhq/shared/src/referralCode/recall';
 import { EBtcRewardErrorCode } from '@onekeyhq/shared/src/referralCode/type';
 import type {
   EExportTimeRange,
@@ -142,12 +154,32 @@ type ISwapRecordsRequestParams = ISwapRecordsParams & {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const SILENT_IN_PROD = { autoHandleError: !platformEnv.isProduction } as any;
 
+// Rejections that change or terminate device participation eligibility and
+// should bypass the 1-minute progress cache immediately.
+const REFRESH_PROGRESS_ON_CONFIRM_REJECT_REASONS =
+  new Set<IPerpsRecallConfirmRejectReason>([
+    'activity_not_found',
+    'activity_ended',
+    'activity_finalized',
+    'app_version_too_low',
+    'participant_not_found',
+    'pre_start_traded',
+    'traded_unjoined_24h',
+    'activity_ended_unjoined',
+    'join_window_expired',
+    'participant_hidden',
+    'already_joined_other_account',
+    'master_settled',
+  ]);
+
 @backgroundClass()
 class ServiceReferralCode extends ServiceBase {
   private perpsRecallRequestId = 0;
 
   @backgroundMethod()
-  async fetchPerpsRecallProgress(): Promise<IPerpsRecallProgress | null> {
+  async fetchPerpsRecallProgress(options?: {
+    force?: boolean;
+  }): Promise<IPerpsRecallProgress | null> {
     const requestId = (this.perpsRecallRequestId += 1);
     const { instanceId: rawInstanceId } = await settingsPersistAtom.get();
     const instanceId = rawInstanceId.trim().toLowerCase();
@@ -167,6 +199,9 @@ class ServiceReferralCode extends ServiceBase {
         ? previous
         : { ...scope, progress: null },
     );
+    if (options?.force) {
+      (this.fetchPerpsRecallProgressMemo as { clear?: () => void }).clear?.();
+    }
     const progress = /^[a-z0-9][a-z0-9_-]{0,63}$/.test(instanceId)
       ? await this.fetchPerpsRecallProgressMemo(instanceId, endpoint, locale)
       : null;
@@ -183,6 +218,54 @@ class ServiceReferralCode extends ServiceBase {
         : previous,
     );
     return progress;
+  }
+
+  @backgroundMethod()
+  async confirmPerpsRecall(params?: {
+    activityId?: string;
+  }): Promise<IPerpsRecallConfirmResult> {
+    const client = await this.getOneKeyIdClient(EServiceEndpointEnum.Rebate);
+    const body = params?.activityId ? { activityId: params.activityId } : {};
+    let result: IPerpsRecallConfirmResult;
+    try {
+      const response = await client.post<{
+        code: number;
+        data?: unknown;
+      }>('/rebate/v1/recall/confirm', body);
+      if (
+        response.status !== 200 ||
+        response.data?.code !== 0 ||
+        !isPerpsRecallConfirmResult(response.data.data)
+      ) {
+        return {
+          ok: false,
+          outcome: 'rejected',
+          reason: 'transient_error',
+        };
+      }
+      result = response.data.data;
+    } catch (error) {
+      if (
+        error instanceof OneKeyErrorPrimeLoginInvalidToken ||
+        error instanceof OneKeyErrorPrimeUserBanned ||
+        error instanceof OneKeyErrorPrimeLoginExceedDeviceLimit
+      ) {
+        throw error;
+      }
+      return {
+        ok: false,
+        outcome: 'rejected',
+        reason: 'transient_error',
+      };
+    }
+
+    if (
+      result.ok ||
+      REFRESH_PROGRESS_ON_CONFIRM_REJECT_REASONS.has(result.reason)
+    ) {
+      await this.fetchPerpsRecallProgress({ force: true }).catch(() => null);
+    }
+    return result;
   }
 
   private fetchPerpsRecallProgressMemo = memoizee(
