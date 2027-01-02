@@ -11,6 +11,7 @@ import {
   fireEvent,
   render,
   renderHook,
+  screen,
 } from '@testing-library/react';
 
 import type { AutoSizeAmountInput } from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
@@ -344,13 +345,19 @@ jest.mock(
     return {
       AutoSizeAmountInput: (props: typeof mockAmountInput) => {
         mockAmountInput = props;
-        return createElement('input', {
+        const input = createElement('input', {
           'data-testid': 'amount',
           value: props.value,
           disabled: !props.inputProps?.editable,
           onChange: (event: { target: { value: string } }) =>
             props.onChange?.(event.target.value),
         });
+        return (
+          <>
+            {input}
+            {props.extraContent}
+          </>
+        );
       },
     };
   },
@@ -1077,6 +1084,119 @@ describe('a direct USDC deposit', () => {
       expect(form.amount()).toBe(draft + decimal);
     },
   );
+
+  it('confirms the exact unedited balance after USD Max loses its price', async () => {
+    platformEnv.isNative = true;
+    const token = { ...ARB_USDC, balanceParsed: '10.246912', price: '1.003' };
+    useToken(token);
+    const form = await openForm();
+    await form.fillPercent(100);
+    expect(form.amount()).toBe('10.28');
+
+    refreshSelectedToken({ ...token, price: '1.005' });
+    expect(form.amount()).toBe('10.30');
+    refreshSelectedToken({
+      ...token,
+      balanceParsed: '0',
+      fiatValue: '0',
+      price: undefined,
+    });
+    expect(form.amount()).toBe('10.30');
+    refreshSelectedToken(token);
+    expect(mockAmountInput.valueProps?.value).toBe(token.balanceParsed);
+
+    refreshSelectedToken({ ...token, price: undefined });
+    expect(form.amount()).toBe('10.28');
+    await form.press();
+    expect(mockPrepareTx).not.toHaveBeenCalled();
+
+    refreshSelectedToken(token);
+    await form.press();
+    expect(mockPrepareTx).toHaveBeenCalledWith(
+      expect.objectContaining({
+        transfersInfo: [
+          expect.objectContaining({ amount: token.balanceParsed }),
+        ],
+      }),
+    );
+  });
+
+  it.each([
+    ['10.246912', '10.28', '10.2', undefined, '10.169491'],
+    ['100.246912', '100.55', '100.5', '0', '100.199401'],
+  ] as const)(
+    'waits for a price after editing native USD Max for %s USDC',
+    async (balanceParsed, max, edited, missingPrice, amount) => {
+      platformEnv.isNative = true;
+      const token = { ...ARB_USDC, balanceParsed, price: '1.003' };
+      useToken(token);
+      const form = await openForm();
+      await form.fillPercent(100);
+      expect(form.amount()).toBe(max);
+
+      refreshSelectedToken({ ...token, price: missingPrice });
+      expect(form.amount()).toBe(max);
+      act(() => mockPressKey('backspace'));
+      expect(form.amount()).toBe(edited);
+      expect(screen.queryByTestId('perp-btn-buy')).toBeNull();
+      expect(screen.queryByTestId('perp-deposit-insufficient')).toBeNull();
+      expect(screen.getByText('--')).toBeTruthy();
+      await form.press();
+      expect(mockPrepareTx).not.toHaveBeenCalled();
+
+      refreshSelectedToken(token);
+      expect(form.amount()).toBe(edited);
+      expect(mockAmountInput.valueProps?.value).toBe(amount);
+      await form.press();
+      expect(mockPrepareTx).toHaveBeenCalledWith(
+        expect.objectContaining({
+          transfersInfo: [expect.objectContaining({ amount })],
+          perpsDepositInfo: expect.objectContaining({
+            fromAmount: amount,
+            amount,
+          }),
+        }),
+      );
+    },
+  );
+
+  it.each(['page', 'dialog'] as const)(
+    'keeps USD Max editable on the web and desktop %s while the price is missing',
+    async (entry) => {
+      const token = { ...ARB_USDC, balanceParsed: '10.246912', price: '1.003' };
+      useToken(token);
+      const form = await openForm(entry);
+      fireEvent.click(screen.getByTestId('perp-deposit-token-max'));
+      expect(form.amount()).toBe('10.28');
+      refreshSelectedToken({ ...token, price: undefined });
+      expect(form.amount()).toBe('10.28');
+      await form.enterAmount('10.2');
+      expect(form.amount()).toBe('10.2');
+      expect(screen.getByTestId('perp-btn')).toHaveProperty('disabled', true);
+
+      refreshSelectedToken(token);
+      expect(mockAmountInput.valueProps?.value).toBe('10.169491');
+      expect(screen.getByTestId('perp-btn')).toHaveProperty('disabled', false);
+    },
+  );
+
+  it('keeps the last USD display after switching from a typed token amount', async () => {
+    const token = { ...ARB_USDC, price: '1.003' };
+    useToken(token);
+    const form = await openForm();
+    act(() => mockAmountInput.valueProps?.onPress?.());
+    await form.enterAmount('5.123456');
+    act(() => mockAmountInput.valueProps?.onPress?.());
+    expect(form.amount()).toBe('5.14');
+    refreshSelectedToken({ ...token, price: undefined });
+    expect(form.amount()).toBe('5.14');
+    expect(mockAmountInput.reversible).toBe(false);
+    expect(mockAmountInput.valueProps?.onPress).toBeUndefined();
+    expect(mockAmountInput.valueProps?.value).toBe('0.00');
+
+    refreshSelectedToken(token);
+    expect(mockAmountInput.valueProps?.value).toBe('5.123456');
+  });
 
   it('keeps a USD share editable when its price disappears', async () => {
     platformEnv.isNative = true;
